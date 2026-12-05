@@ -457,6 +457,125 @@ jobs:
           sudo rm -rf /usr/share/swift             # Free up 3.2G
           sudo rm -rf /usr/local/share/vcpkg       # Size unknown, but obvious duplicate
 
+      - name: "Build Bungee v2.4.15 static library (fork CI)"
+        if: >-
+          !startsWith(matrix.artifacts_slug, 'android') &&
+          matrix.cpack_generator != 'AppImage'
+        shell: bash
+        env:
+          CC: ${{ matrix.cc }}
+          CXX: ${{ matrix.cxx }}
+          ARTIFACTS_SLUG: ${{ matrix.artifacts_slug }}
+          RUNNER_OS_NAME: ${{ runner.os }}
+        run: |
+          set -euo pipefail
+          BUNGEE_SRC="${RUNNER_TEMP}/bungee-src"
+          BUNGEE_BLD="${RUNNER_TEMP}/bungee-build"
+          BUNGEE_PREFIX="${RUNNER_TEMP}/bungee-prefix"
+          rm -rf "${BUNGEE_SRC}" "${BUNGEE_BLD}" "${BUNGEE_PREFIX}"
+          git clone --depth=1 --branch v2.4.15 --recurse-submodules --shallow-submodules \
+            https://github.com/kupix/bungee.git "${BUNGEE_SRC}"
+          test "$(git -C "${BUNGEE_SRC}" rev-parse HEAD)" = "7354c0c62652dd85af90fddfeec307881f3b4252"
+
+          PY=$(command -v python3 || command -v python)
+          "${PY}" - "${BUNGEE_SRC}" <<'PYEOF'
+          import pathlib, sys
+          root = pathlib.Path(sys.argv[1])
+          assert_cpp = root / "src" / "Assert.cpp"
+          text = assert_cpp.read_text(encoding="utf-8")
+          assert "#include <unistd.h>" in text
+          assert_cpp.write_text(text.replace(
+              "#include <unistd.h>",
+              "#if defined(_WIN32)\n#include <io.h>\n#include <process.h>\n"
+              "#ifndef STDERR_FILENO\n#define STDERR_FILENO 2\n#endif\n"
+              "#define getpid _getpid\n#define write _write\n#else\n"
+              "#include <unistd.h>\n#endif",
+              1,
+          ), encoding="utf-8")
+          resample_h = root / "src" / "Resample.h"
+          text = resample_h.read_text(encoding="utf-8")
+          target = "\tstatic __attribute__((noinline)) void run"
+          assert target in text
+          resample_h.write_text(text.replace(
+              target,
+              "#if defined(_MSC_VER)\n#define BUNGEE_NOINLINE __declspec(noinline)\n"
+              "#else\n#define BUNGEE_NOINLINE __attribute__((noinline))\n#endif\n"
+              "\tstatic BUNGEE_NOINLINE void run",
+              1,
+          ), encoding="utf-8")
+          PYEOF
+
+          cat > "${BUNGEE_SRC}/CMakeLists.txt" <<'CMAKEEOF'
+          cmake_minimum_required(VERSION 3.21)
+          project(bungee VERSION 2.4.15 LANGUAGES C CXX)
+          file(GLOB BUNGEE_SRCS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp")
+          add_library(bungee STATIC
+            "${CMAKE_CURRENT_SOURCE_DIR}/submodules/pffft/pffft.c"
+            "${CMAKE_CURRENT_SOURCE_DIR}/submodules/pffft/fftpack.c"
+            ${BUNGEE_SRCS}
+          )
+          set_target_properties(bungee PROPERTIES
+            CXX_STANDARD 20
+            CXX_STANDARD_REQUIRED ON
+            POSITION_INDEPENDENT_CODE ON
+          )
+          target_include_directories(bungee PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/submodules/eigen"
+            "${CMAKE_CURRENT_SOURCE_DIR}/submodules/pffft"
+          )
+          target_compile_definitions(bungee PRIVATE
+            BUNGEE_VISIBILITY=
+            BUNGEE_SELF_TEST=0
+            BUNGEE_VERSION="2.4.15"
+            EIGEN_DONT_PARALLELIZE=1
+            eigen_assert=BUNGEE_ASSERT1
+            $<$<OR:$<C_COMPILER_ID:MSVC>,$<CXX_COMPILER_ID:MSVC>>:_USE_MATH_DEFINES>
+            $<$<AND:$<C_COMPILER_ID:MSVC>,$<STREQUAL:${CMAKE_SYSTEM_PROCESSOR},ARM64>>:PFFFT_SIMD_DISABLE>
+          )
+          target_compile_options(bungee PRIVATE
+            $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-fwrapv>
+          )
+          set_source_files_properties(
+            "${CMAKE_CURRENT_SOURCE_DIR}/submodules/pffft/pffft.c"
+            "${CMAKE_CURRENT_SOURCE_DIR}/submodules/pffft/fftpack.c"
+            PROPERTIES COMPILE_OPTIONS "$<$<C_COMPILER_ID:GNU,Clang,AppleClang>:-ffast-math;-fno-finite-math-only>"
+          )
+          install(TARGETS bungee ARCHIVE DESTINATION lib)
+          install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/bungee/"
+            DESTINATION include/bungee
+            FILES_MATCHING PATTERN "*.h"
+          )
+          CMAKEEOF
+
+          EXTRA_CMAKE=()
+          if [ "${ARTIFACTS_SLUG}" = "macos-macosarm" ]; then
+            EXTRA_CMAKE+=(-DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0)
+          elif [ "${ARTIFACTS_SLUG}" = "macos-macosintel" ]; then
+            EXTRA_CMAKE+=(-DCMAKE_OSX_ARCHITECTURES=x86_64 -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0)
+          fi
+
+          if [ "${RUNNER_OS_NAME}" = "Windows" ]; then
+            BUNGEE_SRC_C=$(cygpath -m "${BUNGEE_SRC}")
+            BUNGEE_BLD_C=$(cygpath -m "${BUNGEE_BLD}")
+            BUNGEE_PREFIX_C=$(cygpath -m "${BUNGEE_PREFIX}")
+            BUNGEE_LIB_C="${BUNGEE_PREFIX_C}/lib/bungee.lib"
+          else
+            BUNGEE_SRC_C="${BUNGEE_SRC}"
+            BUNGEE_BLD_C="${BUNGEE_BLD}"
+            BUNGEE_PREFIX_C="${BUNGEE_PREFIX}"
+            BUNGEE_LIB_C="${BUNGEE_PREFIX_C}/lib/libbungee.a"
+          fi
+
+          cmake -S "${BUNGEE_SRC_C}" -B "${BUNGEE_BLD_C}" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="${BUNGEE_PREFIX_C}" \
+            "${EXTRA_CMAKE[@]}"
+          cmake --build "${BUNGEE_BLD_C}" --config Release --parallel
+          cmake --install "${BUNGEE_BLD_C}" --config Release
+          test -f "${BUNGEE_LIB_C}"
+          echo "CMAKE_ARGS_EXTRA=${CMAKE_ARGS_EXTRA:-} -DBUNGEE=ON -DBungee_INCLUDE_DIR=${BUNGEE_PREFIX_C}/include -DBungee_LIBRARY=${BUNGEE_LIB_C}" >> "${GITHUB_ENV}"
+
       - name: "Create build directory"
         run: mkdir build
 
