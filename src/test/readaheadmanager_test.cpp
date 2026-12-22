@@ -185,6 +185,17 @@ TEST_F(ReadAheadManagerTest, TriggerOnJumpOrLoop) {
             m_pReadAheadManager->getNextSamples(
                     1.0, m_pBuffer, 100, mixxx::audio::ChannelCount::stereo()));
     EXPECT_NEAR(40, m_pReadAheadManager->getPlaypos(), 1);
+
+    m_pReadAheadManager->notifySeek(60);
+
+    // The jump trigger is ahead, but the loop end has already been passed
+    m_pLoopControl->pushValues(50, 10);
+    m_pCueControl->pushValues(80, 20);
+
+    EXPECT_EQ(20,
+            m_pReadAheadManager->getNextSamples(
+                    1.0, m_pBuffer, 100, mixxx::audio::ChannelCount::stereo()));
+    EXPECT_NEAR(20, m_pReadAheadManager->getPlaypos(), 1);
 }
 
 TEST_F(ReadAheadManagerTest, FractionalFrameLoop) {

@@ -64,13 +64,11 @@ SINT ReadAheadManager::getNextSamples(double dRate,
     const double loop_trigger = loopTriggerPosition.toSamplePosMaybeInvalid(channelCount);
     double target = targetPosition.toSamplePosMaybeInvalid(channelCount);
 
+    // Distance to the next trigger, if there is one ahead
+    bool triggerAhead = false;
     SINT preseek_samples = 0;
     double samplesToSeekTrigger = 0.0;
 
-    bool reachedTrigger = false;
-
-    // By default, we are reading as many sampler as requested
-    SINT samples_from_reader = requested_samples;
     if (loop_trigger != kNoTrigger) {
         samplesToSeekTrigger = in_reverse ? m_currentPosition - loop_trigger
                                           : loop_trigger - m_currentPosition;
@@ -79,11 +77,7 @@ SINT ReadAheadManager::getNextSamples(double dRate,
             // Use ceil here, to be sure to reach the loop trigger.
             preseek_samples = SampleUtil::ceilPlayPosToFrameStart(
                     samplesToSeekTrigger, channelCount);
-            // clamp requested samples from the caller to the loop trigger point
-            if (preseek_samples <= requested_samples) {
-                reachedTrigger = true;
-                samples_from_reader = preseek_samples;
-            }
+            triggerAhead = true;
         }
     }
 
@@ -106,32 +100,33 @@ SINT ReadAheadManager::getNextSamples(double dRate,
         jump_trigger = kNoTrigger;
     }
 
-    SINT prejump_samples = 0;
-    double samplesToJumpTrigger = 0.0;
-
+    mixxx::audio::FramePos triggerPosition = loopTriggerPosition;
     if (jump_trigger != kNoTrigger) {
-        samplesToJumpTrigger = in_reverse ? m_currentPosition - jump_trigger
-                                          : jump_trigger - m_currentPosition;
+        const double samplesToJumpTrigger = in_reverse
+                ? m_currentPosition - jump_trigger
+                : jump_trigger - m_currentPosition;
         if (samplesToJumpTrigger >= 0.0) {
             // We can only read whole frames from the reader.
             // Use ceil here, to be sure to reach the jump trigger.
-            prejump_samples = SampleUtil::ceilPlayPosToFrameStart(
+            const SINT prejump_samples = SampleUtil::ceilPlayPosToFrameStart(
                     samplesToJumpTrigger, channelCount);
-            // clamp requested samples from the caller to the jump trigger point
-            if (prejump_samples <= requested_samples) {
-                reachedTrigger = true;
-                // A loop end may be before the jump. If the jump is first, this
-                // should be our new target
-                if (loop_trigger == kNoTrigger || prejump_samples < preseek_samples) {
-                    samples_from_reader = prejump_samples;
-                    preseek_samples = prejump_samples;
-                    samplesToSeekTrigger = samplesToJumpTrigger;
-                    target = jumpTargetPosition.toSamplePosMaybeInvalid(channelCount);
-                    targetPosition = jumpTargetPosition;
-                }
+            // A loop end may be before the jump. If the jump is first, this
+            // should be our new target
+            if (!triggerAhead || prejump_samples < preseek_samples) {
+                triggerAhead = true;
+                preseek_samples = prejump_samples;
+                samplesToSeekTrigger = samplesToJumpTrigger;
+                target = jumpTargetPosition.toSamplePosMaybeInvalid(channelCount);
+                targetPosition = jumpTargetPosition;
+                triggerPosition = jumpTriggerPosition;
             }
         }
     }
+
+    // By default, we are reading as many samples as requested, but not beyond
+    // the trigger
+    const bool reachedTrigger = triggerAhead && preseek_samples <= requested_samples;
+    const SINT samples_from_reader = reachedTrigger ? preseek_samples : requested_samples;
 
     // Sanity checks.
     VERIFY_OR_DEBUG_ASSERT(samples_from_reader >= 0) {
@@ -181,10 +176,7 @@ SINT ReadAheadManager::getNextSamples(double dRate,
     if (reachedTrigger) {
         DEBUG_ASSERT(target != kNoTrigger);
         if (m_pRateControl) {
-            m_pRateControl->notifyWrapAround(loopTriggerPosition.isValid()
-                            ? loopTriggerPosition
-                            : jumpTriggerPosition,
-                    targetPosition);
+            m_pRateControl->notifyWrapAround(triggerPosition, targetPosition);
         }
         // TODO probably also useful for hotcue_X_indicator in CueControl::updateIndicators()
 
