@@ -1,18 +1,39 @@
+Lets Bungee v2.4.15 (https://github.com/kupix/bungee, commit 7354c0c6) join both
+sides of a jump in the input, see Stretcher::spliceGrain().
+
+SPDX-License-Identifier: MPL-2.0, like the files that are changed. Whoever
+distributes a binary with this patch has to say where to get the changed source.
+
 diff --git a/bungee/Bungee.h b/bungee/Bungee.h
-index 2d384cb..afd3aa7 100644
+index 2d384cb..898a9e2 100644
 --- a/bungee/Bungee.h
 +++ b/bungee/Bungee.h
-@@ -167,6 +167,9 @@ struct Functions
+@@ -181,6 +181,16 @@ struct Functions
+  */
+ BUNGEE_PREFIX *getFunctionsBungeeBasic(void);
 
- 	/** @brief Returns true if the stretcher is flushed. */
- 	bool (*isFlushed)(const void *implementation);
++/**
++ * @brief Replaces the audio of the grain where the input jumps, see Stretcher::spliceGrain().
++ * @details Only for stretchers of the open-source Bungee Basic edition. This is not in the function table, so that the
++ * table is the same as in other versions, and a library without this function is noticed when linking.
++ */
++#ifdef __cplusplus
++extern "C"
++#endif
++BUNGEE_VISIBILITY void spliceGrainBungeeBasic(void *implementation, const float *data, intptr_t channelStride, int muteFrameCountHead, int muteFrameCountTail);
 +
-+	/** @brief Replaces the audio of the grain where the input jumps. */
-+	void (*spliceGrain)(void *implementation, const float *data, intptr_t channelStride, int muteFrameCountHead, int muteFrameCountTail);
+ /**
+  * @brief Returns the function table for the commercial Bungee Pro edition.
+  * @details Not part of the C++ API; exists primarily to facilitate extern "C" linkage to Bungee's shared libraries.
+@@ -196,6 +206,7 @@ namespace Bungee {
+ struct Basic
+ {
+ 	static constexpr auto getFunctions = &getFunctionsBungeeBasic;
++	static constexpr auto spliceGrain = &spliceGrainBungeeBasic;
  };
 
- #ifdef __cplusplus
-@@ -335,6 +338,29 @@ struct Stretcher
+ /**
+@@ -335,6 +346,32 @@ struct Stretcher
  		functions->analyseGrain(state, data, channelStride, muteFrameCountHead, muteFrameCountTail);
  	}
 
@@ -28,6 +49,9 @@ index 2d384cb..afd3aa7 100644
 +	 * Frequencies that are similarly strong on both sides continue with the phase they had before the jump.
 +	 * All others start with their original phase. If the audio is neither stretched nor pitch shifted, the
 +	 * following grains gradually return to their original phases, so that the output equals the input again.
++	 * Otherwise, frequencies that suddenly become louder return to their original phase, for about 4 seconds.
++	 *
++	 * Only available in the Basic edition.
 +	 *
 +	 * @param data Pointer to input audio data (per-channel, non-interleaved) for the range given by specifyGrain().
 +	 * @param channelStride Stride between channels in the data buffer.
@@ -36,7 +60,7 @@ index 2d384cb..afd3aa7 100644
 +	 */
 +	inline void spliceGrain(const float *data, intptr_t channelStride, int muteFrameCountHead = 0, int muteFrameCountTail = 0)
 +	{
-+		functions->spliceGrain(state, data, channelStride, muteFrameCountHead, muteFrameCountTail);
++		Edition::spliceGrain(state, data, channelStride, muteFrameCountHead, muteFrameCountTail);
 +	}
 +
  	/**
@@ -81,7 +105,7 @@ index 6c07191..b8005ac 100644
  	{
  		return !std::isnan(request.position);
 diff --git a/src/Stretcher.cpp b/src/Stretcher.cpp
-index 896f469..2a5c951 100644
+index 896f469..0a1eb38 100644
 --- a/src/Stretcher.cpp
 +++ b/src/Stretcher.cpp
 @@ -44,6 +44,31 @@ InputChunk Internal::Stretcher::specifyGrain(const Request &request, double buff
@@ -128,8 +152,17 @@ index 896f469..2a5c951 100644
 
  		BUNGEE_ASSERT2(!grain.passthrough || grain.rotation.topRows(grain.validBinCount).isZero());
 
+@@ -130,3 +158,8 @@ const Bungee::Functions *getFunctionsBungeeBasic()
+ 	static const Bungee::Internal::Functions<Bungee::Internal::Stretcher, &edition, &Bungee::versionDescription> functions{};
+ 	return &functions;
+ }
++
++void spliceGrainBungeeBasic(void *implementation, const float *data, intptr_t channelStride, int muteFrameCountHead, int muteFrameCountTail)
++{
++	reinterpret_cast<Bungee::Internal::Stretcher *>(implementation)->spliceGrain(data, channelStride, muteFrameCountHead, muteFrameCountTail);
++}
 diff --git a/src/Stretcher.h b/src/Stretcher.h
-index 8e4fa49..4c2360b 100644
+index 8e4fa49..4d1c6ed 100644
 --- a/src/Stretcher.h
 +++ b/src/Stretcher.h
 @@ -35,9 +35,14 @@ struct Stretcher :
@@ -147,14 +180,6 @@ index 8e4fa49..4c2360b 100644
  };
 
  template <class S, const char *const *e, const char *const *v>
-@@ -58,6 +63,7 @@ struct Functions :
- 		analyseGrain = [](void *stretcher, const float *data, intptr_t channelStride, int muteFrameCountHead, int muteFrameCountTail) { reinterpret_cast<S *>(stretcher)->analyseGrain(data, channelStride, muteFrameCountHead, muteFrameCountTail); };
- 		synthesiseGrain = [](void *stretcher, OutputChunk *outputChunk) { reinterpret_cast<S *>(stretcher)->synthesiseGrain(*outputChunk); };
- 		isFlushed = [](const void *stretcher) { return reinterpret_cast<const S *>(stretcher)->grains.flushed(); };
-+		spliceGrain = [](void *stretcher, const float *data, intptr_t channelStride, int muteFrameCountHead, int muteFrameCountTail) { reinterpret_cast<S *>(stretcher)->spliceGrain(data, channelStride, muteFrameCountHead, muteFrameCountTail); };
- 	}
- };
-
 diff --git a/src/Synthesis.cpp b/src/Synthesis.cpp
 index fd8b797..595b65c 100644
 --- a/src/Synthesis.cpp
