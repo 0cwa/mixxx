@@ -522,30 +522,88 @@ TEST_F(ReadAheadManagerCrossfadeTest, LoopChangedDuringCrossfade) {
             samples[samples.size() - 2]);
 }
 
+TEST_F(ReadAheadManagerCrossfadeTest, LoopStartMovedDuringCrossfade) {
+    // The first case is halfway through the crossfade. In the second one, the
+    // old samples are still fading out when the new loop start is reached.
+    for (const SINT framesLeft : {kFadeFrames / 2, kFadeFrames / 4}) {
+        const auto moveLoopStart = [&](SINT readSize) {
+            m_pLoop->setLoop(5000, 15000);
+            seek(15000 - framesLeft - 500);
+            auto samples = readFrames(500, readSize);
+            m_pLoop->setLoop(6000, 15000);
+            append(&samples, readFrames(1000, readSize));
+            return samples;
+        };
+        const auto expected = moveLoopStart(4096);
+        EXPECT_LT(maxStep(expected), 0.4f / framesLeft * 1.5f);
+        EXPECT_FLOAT_EQ(trackSample(6000 + 1000 - framesLeft - 1, 0),
+                expected[expected.size() - 2]);
+        for (const SINT size : {1, 16, 100}) {
+            const auto actual = moveLoopStart(size);
+            for (std::size_t i = 0; i < expected.size(); ++i) {
+                ASSERT_NEAR(expected[i], actual[i], 1e-4)
+                        << "sample " << i << " read size " << size;
+            }
+        }
+    }
+}
+
 TEST_F(ReadAheadManagerCrossfadeTest, CacheMiss) {
     // Only the samples before the loop start are missing
     m_pRampReader->m_missBeforeFrame = 5000;
     m_pLoop->setLoop(5000, 15000);
-    for (const SINT size : {50, 1000}) {
+    seek(14000);
+    const auto expected = readFrames(1000, 1000);
+    EXPECT_NEAR(CSAMPLE_ZERO, expected[999 * 2], 1e-5);
+    // With 999 only one frame is left for the last read
+    for (const SINT size : {50, 300, 999}) {
         seek(14000);
         const auto samples = readFrames(2000, size);
-        EXPECT_LT(maxStep(samples), 0.05f) << "read size " << size;
-        EXPECT_NEAR(CSAMPLE_ZERO, samples[999 * 2], 1e-5);
+        EXPECT_LT(maxStep(samples), 0.01f) << "read size " << size;
+        for (std::size_t i = 0; i < expected.size(); ++i) {
+            ASSERT_NEAR(expected[i], samples[i], 1e-4)
+                    << "sample " << i << " read size " << size;
+        }
     }
+
+    // The samples become available during the crossfade
+    seek(14000);
+    auto samples = readFrames(900, 900);
+    m_pRampReader->m_missBeforeFrame = -kTrackFrames;
+    append(&samples, readFrames(1100, 100));
+    EXPECT_LT(maxStep(samples), 0.01f);
 }
 
 TEST_F(ReadAheadManagerCrossfadeTest, HintsCrossfadeSamples) {
-    const auto hinted = [this](double rate, SINT first, SINT last) {
+    const auto hintReader = [this](double rate) {
         HintVector hints;
         m_pReadAheadManager->hintReader(rate, &hints, m_channelCount);
-        return std::any_of(hints.cbegin(), hints.cend(), [&](const Hint& hint) {
-            return hint.frame <= first && hint.frame + hint.frameCount > last;
-        });
+        return hints;
     };
     m_pLoop->setLoop(50000, 90000);
     seek(70000);
     readFrames(100, 100);
-    EXPECT_TRUE(hinted(1.0, 50000 - kFadeFrames, 50000));
+    auto hints = hintReader(1.0);
+    ASSERT_EQ(2, hints.size());
+    // The current position must be read first
+    EXPECT_EQ(Hint::Type::CurrentPosition, hints[0].type);
+    EXPECT_LE(hints[1].frame, 50000 - kFadeFrames);
+    EXPECT_GE(hints[1].frame + hints[1].frameCount, 50000);
+
     readFrames(100, 100, -1.0);
-    EXPECT_TRUE(hinted(-1.0, 90000, 90000 + kFadeFrames - 1));
+    hints = hintReader(-1.0);
+    ASSERT_EQ(2, hints.size());
+    EXPECT_LE(hints[1].frame, 90000);
+    EXPECT_GE(hints[1].frame + hints[1].frameCount, 90000 + kFadeFrames);
+
+    // The target is unknown after a seek
+    seek(70000);
+    EXPECT_EQ(1, hintReader(1.0).size());
+
+    // Nothing to read at the current position
+    seek(-100000);
+    readFrames(100, 100);
+    hints = hintReader(1.0);
+    ASSERT_EQ(1, hints.size());
+    EXPECT_LE(hints[0].frame, 50000 - kFadeFrames);
 }

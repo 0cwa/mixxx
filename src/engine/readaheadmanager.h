@@ -130,10 +130,17 @@ class ReadAheadManager {
     void addReadLogEntry(double virtualPlaypositionStart,
                          double virtualPlaypositionEndNonInclusive);
 
-    /// Crossfades pOutput with the samples at m_crossFadeSample, from
-    /// m_crossFadeGain to newGain, and advances both. Returns false and leaves
-    /// pOutput unchanged if the samples are not available.
-    bool crossFade(CSAMPLE* pOutput,
+    /// Samples that are mixed into the output for a crossfade
+    struct CrossFade {
+        SINT sample = 0; // the next sample to read
+        CSAMPLE_GAIN gain = CSAMPLE_GAIN_ZERO;
+        bool cacheMiss = false;
+    };
+
+    /// Crossfades pOutput with the samples of pFade, from its current gain to
+    /// newGain, and advances pFade.
+    void crossFade(CrossFade* pFade,
+            CSAMPLE* pOutput,
             SINT numSamples,
             CSAMPLE_GAIN newGain,
             bool reverse,
@@ -146,8 +153,9 @@ class ReadAheadManager {
     double m_currentPosition; // In absolute samples
     CachingReader* m_pReader;
     CSAMPLE* m_pCrossFadeBuffer;
-    CSAMPLE_GAIN m_crossFadeGain; // of the samples at m_crossFadeSample
-    SINT m_crossFadeSample;       // next sample to crossfade with
+    CrossFade m_fadeIn;    // samples before the next target
+    CrossFade m_fadeOut;   // samples before a target that has been given up
+    SINT m_fadeOutSamples; // remaining length of m_fadeOut
     mixxx::audio::FramePos m_nextTargetPosition;
     int m_cacheMissCount;
     bool m_cacheMissExpected;
