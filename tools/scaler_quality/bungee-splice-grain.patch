@@ -1,0 +1,295 @@
+diff --git a/bungee/Bungee.h b/bungee/Bungee.h
+index 2d384cb..afd3aa7 100644
+--- a/bungee/Bungee.h
++++ b/bungee/Bungee.h
+@@ -167,6 +167,9 @@ struct Functions
+
+ 	/** @brief Returns true if the stretcher is flushed. */
+ 	bool (*isFlushed)(const void *implementation);
++
++	/** @brief Replaces the audio of the grain where the input jumps. */
++	void (*spliceGrain)(void *implementation, const float *data, intptr_t channelStride, int muteFrameCountHead, int muteFrameCountTail);
+ };
+
+ #ifdef __cplusplus
+@@ -335,6 +338,29 @@ struct Stretcher
+ 		functions->analyseGrain(state, data, channelStride, muteFrameCountHead, muteFrameCountTail);
+ 	}
+
++	/**
++	 * @brief Joins unrelated input audio without a dip or a click, for example at the end of a loop.
++	 *
++	 * Call this between analyseGrain() and synthesiseGrain(), for the first grain whose centre lies behind
++	 * the jump. Request::position should keep advancing as if there was no jump. Every grain should be given
++	 * the audio of one side of the jump only, including the audio beyond the jump that will not be heard.
++	 * For the first grain behind the jump, pass the audio that would have followed without the jump to
++	 * analyseGrain() and the audio that is heard instead to this function.
++	 *
++	 * Frequencies that are similarly strong on both sides continue with the phase they had before the jump.
++	 * All others start with their original phase. If the audio is neither stretched nor pitch shifted, the
++	 * following grains gradually return to their original phases, so that the output equals the input again.
++	 *
++	 * @param data Pointer to input audio data (per-channel, non-interleaved) for the range given by specifyGrain().
++	 * @param channelStride Stride between channels in the data buffer.
++	 * @param muteFrameCountHead Number of unavailable frames at the start of the buffer (default 0).
++	 * @param muteFrameCountTail Number of unavailable frames at the end of the buffer (default 0).
++	 */
++	inline void spliceGrain(const float *data, intptr_t channelStride, int muteFrameCountHead = 0, int muteFrameCountTail = 0)
++	{
++		functions->spliceGrain(state, data, channelStride, muteFrameCountHead, muteFrameCountTail);
++	}
++
+ 	/**
+ 	 * @brief Completes processing of the grain of audio previously set up with specifyGrain() and analyseGrain().
+ 	 *
+diff --git a/src/Grain.cpp b/src/Grain.cpp
+index 8b120ef..d129df9 100644
+--- a/src/Grain.cpp
++++ b/src/Grain.cpp
+@@ -61,6 +61,9 @@ InputChunk Grain::specify(const Request &r, Grain &previous, SampleRates sampleR
+
+ 	analysis.speed = analysis.hopIdeal / (1 << log2SynthesisHop);
+
++	// At the original speed the count is held until the original phases are restored, see Synthesis::settle()
++	splice = continuous ? std::max(previous.splice - !originalSpeed(), 0) : 0;
++
+ 	{
+ 		passthrough = std::abs(analysis.speed) == 1. ? int(analysis.speed) : 0;
+ 		if (continuous && passthrough != previous.passthrough)
+diff --git a/src/Grain.h b/src/Grain.h
+index 6c07191..b8005ac 100644
+--- a/src/Grain.h
++++ b/src/Grain.h
+@@ -39,6 +39,7 @@ struct Grain
+
+ 	double requestHop{};
+ 	bool continuous{};
++	int splice{}; // Synthesis::spliceGrains at a splice, counts down to 0 on the grains behind it
+ 	int passthrough{};
+ 	int validBinCount{};
+ 	int muteFrameCountHead{};
+@@ -65,6 +66,11 @@ struct Grain
+ 		return analysis.hop < 0;
+ 	}
+
++	bool originalSpeed() const
++	{
++		return std::abs(std::abs(analysis.speed) - 1.) < 1e-6;
++	}
++
+ 	bool valid() const
+ 	{
+ 		return !std::isnan(request.position);
+diff --git a/src/Stretcher.cpp b/src/Stretcher.cpp
+index 896f469..2a5c951 100644
+--- a/src/Stretcher.cpp
++++ b/src/Stretcher.cpp
+@@ -44,6 +44,31 @@ InputChunk Internal::Stretcher::specifyGrain(const Request &request, double buff
+ void Internal::Stretcher::analyseGrain(const float *data, std::ptrdiff_t stride, int muteFrameCountHead, int muteFrameCountTail)
+ {
+ 	Instrumentation::Call call(*this, 1);
++
++	analyse(data, stride, muteFrameCountHead, muteFrameCountTail);
++}
++
++void Internal::Stretcher::spliceGrain(const float *data, std::ptrdiff_t stride, int muteFrameCountHead, int muteFrameCountTail)
++{
++	Instrumentation::Call call(*this, 2);
++	expected = 2; // synthesiseGrain() is still to come
++
++	auto &grain = grains[0];
++
++	// Without a previous grain there is no phase to continue.
++	if (grain.valid() && grain.continuous)
++	{
++		grain.splice = 0;
++		synthesis.synthesise(log2SynthesisHop, grain, grains[1]);
++		synthesis.beginSplice(grain);
++		grain.passthrough = 0;
++	}
++
++	analyse(data, stride, muteFrameCountHead, muteFrameCountTail);
++}
++
++void Internal::Stretcher::analyse(const float *data, std::ptrdiff_t stride, int muteFrameCountHead, int muteFrameCountTail)
++{
+ 	const Assert::FloatingPointExceptions floatingPointExceptions(FE_INEXACT | FE_UNDERFLOW | FE_DENORMALOPERAND);
+
+ 	auto &grain = grains[0];
+@@ -96,7 +121,10 @@ void Internal::Stretcher::synthesiseGrain(OutputChunk &outputChunk)
+ 	{
+ 		BUNGEE_ASSERT1(!grain.passthrough || grain.analysis.speed == grain.passthrough);
+
+-		synthesis.synthesise(log2SynthesisHop, grain, grains[1]);
++		if (grain.splice == Synthesis::spliceGrains)
++			synthesis.splice(grain);
++		else
++			synthesis.synthesise(log2SynthesisHop, grain, grains[1]);
+
+ 		BUNGEE_ASSERT2(!grain.passthrough || grain.rotation.topRows(grain.validBinCount).isZero());
+
+diff --git a/src/Stretcher.h b/src/Stretcher.h
+index 8e4fa49..4c2360b 100644
+--- a/src/Stretcher.h
++++ b/src/Stretcher.h
+@@ -35,9 +35,14 @@ struct Stretcher :
+
+ 	void analyseGrain(const float *inputAudio, std::ptrdiff_t stride, int muteFrameCountHead, int muteFrameCountTail);
+
++	void spliceGrain(const float *inputAudio, std::ptrdiff_t stride, int muteFrameCountHead, int muteFrameCountTail);
++
+ 	void synthesiseGrain(OutputChunk &outputChunk);
+
+ 	bool isFlushed() const;
++
++private:
++	void analyse(const float *inputAudio, std::ptrdiff_t stride, int muteFrameCountHead, int muteFrameCountTail);
+ };
+
+ template <class S, const char *const *e, const char *const *v>
+@@ -58,6 +63,7 @@ struct Functions :
+ 		analyseGrain = [](void *stretcher, const float *data, intptr_t channelStride, int muteFrameCountHead, int muteFrameCountTail) { reinterpret_cast<S *>(stretcher)->analyseGrain(data, channelStride, muteFrameCountHead, muteFrameCountTail); };
+ 		synthesiseGrain = [](void *stretcher, OutputChunk *outputChunk) { reinterpret_cast<S *>(stretcher)->synthesiseGrain(*outputChunk); };
+ 		isFlushed = [](const void *stretcher) { return reinterpret_cast<const S *>(stretcher)->grains.flushed(); };
++		spliceGrain = [](void *stretcher, const float *data, intptr_t channelStride, int muteFrameCountHead, int muteFrameCountTail) { reinterpret_cast<S *>(stretcher)->spliceGrain(data, channelStride, muteFrameCountHead, muteFrameCountTail); };
+ 	}
+ };
+
+diff --git a/src/Synthesis.cpp b/src/Synthesis.cpp
+index fd8b797..595b65c 100644
+--- a/src/Synthesis.cpp
++++ b/src/Synthesis.cpp
+@@ -8,6 +8,9 @@
+ #include "Stretch.h"
+ #include "log2.h"
+
++#include <algorithm>
++#include <cmath>
++
+ namespace Bungee {
+
+ static constexpr int flagReverse0 = 1 << 0;
+@@ -38,6 +41,79 @@ struct Synthesis::Temporal
+ 	}
+ };
+
++// Called with the grain as it would have been without the splice.
++void Synthesis::beginSplice(Grain &grain)
++{
++	const auto n = grain.validBinCount;
++	if (grain.reverse())
++		splicePhase.topRows(n) = grain.rotation.topRows(n) - grain.phase.topRows(n);
++	else
++		splicePhase.topRows(n) = grain.rotation.topRows(n) + grain.phase.topRows(n);
++	spliceEnergy.topRows(n) = grain.energy.topRows(n);
++	grain.splice = spliceGrains;
++}
++
++// Continues the phase of every partial that is similarly strong on both sides of the splice. Called instead of
++// synthesise() with the grain as it is behind the splice.
++void Synthesis::splice(Grain &grain)
++{
++	constexpr auto maxEnergyRatio = 4.f;
++
++	Stretch::Frequency(grain.analysis.speed)(grain.validBinCount, grain.rotation, grain.phase);
++
++	int n = 0;
++	for (const auto &partial : grain.partials)
++	{
++		const auto peak = partial.peak;
++		const auto ratio = grain.energy[peak] / (spliceEnergy[peak] + 1e-20f);
++
++		Phase::Type rotation = 0;
++		if (ratio <= maxEnergyRatio && ratio >= 1.f / maxEnergyRatio)
++			rotation = grain.reverse() ? splicePhase[peak] + grain.phase[peak] : splicePhase[peak] - grain.phase[peak];
++
++		const Phase::Type change = rotation - grain.rotation[peak];
++		do
++			grain.rotation[n] += change;
++		while (++n < partial.end);
++	}
++
++	--grain.splice;
++}
++
++// Removes the rotation that is left over from a splice where this is not heard: at once from partials that
++// suddenly become louder, and gradually from all others if there is no other reason to rotate them.
++void Synthesis::settle(int log2SynthesisHop, Grain &grain, const Grain &previous)
++{
++	constexpr auto onsetEnergyRatio = 3.f;
++	constexpr auto maxDetune = 0.0046; // 8 cents
++
++	const auto n = grain.validBinCount;
++	const bool restore = grain.originalSpeed();
++	Stretch::Frequency(grain.analysis.speed)(n, unspliced, grain.phase);
++
++	int m = 0;
++	for (const auto &partial : grain.partials)
++	{
++		const auto peak = partial.peak;
++		const Phase::Type excess = grain.rotation[peak] - unspliced[peak];
++		int target = excess;
++		if (grain.energy[peak] > onsetEnergyRatio * previous.energy[peak])
++			target = 0;
++		else if (restore)
++		{
++			const double step = maxDetune * peak * (1 << 16 >> (grain.log2TransformLength - log2SynthesisHop));
++			target = excess > step ? excess - step : excess < -step ? excess + step : 0;
++		}
++
++		do
++			grain.rotation[m] += target - excess;
++		while (++m < partial.end);
++	}
++
++	if (restore && (grain.rotation.topRows(n) == unspliced.topRows(n)).all())
++		grain.splice = 0;
++}
++
+ void Synthesis::synthesise(int log2SynthesisHop, Grain &grain, Grain &previous)
+ {
+ 	Stretch::Frequency(grain.analysis.speed)(grain.validBinCount, grain.rotation, grain.phase);
+@@ -71,6 +147,9 @@ void Synthesis::synthesise(int log2SynthesisHop, Grain &grain, Grain &previous)
+
+ 	const auto mNyquist = Fourier::binCount(grain.log2TransformLength) - 1;
+ 	grain.rotation[mNyquist] = grain.rotation[mNyquist - 1];
++
++	if (grain.splice)
++		settle(log2SynthesisHop, grain, previous);
+ }
+
+ } // namespace Bungee
+diff --git a/src/Synthesis.h b/src/Synthesis.h
+index d9f87cf..d8aca1f 100644
+--- a/src/Synthesis.h
++++ b/src/Synthesis.h
+@@ -17,12 +17,29 @@ struct Synthesis
+
+ 	Eigen::ArrayX<Phase::Type> delta;
+
++	// Output phase and energy that the grain would have had without a splice.
++	Eigen::ArrayX<Phase::Type> splicePhase;
++	Eigen::ArrayXf spliceEnergy;
++	Eigen::ArrayX<Phase::Type> unspliced; // rotation without the phase left over from a splice
++
++	// Number of grains for which onsets are restored behind a splice (about 4 seconds)
++	static constexpr int spliceGrains = 344;
++
+ 	Synthesis(int log2TransformLength)
+ 	{
+ 		Fourier::resize<true>(log2TransformLength, 1, delta);
++		Fourier::resize<true>(log2TransformLength, 1, splicePhase);
++		Fourier::resize<true>(log2TransformLength, 1, spliceEnergy);
++		Fourier::resize<true>(log2TransformLength, 1, unspliced);
+ 	}
+
+ 	void synthesise(int log2SynthesisHop, Grain &grain, Grain &previous);
++
++	void beginSplice(Grain &grain);
++	void splice(Grain &grain);
++
++private:
++	void settle(int log2SynthesisHop, Grain &grain, const Grain &previous);
+ };
+
+ } // namespace Bungee
