@@ -44,6 +44,10 @@ and the input tracks, and `MIXXX_SCALER_QUALITY_SAMPLERATE=48000` to run the
 engine at another rate. The tracks stay at 44.1 kHz, so every scaler also
 resamples, as it does for most users.
 
+`loop_wraps.py out/loops` prints dip depth, dip duration and click energy at
+each loop wrap from raw recordings. Use it to compare crossfades: the
+`dip_db` values in the report are smoothed and understate short dips.
+
 `bungee_reference.cpp` stretches the same input with Bungee outside Mixxx
 and compares it with a raw harness recording, to tell Bungee behaviour from
 wrapper behaviour.
