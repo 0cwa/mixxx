@@ -3100,6 +3100,7 @@ if(BUILD_TESTING)
     src/test/rotary_test.cpp
     src/test/samplebuffertest.cpp
     src/test/schemamanager_test.cpp
+    src/test/scalerqualitytest.cpp
     src/test/searchqueryparsertest.cpp
     src/test/seratobeatgridtest.cpp
     src/test/seratomarkerstest.cpp

@@ -1,0 +1,47 @@
+# Keylock scaler audio quality harness
+
+`src/test/scalerqualitytest.cpp` (`ScalerQualityTest.*` in `mixxx-test`)
+plays generated tracks through the real EngineMixer, EngineBuffer,
+ReadAheadManager, CachingReader and keylock scaler, and records the deck
+output after EnginePregain. Only the sound card is missing: callbacks run back
+to back. The tests are skipped unless `MIXXX_SCALER_QUALITY_OUT` is set.
+
+Signals (12 s, 44.1 kHz, 32-bit float): a 440 Hz sine at -6 dBFS, a click
+track (1.5 ms 3 kHz bursts every 0.5 s), and programme material peaking at
+0.95 (a sustained chord, with kick and hats from 6 s on).
+
+Scenarios, for linear (keylock off), SoundTouch, Rubber Band R3 and Bungee,
+at 256, 1024 and 4096 frame callbacks (5.8, 23 and 93 ms):
+
+- `Steady`: tempo 0.6, 0.85, 1.0, 1.4, 1.5 and reverse; level, envelope
+  modulation, pitch wobble, sine-fit SNR, clicks/discontinuities, dropouts,
+  click timing against the reported play position, transient width and
+  pre-echo, programme peaks, deck gain 0.8.
+- `Transitions`: play start and stop, seek while playing, direction changes,
+  tempo steps.
+- `Loops`: loops of about 1 s, 250 ms and 62 ms whose end is 180 degrees out
+  of phase with the start, an exact number of periods, and 0.33 period off.
+- `Timing`: processing time per callback (run it on its own).
+
+## Running
+
+```sh
+# Bungee v2.4.15 as in the fork CI; prints the CMake arguments
+tools/scaler_quality/build_bungee.sh <work-dir>
+cmake -B build -DBUNGEE=ON -DBungee_INCLUDE_DIR=... -DBungee_LIBRARY=...
+cmake --build build --target mixxx-test
+
+MIXXX_SCALER_QUALITY_OUT=out/steady build/mixxx-test \
+    --gtest_filter='ScalerQualityTest.Steady'
+# likewise Transitions, Loops; Timing alone
+python3 tools/scaler_quality/report.py out/steady out/transitions out/loops
+```
+
+Optional environment: `MIXXX_SCALER_QUALITY_ENGINES=linear,bungee`,
+`MIXXX_SCALER_QUALITY_FILTER=<substring of a run name>`, and
+`MIXXX_SCALER_QUALITY_RAW=1` to also write each run's left channel (`.f32`)
+and the input tracks.
+
+`bungee_reference.cpp` stretches the same input with Bungee outside Mixxx
+and compares it with a raw harness recording, to tell Bungee behaviour from
+wrapper behaviour.

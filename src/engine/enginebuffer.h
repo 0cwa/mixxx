@@ -509,6 +509,8 @@ class EngineBuffer : public EngineObject {
     FRIEND_TEST(EngineBufferTest, ReadFadeOut);
     FRIEND_TEST(EngineBufferTest, RateTempTest);
     FRIEND_TEST(EngineBufferTest, RatePermTest);
+    // Reads m_pScale to confirm which scaler produced the measured audio.
+    friend class ScalerQualityTest;
 #ifdef __BUNGEE__
     FRIEND_TEST(EngineBufferBungeeTest, BungeeRapidReconfigurationAndEngineChanges);
     FRIEND_TEST(EngineBufferBungeeLayoutTest, StaleScalerLayoutIsClearedBothDirections);
