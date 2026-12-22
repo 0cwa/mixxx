@@ -16,27 +16,27 @@ namespace {
 // ReadAheadManager rounds both ends of a loop to frames
 constexpr SINT kRoundingFrames = 2;
 
+constexpr SINT kStepFrames = LoopJumpSearch::kGrainFrames / 32;
+
 double square(double value) {
     return value * value;
 }
 
 } // namespace
 
-LoopJumpSearch::LoopJumpSearch(SINT grainFrames, mixxx::audio::SampleRate sampleRate)
-        : m_grainFrames(grainFrames),
-          m_maxOffsetFrames(static_cast<SINT>(sampleRate.value() / 20)), // 50 ms
-          m_pFft(std::make_unique<FFT>(static_cast<int>(grainFrames))),
-          m_window(grainFrames),
-          m_binWeights(grainFrames / 2 + 1),
-          m_loopEndAudio(grainFrames),
-          m_loopStartAudio(grainFrames),
-          m_real(grainFrames),
-          m_imag(grainFrames) {
-    for (SINT i = 0; i < grainFrames; ++i) {
-        m_window[i] = 0.5 - 0.5 * std::cos(2 * M_PI * i / grainFrames);
+LoopJumpSearch::LoopJumpSearch()
+        : m_pFft(std::make_unique<FFT>(static_cast<int>(kGrainFrames))),
+          m_window(kGrainFrames),
+          m_binWeights(kGrainFrames / 2 + 1),
+          m_loopEndAudio(kGrainFrames),
+          m_loopStartAudio(kGrainFrames),
+          m_real(kGrainFrames),
+          m_imag(kGrainFrames) {
+    for (SINT i = 0; i < kGrainFrames; ++i) {
+        m_window[i] = 0.5 - 0.5 * std::cos(2 * M_PI * i / kGrainFrames);
     }
     // Without a weight, the many high frequencies would count too much
-    for (SINT bin = 1; bin <= grainFrames / 2; ++bin) {
+    for (SINT bin = 1; bin <= kGrainFrames / 2; ++bin) {
         m_binWeights[bin] = 1 / std::sqrt(static_cast<double>(bin));
     }
     clear();
@@ -54,7 +54,10 @@ void LoopJumpSearch::clear() {
     m_bestDifference = std::numeric_limits<double>::max();
 }
 
-void LoopJumpSearch::setLoop(SINT startFrame, SINT endFrame) {
+void LoopJumpSearch::setLoop(SINT startFrame,
+        SINT endFrame,
+        SINT trackEndFrame,
+        SINT maxOffsetFrames) {
     if (m_hasLoop && startFrame == m_loopStartFrame && endFrame == m_loopEndFrame) {
         return;
     }
@@ -62,8 +65,17 @@ void LoopJumpSearch::setLoop(SINT startFrame, SINT endFrame) {
     m_hasLoop = true;
     m_loopStartFrame = startFrame;
     m_loopEndFrame = endFrame;
-    m_lastCandidate = std::min(m_maxOffsetFrames, (endFrame - startFrame) / 4);
-    m_nextCandidate = -m_lastCandidate;
+    const SINT maxOffset = std::min(maxOffsetFrames, (endFrame - startFrame) / 4);
+    const SINT framesBeforeStart = startFrame - kGrainFrames / 2;
+    const SINT framesBehindEnd = trackEndFrame - endFrame - kGrainFrames / 2;
+    if (framesBeforeStart < 0 || framesBehindEnd < 0) {
+        // Too close to the start or end of the track. Jump at the loop end.
+        m_lastCandidate = -1;
+        return;
+    }
+    m_lastCandidate = std::min(maxOffset, framesBeforeStart);
+    // The loop end itself is always one of the candidates
+    m_nextCandidate = -(std::min(maxOffset, framesBehindEnd) / kStepFrames * kStepFrames);
 }
 
 std::optional<SINT> LoopJumpSearch::offsetFrames() const {
@@ -87,9 +99,9 @@ bool LoopJumpSearch::readWindowed(ReadAheadManager* pReadAheadManager,
         SINT bufferFrames,
         mixxx::audio::ChannelCount channelCount,
         std::vector<double>* pOutput) const {
-    const SINT firstFrame = centerFrame - m_grainFrames / 2;
-    for (SINT done = 0; done < m_grainFrames;) {
-        const SINT frames = std::min(bufferFrames, m_grainFrames - done);
+    const SINT firstFrame = centerFrame - kGrainFrames / 2;
+    for (SINT done = 0; done < kGrainFrames;) {
+        const SINT frames = std::min(bufferFrames, kGrainFrames - done);
         // Silence next to the track would be a bad match for everything
         if (pReadAheadManager->readTrackFrames(
                     firstFrame + done, frames, false, pBuffer, channelCount) !=
@@ -138,8 +150,8 @@ void LoopJumpSearch::searchStep(ReadAheadManager* pReadAheadManager,
             m_imag.data());
     double difference = 0;
     double sum = 0;
-    for (SINT bin = 1; bin <= m_grainFrames / 2; ++bin) {
-        const SINT mirror = m_grainFrames - bin;
+    for (SINT bin = 1; bin <= kGrainFrames / 2; ++bin) {
+        const SINT mirror = kGrainFrames - bin;
         const double endReal = m_real[bin] + m_real[mirror];
         const double endImag = m_imag[bin] - m_imag[mirror];
         const double startReal = m_imag[bin] + m_imag[mirror];
@@ -154,5 +166,5 @@ void LoopJumpSearch::searchStep(ReadAheadManager* pReadAheadManager,
         m_bestDifference = difference / sum;
         m_bestCandidate = m_nextCandidate;
     }
-    m_nextCandidate += m_grainFrames / 32;
+    m_nextCandidate += kStepFrames;
 }

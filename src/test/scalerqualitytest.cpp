@@ -1519,10 +1519,13 @@ TEST_F(ScalerQualityTest, LoopJumpSearch) {
             continue;
         }
         TrackReadAhead readAhead(Track::newTemporary(fields[1]));
-        LoopJumpSearch search(4096, mixxx::audio::SampleRate(44100));
+        LoopJumpSearch search;
         std::vector<CSAMPLE> buffer(4096 * readAhead.m_channelCount);
         const SINT start = fields[2].toInt();
-        search.setLoop(start, start + fields[3].toInt());
+        search.setLoop(start,
+                start + fields[3].toInt(),
+                std::numeric_limits<SINT>::max(),
+                2205);
         QJsonArray micros;
         while (!search.offsetFrames() && micros.size() < 100) {
             const auto begin = std::chrono::steady_clock::now();

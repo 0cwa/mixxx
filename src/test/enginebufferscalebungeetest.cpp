@@ -207,6 +207,24 @@ class LoopedNoiseReadAhead final : public LoopedToneReadAhead {
     std::vector<CSAMPLE> m_noise;
 };
 
+/// The same track without its first frames
+class ShiftedReadAhead final : public LoopedToneReadAhead {
+  public:
+    ShiftedReadAhead(const LoopedToneReadAhead* pTrack, SINT shift)
+            : LoopedToneReadAhead(0, 1),
+              m_pTrack(pTrack),
+              m_shift(shift) {
+    }
+
+    CSAMPLE trackSample(SINT frame, int channel) const override {
+        return m_pTrack->trackSample(frame + m_shift, channel);
+    }
+
+  private:
+    const LoopedToneReadAhead* m_pTrack;
+    const SINT m_shift;
+};
+
 struct ToneQuality {
     double lowestDb; // lowest level relative to the tone, over 10 ms
     double clickDb;  // largest sample that does not belong to the tone
@@ -525,6 +543,41 @@ TEST(EngineBufferScaleBungeeTest, VeryShortLoopsStayBounded) {
     }
 }
 
+// The distance to the jump is in frames of the track. It must fit into the
+// buffers, which depend on the sample rate of the engine.
+TEST(EngineBufferScaleBungeeTest, LoopsOfOtherSampleRates) {
+    if (!EngineBufferScaleBungee::joinsJumps()) {
+        GTEST_SKIP() << "This Bungee library has no spliceGrain()";
+    }
+    for (const int engineRate : {22050, 44100, 96000, 192000}) {
+        for (const int trackRate : {22050, 44100, 96000, 192000}) {
+            for (const double tempo : {1.0, -1.0, 1.4}) {
+                SCOPED_TRACE(testing::Message() << "engine " << engineRate << " track "
+                                                << trackRate << " tempo " << tempo);
+                // The best jump is as far ahead of or behind the loop end as possible
+                const SINT offset = trackRate / 20 / 128 * 128 * (tempo == 1.4 ? -1 : 1);
+                LoopedNoiseReadAhead readAhead(trackRate, trackRate, offset);
+                EngineBufferScaleBungee scaler(&readAhead);
+                scaler.setSignal(mixxx::audio::SampleRate(engineRate),
+                        mixxx::audio::ChannelCount::stereo());
+                const double baseRate = static_cast<double>(trackRate) / engineRate;
+                double tempoRatio = tempo;
+                double pitchRatio = 1.0;
+                scaler.setScaleParameters(baseRate, &tempoRatio, &pitchRatio);
+                double sourceFrames = 0;
+                const auto output = runScaler(&scaler, 3 * engineRate, &sourceFrames);
+                EXPECT_NEAR(sourceFrames,
+                        output.size() * baseRate * std::abs(tempo),
+                        2.0 * std::max(baseRate, 1.0));
+                EXPECT_TRUE(std::all_of(output.begin(), output.end(), [](CSAMPLE sample) {
+                    return util_isfinite(static_cast<double>(sample)) &&
+                            std::abs(sample) < 2.0f;
+                }));
+            }
+        }
+    }
+}
+
 // The audio next to the loop is not cached
 TEST(EngineBufferScaleBungeeTest, MissingAudioNextToLoopDoesNotClick) {
     if (!EngineBufferScaleBungee::joinsJumps()) {
@@ -548,10 +601,11 @@ TEST(EngineBufferScaleBungeeTest, MissingAudioNextToLoopDoesNotClick) {
 TEST(LoopJumpSearchTest, FindsMatchingAudio) {
     const auto stereo = mixxx::audio::ChannelCount::stereo();
     std::vector<CSAMPLE> buffer(1000 * stereo);
-    // Candidates are 128 frames apart, from -2205 to 2205
-    for (const SINT offset : {-2205, -925, 867, 2147}) {
+    constexpr SINT kTrackEnd = 62050;
+    // Candidates are 128 frames apart, from -2176 to 2176
+    for (const SINT offset : {-2176, -896, 896, 2176}) {
         LoopedNoiseReadAhead readAhead(20000, 22050, offset);
-        LoopJumpSearch search(4096, mixxx::audio::SampleRate(kSampleRate));
+        LoopJumpSearch search;
         const auto run = [&](int steps) {
             for (int i = 0; i < steps; ++i) {
                 search.searchStep(&readAhead, buffer.data(), 1000, stereo);
@@ -559,10 +613,10 @@ TEST(LoopJumpSearchTest, FindsMatchingAudio) {
         };
         run(40);
         EXPECT_FALSE(search.offsetFrames()); // no loop
-        search.setLoop(20000, 42050);
+        search.setLoop(20000, 42050, kTrackEnd, 2205);
         run(34);
         EXPECT_FALSE(search.offsetFrames());
-        search.setLoop(20000, 42050);
+        search.setLoop(20000, 42050, kTrackEnd, 2205);
         run(1);
         EXPECT_EQ(offset, search.offsetFrames());
         EXPECT_TRUE(search.isLoopJump(42051, 20000, false));
@@ -571,7 +625,7 @@ TEST(LoopJumpSearchTest, FindsMatchingAudio) {
         EXPECT_FALSE(search.isLoopJump(42040, 20000, false));
 
         // The loop was changed
-        search.setLoop(20001, 42050);
+        search.setLoop(20001, 42050, kTrackEnd, 2205);
         EXPECT_FALSE(search.offsetFrames());
         // Wait for missing audio
         readAhead.m_missingFrom = 42050;
@@ -585,6 +639,46 @@ TEST(LoopJumpSearchTest, FindsMatchingAudio) {
     }
 }
 
+// The compared audio must be inside of the track, otherwise the search would
+// wait for it forever
+TEST(LoopJumpSearchTest, StaysInsideOfTrack) {
+    const auto stereo = mixxx::audio::ChannelCount::stereo();
+    std::vector<CSAMPLE> buffer(1000 * stereo);
+    struct {
+        SINT loopStart;
+        SINT trackEnd;
+        SINT bestOffset; // of the audio
+        SINT foundOffset;
+    } constexpr kCases[] = {
+            {2048 + 300, 100000, 256, 256},
+            {2048 + 300, 100000, -2176, -2176},
+            {20000, 42050 + 2048 + 300, -256, -256},
+            {20000, 42050 + 2048 + 300, 2176, 2176},
+            {2047, 100000, -256, 0},
+            {0, 22050, -256, 0},
+            {20000, 42050 + 2047, 256, 0},
+    };
+    for (const auto& testCase : kCases) {
+        SCOPED_TRACE(testing::Message() << "loop start " << testCase.loopStart
+                                        << " track end " << testCase.trackEnd);
+        // Same audio as for a loop far from the edges, but the track is cut off
+        LoopedNoiseReadAhead readAhead(20000, 22050, testCase.bestOffset);
+        ShiftedReadAhead shifted(&readAhead, 20000 - testCase.loopStart);
+        shifted.m_missingBefore = 0;
+        shifted.m_missingFrom = testCase.trackEnd;
+        LoopJumpSearch search;
+        search.setLoop(testCase.loopStart,
+                testCase.loopStart + 22050,
+                testCase.trackEnd,
+                2205);
+        for (int i = 0; i < 35; ++i) {
+            search.searchStep(&shifted, buffer.data(), 1000, stereo);
+        }
+        EXPECT_EQ(testCase.foundOffset, search.offsetFrames());
+        EXPECT_FALSE(shifted.m_wasMissing);
+    }
+}
+
 // The audio is the same on both sides of the best point, so nothing must be
 // heard of a jump there. The position must not depend on it.
 TEST(EngineBufferScaleBungeeTest, JumpsAtTheBestPoint) {
@@ -594,7 +688,7 @@ TEST(EngineBufferScaleBungeeTest, JumpsAtTheBestPoint) {
     constexpr SINT kLoopStart = 20000;
     constexpr SINT kLoopFrames = 22050;
     for (const double tempo : {1.0, -1.0}) {
-        for (const SINT offset : {-2205, -925, 867, 2147}) {
+        for (const SINT offset : {-2176, -896, 896, 2176}) {
             SCOPED_TRACE(testing::Message() << "tempo " << tempo << " offset " << offset);
             LoopedNoiseReadAhead readAhead(kLoopStart, kLoopFrames, offset);
             EngineBufferScaleBungee scaler(&readAhead);

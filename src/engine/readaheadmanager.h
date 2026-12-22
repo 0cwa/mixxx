@@ -1,6 +1,7 @@
 #pragma once
 
 #include <gsl/pointers>
+#include <limits>
 #include <list>
 
 #include "audio/frame.h"
@@ -58,6 +59,8 @@ class ReadAheadManager {
         bool inLoop = false;
         SINT loopStartFrame = 0;
         SINT loopEndFrame = 0;
+        /// The largest value if the length of the track is unknown
+        SINT trackEndFrame = std::numeric_limits<SINT>::max();
     };
 
     /// Like getNextSamples(), but without the crossfade into a loop start or

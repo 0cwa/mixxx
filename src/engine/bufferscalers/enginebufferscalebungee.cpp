@@ -34,12 +34,15 @@ constexpr bool kJoinJumps = HasSpliceGrain<Bungee::Stretcher<Bungee::Basic>>;
 
 // Audio that is kept in the cache on both sides of a jump and its target, in
 // grains. A grain needs half its length, plus the distance of two grains, plus
-// the 50 ms of LoopJumpSearch.
+// the distance of a jump found by LoopJumpSearch.
 constexpr SINT kJumpContextGrains = 2;
 
-// Candidates of LoopJumpSearch per grain. There are up to 35, so the search
-// takes about 0.2 s.
+// Candidates of LoopJumpSearch per grain. There are up to 35 for a track with
+// 44.1 kHz, so the search takes about 0.2 s.
 constexpr int kSearchStepsPerGrain = 2;
+
+// The largest distance between a loop end and the jump
+constexpr double kMaxJumpOffsetSeconds = 0.05;
 
 // Length of the fade to silence where the audio next to a segment is missing
 constexpr SINT kMissingFadeFrames = 256;
@@ -132,10 +135,7 @@ void EngineBufferScaleBungee::onSignalChanged() {
     m_pStretcher = std::make_unique<Bungee::Stretcher<Bungee::Basic>>(
             sampleRates, channelCount, 0);
     if (kJoinJumps) {
-        // The maximum is for a pitch of two octaves up
-        const SINT grainFrames = (m_pStretcher->maxInputFrameCount() - 1) / 4;
-        m_pJumpSearch = std::make_unique<LoopJumpSearch>(
-                grainFrames, getOutputSignal().getSampleRate());
+        m_pJumpSearch = std::make_unique<LoopJumpSearch>();
     }
 
     // Keep enough room for the largest grain plus an additional read-ahead chunk.
@@ -262,14 +262,25 @@ SINT EngineBufferScaleBungee::readInput(
                     numSamples,
                     channelCount,
                     grainFrames,
-                    kJumpContextGrains * grainFrames,
+                    kJumpContextGrains *
+                            std::max(grainFrames, LoopJumpSearch::kGrainFrames),
                     &read));
     // This jump is still from the previous loop
     if (framesRead > 0) {
         updateSegments(read, framePosition);
     }
     if (read.inLoop && read.loopEndFrame - read.loopStartFrame >= grainFrames) {
-        m_pJumpSearch->setLoop(read.loopStartFrame, read.loopEndFrame);
+        // In frames of the track, which can have another sample rate. The
+        // input up to the jump has to fit into the buffer together with half a
+        // grain, see ensureInputForCurrentChunk().
+        const SINT maxOffsetFrames = static_cast<SINT>(std::min(
+                kMaxJumpOffsetSeconds * m_dBaseRate *
+                        getOutputSignal().getSampleRate().toDouble(),
+                m_inputBufferFrames / 2.0));
+        m_pJumpSearch->setLoop(read.loopStartFrame,
+                read.loopEndFrame,
+                read.trackEndFrame,
+                maxOffsetFrames);
     } else {
         m_pJumpSearch->clear();
     }

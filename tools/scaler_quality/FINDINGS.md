@@ -134,6 +134,9 @@ the track, in 36 one-beat loops of three tracks (median/worst, dB):
 
 - By this measure it helps a little at tempo 1.0 and not at other tempos. It
   was only listened to at tempo 1.0.
+- The candidates were moved after these measurements, so that the loop end
+  itself is one of them. In 51 loops the chosen point changed by at most 107
+  frames (2.4 ms), less than the 128 frames between two candidates.
 - The level error does not explain why the crossfade is heard as worse. It
   is short and close to the track everywhere else.
 - A step of the search takes 0.07 ms (99 % below 0.21 ms), a complete one 35

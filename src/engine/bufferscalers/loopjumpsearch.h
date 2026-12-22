@@ -24,12 +24,19 @@ class ReadAheadManager;
 /// thread and no lock involved. searchStep() does not allocate.
 class LoopJumpSearch final {
   public:
-    /// grainFrames is the length of the audio that is compared, a power of two
-    LoopJumpSearch(SINT grainFrames, mixxx::audio::SampleRate sampleRate);
+    /// Length of the audio that is compared, in frames of the track
+    static constexpr SINT kGrainFrames = 4096;
+
+    LoopJumpSearch();
     ~LoopJumpSearch();
 
-    /// Starts a new search, unless this is still the same loop
-    void setLoop(SINT startFrame, SINT endFrame);
+    /// Starts a new search, unless this is still the same loop. The distance
+    /// to the loop end is limited to maxOffsetFrames, a quarter of the loop, and
+    /// to where all of the compared audio is inside of the track.
+    void setLoop(SINT startFrame,
+            SINT endFrame,
+            SINT trackEndFrame,
+            SINT maxOffsetFrames);
 
     /// Forgets the loop and the result
     void clear();
@@ -57,8 +64,6 @@ class LoopJumpSearch final {
             mixxx::audio::ChannelCount channelCount,
             std::vector<double>* pOutput) const;
 
-    const SINT m_grainFrames;
-    const SINT m_maxOffsetFrames;
     const std::unique_ptr<FFT> m_pFft;
     std::vector<double> m_window;
     std::vector<double> m_binWeights;

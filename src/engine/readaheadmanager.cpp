@@ -82,6 +82,10 @@ SINT ReadAheadManager::getNextSamplesUnfaded(double dRate,
     if (pRead->inLoop) {
         pRead->loopStartFrame = static_cast<SINT>(std::lround(loopStart.value()));
         pRead->loopEndFrame = static_cast<SINT>(std::lround(loopEnd.value()));
+        const auto trackEnd = m_pLoopingControl->getTrackFrame();
+        if (trackEnd.isValid()) {
+            pRead->trackEndFrame = static_cast<SINT>(trackEnd.toLowerFrameBoundary().value());
+        }
     }
     return samples;
 }
