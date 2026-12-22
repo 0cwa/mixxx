@@ -637,3 +637,122 @@ TEST_F(ReadAheadManagerCrossfadeTest, HintsCrossfadeSamples) {
     ASSERT_EQ(1, hints.size());
     EXPECT_LE(hints[0].frame, 50000 - kFadeFrames);
 }
+
+TEST_F(ReadAheadManagerCrossfadeTest, UnfadedReportsJumps) {
+    constexpr SINT kContextFrames = 3000;
+    for (const double rate : {1.0, -1.0}) {
+        const SINT step = rate > 0 ? 1 : -1;
+        m_pLoop->setLoop(50000.3, 52100.6);
+        double expectedPosition = 0;
+        for (const bool unfaded : {false, true}) {
+            seek(51000);
+            SINT jumps = 0;
+            SINT nextFrame = 51000;
+            for (int i = 0; i < 60; ++i) {
+                ReadAheadManager::UnfadedRead read{nextFrame, false};
+                const SINT samples = unfaded
+                        ? m_pReadAheadManager->getNextSamplesUnfaded(rate,
+                                  m_pBuffer,
+                                  300 * m_channelCount,
+                                  m_channelCount,
+                                  2000,
+                                  kContextFrames,
+                                  &read)
+                        : m_pReadAheadManager->getNextSamples(rate,
+                                  m_pBuffer,
+                                  300 * m_channelCount,
+                                  m_channelCount);
+                const SINT startFrame = read.startFrame;
+                if (startFrame != nextFrame) {
+                    EXPECT_FALSE(read.crossFaded);
+                    ++jumps;
+                    // Both ends are rounded to frames
+                    EXPECT_NEAR(rate > 0 ? 52100.6 : 50000.3, nextFrame, 1.5);
+                    EXPECT_NEAR(rate > 0 ? 50000.3 : 52100.6, startFrame, 1.5);
+                }
+                nextFrame = startFrame + step * samples / m_channelCount;
+            }
+            if (unfaded) {
+                EXPECT_GE(jumps, 6);
+                // The crossfade makes no difference for the position
+                EXPECT_DOUBLE_EQ(expectedPosition, m_pReadAheadManager->getPlaypos());
+            } else {
+                expectedPosition = m_pReadAheadManager->getPlaypos();
+            }
+        }
+
+        // Both sides of the loop start and end must stay in the cache
+        HintVector hints;
+        m_pReadAheadManager->hintReader(rate, &hints, m_channelCount);
+        for (const SINT position : {50000, 52100}) {
+            EXPECT_TRUE(std::any_of(hints.cbegin(), hints.cend(), [&](const Hint& hint) {
+                return hint.frame <= position - kContextFrames &&
+                        hint.frame + hint.frameCount >= position + kContextFrames;
+            })) << position;
+        }
+    }
+}
+
+TEST_F(ReadAheadManagerCrossfadeTest, UnfadedSamplesContinueInTheTrack) {
+    m_pLoop->setLoop(5000, 7000);
+    seek(6900);
+    ReadAheadManager::UnfadedRead read;
+    const SINT samples = m_pReadAheadManager->getNextSamplesUnfaded(
+            1.0, m_pBuffer, 300 * m_channelCount, m_channelCount, 2000, 1000, &read);
+    ASSERT_EQ(100 * m_channelCount, samples);
+    EXPECT_EQ(6900, read.startFrame);
+    for (SINT i = 0; i < 100; ++i) {
+        ASSERT_FLOAT_EQ(trackSample(6900 + i, 0), m_pBuffer[i * 2]);
+    }
+    const double position = m_pReadAheadManager->getPlaypos();
+    EXPECT_EQ(CachingReader::ReadResult::AVAILABLE,
+            m_pReadAheadManager->readTrackFrames(7000, 50, false, m_pBuffer, m_channelCount));
+    EXPECT_FLOAT_EQ(trackSample(7000, 0), m_pBuffer[0]);
+    EXPECT_FLOAT_EQ(trackSample(7049, 1), m_pBuffer[99]);
+    m_pReadAheadManager->readTrackFrames(5000, 50, true, m_pBuffer, m_channelCount);
+    EXPECT_FLOAT_EQ(trackSample(4999, 0), m_pBuffer[0]);
+    EXPECT_FLOAT_EQ(trackSample(4950, 0), m_pBuffer[98]);
+    EXPECT_EQ(position, m_pReadAheadManager->getPlaypos());
+
+    m_pRampReader->m_missBeforeFrame = 5000;
+    EXPECT_EQ(CachingReader::ReadResult::UNAVAILABLE,
+            m_pReadAheadManager->readTrackFrames(5000, 50, true, m_pBuffer, m_channelCount));
+    EXPECT_EQ(CSAMPLE_ZERO, m_pBuffer[0]);
+}
+
+TEST_F(ReadAheadManagerCrossfadeTest, UnfadedStillFadesShortLoops) {
+    m_pLoop->setLoop(5000, 7000);
+    seek(5000);
+    const auto expected = readFrames(6000, 300);
+    seek(5000);
+    std::vector<CSAMPLE> samples;
+    int jumps = 0;
+    while (samples.size() < expected.size()) {
+        ReadAheadManager::UnfadedRead read;
+        const SINT numSamples = m_pReadAheadManager->getNextSamplesUnfaded(
+                1.0, m_pBuffer, 300 * m_channelCount, m_channelCount, 2001, 1000, &read);
+        if (!samples.empty() && read.startFrame == 5000) {
+            ++jumps;
+            EXPECT_TRUE(read.crossFaded);
+        }
+        samples.insert(samples.end(), m_pBuffer, m_pBuffer + numSamples);
+    }
+    EXPECT_EQ(2, jumps);
+    for (std::size_t i = 0; i < expected.size(); ++i) {
+        ASSERT_EQ(expected[i], samples[i]) << i;
+    }
+}
+
+TEST_F(ReadAheadManagerCrossfadeTest, UnfadedStillFadesAtTrackStart) {
+    for (const SINT loopStart : {999, 1000}) {
+        m_pLoop->setLoop(loopStart, 9000);
+        seek(8900);
+        ReadAheadManager::UnfadedRead read;
+        for (int i = 0; i < 2; ++i) {
+            m_pReadAheadManager->getNextSamplesUnfaded(
+                    1.0, m_pBuffer, 300 * m_channelCount, m_channelCount, 2000, 1000, &read);
+        }
+        EXPECT_EQ(loopStart, read.startFrame);
+        EXPECT_EQ(loopStart < 1000, read.crossFaded);
+    }
+}

@@ -45,6 +45,39 @@ class ReadAheadManager {
             SINT requested_samples,
             mixxx::audio::ChannelCount channelCount);
 
+    /// What a scaler that joins both sides of a jump on its own has to know
+    /// about the samples it reads
+    struct UnfadedRead {
+        /// Track frame of the first sample. If it does not follow the last
+        /// frame of the previous read, there was a jump in between.
+        SINT startFrame = 0;
+        /// Whether that jump has been crossfaded nevertheless
+        bool crossFaded = false;
+    };
+
+    /// Like getNextSamples(), but without the crossfade into a loop start or
+    /// jump target. Only loops shorter than grainFrames are crossfaded, and
+    /// jumps with less than half of it between them and the start or end of the
+    /// track. Use readTrackFrames() for the samples that would have followed
+    /// without the jump, and for those before the target. The reader is asked to keep
+    /// contextFrames of these in the cache.
+    virtual SINT getNextSamplesUnfaded(double dRate,
+            CSAMPLE* pOutput,
+            SINT requested_samples,
+            mixxx::audio::ChannelCount channelCount,
+            SINT grainFrames,
+            SINT contextFrames,
+            UnfadedRead* pRead);
+
+    /// Reads from anywhere in the track without changing the read-ahead
+    /// position. With reverse the frames before startFrame are returned
+    /// backwards. Fills pOutput with silence if the result is UNAVAILABLE.
+    virtual CachingReader::ReadResult readTrackFrames(SINT startFrame,
+            SINT numFrames,
+            bool reverse,
+            CSAMPLE* pOutput,
+            mixxx::audio::ChannelCount channelCount);
+
     /// Used to add a new EngineControls that ReadAheadManager will use to decide
     /// which samples to return.
     void addLoopingControl();
@@ -130,6 +163,14 @@ class ReadAheadManager {
     void addReadLogEntry(double virtualPlaypositionStart,
                          double virtualPlaypositionEndNonInclusive);
 
+    SINT readNextSamples(double dRate,
+            CSAMPLE* pOutput,
+            SINT requested_samples,
+            mixxx::audio::ChannelCount channelCount,
+            SINT unfadedGrainFrames);
+
+    bool canJumpUnfaded(bool reverse, SINT grainFrames) const;
+
     /// Samples that are mixed into the output for a crossfade
     struct CrossFade {
         SINT sample = 0; // the next sample to read
@@ -156,7 +197,10 @@ class ReadAheadManager {
     CrossFade m_fadeIn;    // samples before the next target
     CrossFade m_fadeOut;   // samples before a target that has been given up
     SINT m_fadeOutSamples; // remaining length of m_fadeOut
+    mixxx::audio::FramePos m_nextTriggerPosition;
     mixxx::audio::FramePos m_nextTargetPosition;
+    SINT m_unfadedContextFrames; // 0 if all jumps are crossfaded
+    bool m_jumpCrossFaded;       // whether the last jump was crossfaded
     int m_cacheMissCount;
     bool m_cacheMissExpected;
 };
