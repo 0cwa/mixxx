@@ -38,9 +38,11 @@ python3 tools/scaler_quality/report.py out/steady out/transitions out/loops
 ```
 
 Optional environment: `MIXXX_SCALER_QUALITY_ENGINES=linear,bungee`,
-`MIXXX_SCALER_QUALITY_FILTER=<substring of a run name>`, and
+`MIXXX_SCALER_QUALITY_FILTER=<substring of a run name>`,
 `MIXXX_SCALER_QUALITY_RAW=1` to also write each run's left channel (`.f32`)
-and the input tracks.
+and the input tracks, and `MIXXX_SCALER_QUALITY_SAMPLERATE=48000` to run the
+engine at another rate. The tracks stay at 44.1 kHz, so every scaler also
+resamples, as it does for most users.
 
 `bungee_reference.cpp` stretches the same input with Bungee outside Mixxx
 and compares it with a raw harness recording, to tell Bungee behaviour from

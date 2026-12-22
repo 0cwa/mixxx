@@ -13,6 +13,7 @@
 //   MIXXX_SCALER_QUALITY_ENGINES  comma list: linear,soundtouch,rb_r3,bungee
 //   MIXXX_SCALER_QUALITY_FILTER   only run scenarios whose name contains this
 //   MIXXX_SCALER_QUALITY_RAW=1    also write each run's left channel as .f32
+//   MIXXX_SCALER_QUALITY_SAMPLERATE  engine rate (tracks stay 44.1 kHz)
 //
 // Each run appends one JSON object to metrics.jsonl and plot data to
 // plots.jsonl. tools/scaler_quality/report.py turns them into a report.
@@ -41,7 +42,9 @@
 
 namespace {
 
-constexpr int kSampleRate = 44100;
+constexpr int kTrackRate = 44100; // generated tracks
+// Engine (output) sample rate; MIXXX_SCALER_QUALITY_SAMPLERATE overrides it.
+int gOutRate = 44100;
 constexpr double kSineHz = 440.0;
 constexpr double kSineAmp = 0.5;
 constexpr double kTrackSeconds = 12.0;
@@ -83,8 +86,8 @@ bool writeWavFloatStereo(const QString& path, const std::vector<float>& mono) {
     u32(16);
     u16(3); // IEEE float
     u16(2);
-    u32(kSampleRate);
-    u32(kSampleRate * 2 * 4);
+    u32(kTrackRate);
+    u32(kTrackRate * 2 * 4);
     u16(2 * 4);
     u16(32);
     f.write("data", 4);
@@ -99,10 +102,10 @@ bool writeWavFloatStereo(const QString& path, const std::vector<float>& mono) {
 }
 
 std::vector<float> makeSine() {
-    const size_t n = static_cast<size_t>(kTrackSeconds * kSampleRate);
+    const size_t n = static_cast<size_t>(kTrackSeconds * kTrackRate);
     std::vector<float> s(n);
     for (size_t i = 0; i < n; ++i) {
-        s[i] = static_cast<float>(kSineAmp * std::sin(2 * M_PI * kSineHz * i / kSampleRate));
+        s[i] = static_cast<float>(kSineAmp * std::sin(2 * M_PI * kSineHz * i / kTrackRate));
     }
     return s;
 }
@@ -111,21 +114,21 @@ std::vector<float> makeSine() {
 std::vector<double> clickCentersFrames() {
     std::vector<double> c;
     for (double t = kClickFirstSec; t < kTrackSeconds - 0.1; t += kClickPeriodSec) {
-        c.push_back(t * kSampleRate);
+        c.push_back(t * kTrackRate);
     }
     return c;
 }
 
 std::vector<float> makeClicks() {
-    const size_t n = static_cast<size_t>(kTrackSeconds * kSampleRate);
+    const size_t n = static_cast<size_t>(kTrackSeconds * kTrackRate);
     std::vector<float> s(n, 0.0f);
-    const int len = static_cast<int>(kClickLenSec * kSampleRate);
+    const int len = static_cast<int>(kClickLenSec * kTrackRate);
     for (double c : clickCentersFrames()) {
         const int start = static_cast<int>(c) - len / 2;
         for (int i = 0; i < len; ++i) {
             const double w = 0.5 - 0.5 * std::cos(2 * M_PI * (i + 0.5) / len);
             s[start + i] = static_cast<float>(kClickAmp * w *
-                    std::sin(2 * M_PI * kClickHz * (i - len / 2) / kSampleRate));
+                    std::sin(2 * M_PI * kClickHz * (i - len / 2) / kTrackRate));
         }
     }
     return s;
@@ -136,11 +139,11 @@ std::vector<float> makeClicks() {
 // every 0.5 s and noise hats every 0.25 s. Normalised to a 0.95 peak ("just
 // below clipping").
 std::vector<float> makeMusic() {
-    const size_t n = static_cast<size_t>(kTrackSeconds * kSampleRate);
+    const size_t n = static_cast<size_t>(kTrackSeconds * kTrackRate);
     std::vector<double> s(n, 0.0);
     const double partials[] = {110.0, 164.81, 220.0, 277.18, 329.63, 440.0, 659.26};
     for (size_t i = 0; i < n; ++i) {
-        const double t = static_cast<double>(i) / kSampleRate;
+        const double t = static_cast<double>(i) / kTrackRate;
         double v = 0;
         int k = 1;
         for (double f : partials) {
@@ -151,10 +154,10 @@ std::vector<float> makeMusic() {
     }
     uint32_t lcg = 12345;
     for (double t0 = kMusicDrumsSec; t0 < kTrackSeconds; t0 += 0.25) {
-        const size_t b = static_cast<size_t>(t0 * kSampleRate);
+        const size_t b = static_cast<size_t>(t0 * kTrackRate);
         const bool kick = std::fmod(t0, 0.5) < 1e-9;
-        for (size_t i = 0; i < static_cast<size_t>(0.2 * kSampleRate) && b + i < n; ++i) {
-            const double t = static_cast<double>(i) / kSampleRate;
+        for (size_t i = 0; i < static_cast<size_t>(0.2 * kTrackRate) && b + i < n; ++i) {
+            const double t = static_cast<double>(i) / kTrackRate;
             if (kick) {
                 const double f = 50.0 + 100.0 * std::exp(-t * 30.0);
                 s[b + i] += 0.6 * std::exp(-t * 12.0) * std::sin(2 * M_PI * f * t);
@@ -284,7 +287,7 @@ std::vector<float> sineResidual(const std::vector<float>& x, const std::vector<f
     const size_t n = x.size();
     std::vector<float> r(n, 0.0f);
     for (size_t i = 1; i + 1 < n; ++i) {
-        const double c = 2.0 * std::cos(2 * M_PI * hzPerFrame[i] / kSampleRate);
+        const double c = 2.0 * std::cos(2 * M_PI * hzPerFrame[i] / gOutRate);
         r[i] = static_cast<float>(x[i + 1] - c * x[i] + x[i - 1]);
     }
     return r;
@@ -337,7 +340,7 @@ SteadyStats steadyStats(const std::vector<float>& x,
         int64_t a,
         int64_t b) {
     SteadyStats s;
-    if (b - a < kSampleRate / 4) {
+    if (b - a < gOutRate / 4) {
         return s;
     }
     double sq = 0;
@@ -351,7 +354,7 @@ SteadyStats steadyStats(const std::vector<float>& x,
     s.rmsDb = dB(std::sqrt(sq / (b - a)) / inputRms);
 
     // per-ms peak envelope
-    const int ms = kSampleRate / 1000;
+    const int ms = gOutRate / 1000;
     std::vector<double> envMs;
     for (int64_t i = a; i + ms <= b; i += ms) {
         float m = 0;
@@ -391,7 +394,7 @@ SteadyStats steadyStats(const std::vector<float>& x,
     std::vector<double> cents;
     double fsum = 0;
     for (size_t i = 1; i < crossings.size(); ++i) {
-        const double f = kSampleRate / (crossings[i] - crossings[i - 1]);
+        const double f = gOutRate / (crossings[i] - crossings[i - 1]);
         fsum += f;
         cents.push_back(1200.0 * std::log2(f / hz));
     }
@@ -412,7 +415,7 @@ SteadyStats steadyStats(const std::vector<float>& x,
     for (int64_t i0 = a; i0 + blk <= b; i0 += blk) {
         double cc = 0, ss = 0, cs = 0, xc = 0, xs = 0, xx = 0;
         for (int i = 0; i < blk; ++i) {
-            const double ph = 2 * M_PI * hz * i / kSampleRate;
+            const double ph = 2 * M_PI * hz * i / gOutRate;
             const double c = std::cos(ph), sn = std::sin(ph), v = x[i0 + i];
             cc += c * c;
             ss += sn * sn;
@@ -483,7 +486,7 @@ QJsonObject eventJson(const std::vector<float>& env,
         double residualBaseline) {
     QJsonObject o;
     const int64_t n = static_cast<int64_t>(env.size());
-    const int64_t a = std::max<int64_t>(0, e - kSampleRate / 200);
+    const int64_t a = std::max<int64_t>(0, e - gOutRate / 200);
     const int64_t b = std::min<int64_t>(n, e + windowFrames);
     double minEnv = 1e9, maxEnv = 0, runMax = 0, sag = 0, maxRes = 0;
     int64_t below = 0, lastOutside = -1, firstWithin1dB = -1;
@@ -511,9 +514,9 @@ QJsonObject eventJson(const std::vector<float>& env,
     o["dip_db"] = dB(minEnv / ref);
     o["overshoot_db"] = dB(maxEnv / ref);
     o["sag_db"] = sag;
-    o["below_1db_ms"] = 1000.0 * below / kSampleRate;
-    o["settle_ms"] = lastOutside < 0 ? 0.0 : 1000.0 * (lastOutside - e) / kSampleRate;
-    o["reach_ms"] = firstWithin1dB < 0 ? -1.0 : 1000.0 * (firstWithin1dB - e) / kSampleRate;
+    o["below_1db_ms"] = 1000.0 * below / gOutRate;
+    o["settle_ms"] = lastOutside < 0 ? 0.0 : 1000.0 * (lastOutside - e) / gOutRate;
+    o["reach_ms"] = firstWithin1dB < 0 ? -1.0 : 1000.0 * (firstWithin1dB - e) / gOutRate;
     o["click_db"] = dB(maxRes / ref);
     o["click_over_baseline_db"] = dB(maxRes / ref) - residualBaseline;
     return o;
@@ -548,6 +551,10 @@ class ScalerQualityTest : public BaseSignalPathTest {
         QDir().mkpath(m_outDir);
         m_filter = qEnvironmentVariable("MIXXX_SCALER_QUALITY_FILTER");
         m_writeRaw = qEnvironmentVariable("MIXXX_SCALER_QUALITY_RAW") == "1";
+        gOutRate = qEnvironmentVariableIntValue("MIXXX_SCALER_QUALITY_SAMPLERATE");
+        if (gOutRate <= 0) {
+            gOutRate = kTrackRate;
+        }
         const QString engines = qEnvironmentVariable("MIXXX_SCALER_QUALITY_ENGINES");
         for (const auto& e : allEngines()) {
             if (engines.isEmpty() || engines.split(',').contains(e.name)) {
@@ -555,7 +562,7 @@ class ScalerQualityTest : public BaseSignalPathTest {
             }
         }
         ControlObject::set(ConfigKey(QStringLiteral("[App]"), QStringLiteral("samplerate")),
-                kSampleRate);
+                gOutRate);
 
         ASSERT_TRUE(m_tracksDir.isValid());
         const QString sine = m_tracksDir.filePath("sine440.wav");
@@ -609,7 +616,7 @@ class ScalerQualityTest : public BaseSignalPathTest {
         ControlObject::set(ConfigKey(g, "keylock"), 0.0);
         ControlObject::set(ConfigKey(g, "rate"), 0.0);
         for (double sec = 0; sec < kTrackSeconds; sec += 0.05) {
-            seekFrames(deck, sec * kSampleRate);
+            seekFrames(deck, sec * kTrackRate);
             for (int i = 0; i < 4; ++i) {
                 process(1024);
                 std::this_thread::sleep_for(std::chrono::microseconds(300));
@@ -674,8 +681,8 @@ class ScalerQualityTest : public BaseSignalPathTest {
             ControlObject::set(ConfigKey(group(d), "play"), 0.0);
             ControlObject::set(ConfigKey(group(d), "reverse"), 0.0);
             // disable looping (a valid, unused loop near the track end)
-            buffer(d)->setLoop(mixxx::audio::FramePos(11.6 * kSampleRate),
-                    mixxx::audio::FramePos(11.7 * kSampleRate),
+            buffer(d)->setLoop(mixxx::audio::FramePos(11.6 * kTrackRate),
+                    mixxx::audio::FramePos(11.7 * kTrackRate),
                     false);
         }
         process(run.bufferFrames);
@@ -684,7 +691,7 @@ class ScalerQualityTest : public BaseSignalPathTest {
         setTempo(deck, run.tempo);
         ControlObject::set(ConfigKey(g, "pregain"), run.pregain);
         ControlObject::set(ConfigKey(g, "reverse"), run.reverse ? 1.0 : 0.0);
-        seekFrames(deck, 6.0 * kSampleRate);
+        seekFrames(deck, 6.0 * kTrackRate);
         process(run.bufferFrames);
         ControlObject::set(ConfigKey(g, "play"), 1.0);
         bool ok = false;
@@ -701,12 +708,12 @@ class ScalerQualityTest : public BaseSignalPathTest {
             process(run.bufferFrames);
         }
         if (run.loopLenSec > 0) {
-            const double a = run.startSec * kSampleRate;
+            const double a = run.startSec * kTrackRate;
             buffer(deck)->setLoop(mixxx::audio::FramePos(a),
-                    mixxx::audio::FramePos(a + run.loopLenSec * kSampleRate),
+                    mixxx::audio::FramePos(a + run.loopLenSec * kTrackRate),
                     true);
         }
-        seekFrames(deck, run.startSec * kSampleRate);
+        seekFrames(deck, run.startSec * kTrackRate);
         process(run.bufferFrames);
         process(run.bufferFrames);
         return ok;
@@ -718,14 +725,14 @@ class ScalerQualityTest : public BaseSignalPathTest {
         Recording r;
         r.scalerClassStart = scalerClass(deck);
         const int callbacks = static_cast<int>(
-                std::ceil(run.durationSec * kSampleRate / run.bufferFrames));
+                std::ceil(run.durationSec * gOutRate / run.bufferFrames));
         r.left.reserve(callbacks * run.bufferFrames);
         std::vector<bool> fired(run.events.size(), false);
         if (run.startPlaying) {
             ControlObject::set(ConfigKey(g, "play"), 1.0);
         }
         for (int c = 0; c < callbacks; ++c) {
-            const double tSec = static_cast<double>(c) * run.bufferFrames / kSampleRate;
+            const double tSec = static_cast<double>(c) * run.bufferFrames / gOutRate;
             for (size_t e = 0; e < run.events.size(); ++e) {
                 if (!fired[e] && tSec >= run.events[e].atSec) {
                     fired[e] = true;
@@ -766,7 +773,8 @@ class ScalerQualityTest : public BaseSignalPathTest {
         m["signal"] = run.signal == Signal::Sine ? "sine" : run.signal == Signal::Clicks ? "clicks"
                                                                                          : "music";
         m["buffer_frames"] = run.bufferFrames;
-        m["buffer_ms"] = 1000.0 * run.bufferFrames / kSampleRate;
+        m["engine_rate"] = gOutRate;
+        m["buffer_ms"] = 1000.0 * run.bufferFrames / gOutRate;
         m["tempo"] = run.tempo;
         m["reverse"] = run.reverse;
         m["loop_len_ms"] = run.loopLenSec * 1000.0;
@@ -781,7 +789,7 @@ class ScalerQualityTest : public BaseSignalPathTest {
             for (double ns : r.cbNanos) {
                 ms.push_back(ns / 1e6);
             }
-            const double cbMs = 1000.0 * run.bufferFrames / kSampleRate;
+            const double cbMs = 1000.0 * run.bufferFrames / gOutRate;
             QJsonObject t;
             t["mean_ms"] = std::accumulate(ms.begin(), ms.end(), 0.0) / ms.size();
             t["p99_ms"] = percentile(ms, 0.99);
@@ -798,7 +806,7 @@ class ScalerQualityTest : public BaseSignalPathTest {
             hz[i] = static_cast<float>(keylock ? kSineHz : kSineHz * (t > 0 ? t : run.tempo));
         }
         const double minHz = *std::min_element(hz.begin(), hz.end());
-        const int halfWin = static_cast<int>(std::ceil(0.5 * kSampleRate / minHz));
+        const int halfWin = static_cast<int>(std::ceil(0.5 * gOutRate / minHz));
         const std::vector<float> env = peakEnvelope(r.left, halfWin);
         const std::vector<float> res = sineResidual(r.left, hz);
         const double gain = expectedSpeedGain(run.tempo, run.pregain);
@@ -811,10 +819,10 @@ class ScalerQualityTest : public BaseSignalPathTest {
         if (run.signal == Signal::Sine) {
             const double ampRef = kSineAmp * gain;
             const double hzSteady = keylock ? kSineHz : kSineHz * run.tempo;
-            int64_t sa = static_cast<int64_t>(0.7 * kSampleRate);
-            int64_t sb = n - kSampleRate / 10;
+            int64_t sa = static_cast<int64_t>(0.7 * gOutRate);
+            int64_t sb = n - gOutRate / 10;
             if (!r.eventFrames.empty() && run.kind != "loop") {
-                sb = std::min(sb, r.eventFrames.front() - kSampleRate / 50);
+                sb = std::min(sb, r.eventFrames.front() - gOutRate / 50);
             }
             const SteadyStats s = steadyStats(r.left,
                     env,
@@ -830,7 +838,7 @@ class ScalerQualityTest : public BaseSignalPathTest {
                         res,
                         r.eventFrames[e],
                         static_cast<int64_t>(
-                                run.events[e].windowSec * kSampleRate),
+                                run.events[e].windowSec * gOutRate),
                         kSineAmp *
                                 expectedSpeedGain(run.events[e].refTempo > 0
                                                 ? run.events[e].refTempo
@@ -840,21 +848,21 @@ class ScalerQualityTest : public BaseSignalPathTest {
                 events.append(ev);
                 plot["excerpt_" + QString::number(e)] = excerpt(r.left,
                         r.eventFrames[e],
-                        static_cast<int>(0.03 * kSampleRate));
+                        static_cast<int>(0.03 * gOutRate));
             }
             if (run.kind == "start_stop") {
                 // the run itself starts at frame 0 with play
                 QJsonObject ev = eventJson(env,
                         res,
                         0,
-                        static_cast<int64_t>(0.4 * kSampleRate),
+                        static_cast<int64_t>(0.4 * gOutRate),
                         ampRef,
                         s.residualBaselineDb);
                 ev["label"] = "start";
                 events.insert(0, ev);
                 plot["excerpt_start"] = excerpt(r.left,
-                        static_cast<int>(0.02 * kSampleRate),
-                        static_cast<int>(0.03 * kSampleRate));
+                        static_cast<int>(0.02 * gOutRate),
+                        static_cast<int>(0.03 * gOutRate));
                 if (!r.eventFrames.empty()) {
                     // fade-out: time until -40 dB and monotonicity
                     const int64_t e = r.eventFrames.front();
@@ -871,7 +879,7 @@ class ScalerQualityTest : public BaseSignalPathTest {
                     }
                     m["stop_to_minus40db_ms"] = silentAt < 0
                             ? -1.0
-                            : 1000.0 * (silentAt - e) / kSampleRate;
+                            : 1000.0 * (silentAt - e) / gOutRate;
                     m["stop_bump_db"] = bump;
                 }
             }
@@ -885,22 +893,23 @@ class ScalerQualityTest : public BaseSignalPathTest {
                         // the jump happened inside callback c-1: locate it by
                         // extrapolating the previous callback's advance
                         const double p = r.cbPosFrames[c - 1];
-                        const double loopEnd = (run.startSec + run.loopLenSec) * kSampleRate;
-                        const double adv = std::fabs(run.tempo) * run.bufferFrames;
+                        const double loopEnd = (run.startSec + run.loopLenSec) * kTrackRate;
+                        const double adv = std::fabs(run.tempo) *
+                                run.bufferFrames * kTrackRate / gOutRate;
                         const double frac = std::clamp((loopEnd - p) / adv, 0.0, 1.0);
                         wrapFrames.push_back(static_cast<int64_t>(
                                 (c - 1 + frac) * run.bufferFrames));
                     }
                 }
                 const int64_t loopOut = static_cast<int64_t>(
-                        run.loopLenSec * kSampleRate / std::fabs(run.tempo));
+                        run.loopLenSec * gOutRate / std::fabs(run.tempo));
                 std::vector<double> dips, clicks, overs;
                 // synchronous average of the envelope around wraps, -L/2..+L/2
-                const int64_t half = std::min<int64_t>(loopOut / 2, kSampleRate / 10);
+                const int64_t half = std::min<int64_t>(loopOut / 2, gOutRate / 10);
                 std::vector<double> avg(2 * half, 0.0);
                 int used = 0;
                 for (int64_t w : wrapFrames) {
-                    if (w - half < static_cast<int64_t>(0.5 * kSampleRate) || w + half >= n) {
+                    if (w - half < static_cast<int64_t>(0.5 * gOutRate) || w + half >= n) {
                         continue;
                     }
                     double mn = 1e9, mx = 0, mr = 0;
@@ -929,7 +938,7 @@ class ScalerQualityTest : public BaseSignalPathTest {
                         : *std::max_element(clicks.begin(), clicks.end());
                 m["loop_wraps"] = lw;
                 QJsonArray avgDb;
-                for (int64_t i = 0; i < 2 * half; i += kSampleRate / 2000) {
+                for (int64_t i = 0; i < 2 * half; i += gOutRate / 2000) {
                     avgDb.append(used ? std::round(dB(avg[i] / used / ampRef) * 100) / 100 : 0.0);
                 }
                 plot["wrap_avg_env_db"] = avgDb;
@@ -940,15 +949,15 @@ class ScalerQualityTest : public BaseSignalPathTest {
                     size_t worst = std::min_element(dips.begin(), dips.end()) - dips.begin();
                     plot["excerpt_wrap"] = excerpt(r.left,
                             static_cast<int64_t>(wraps[static_cast<int>(worst)].toDouble()),
-                            static_cast<int>(0.03 * kSampleRate));
+                            static_cast<int>(0.03 * gOutRate));
                 }
             }
             m["events"] = events;
-            plot["env_db"] = decimatedEnvelopeDb(env, ampRef, kSampleRate / 1000);
+            plot["env_db"] = decimatedEnvelopeDb(env, ampRef, gOutRate / 1000);
             plot["env_step_ms"] = 1.0;
         } else if (run.signal == Signal::Clicks) {
             // energy envelope, 1 ms boxcar
-            const int w = kSampleRate / 1000;
+            const int w = gOutRate / 1000;
             std::vector<double> e2(n, 0.0);
             double acc = 0;
             for (int64_t i = 0; i < n; ++i) {
@@ -962,11 +971,11 @@ class ScalerQualityTest : public BaseSignalPathTest {
             std::vector<double> offsets, widths, preEchoes, peaks;
             for (double s : clickCentersFrames()) {
                 const double exp = expectedOutputFrame(r, run.bufferFrames, s);
-                if (exp < 0.4 * kSampleRate || exp > n - 0.3 * kSampleRate) {
+                if (exp < 0.4 * gOutRate || exp > n - 0.3 * gOutRate) {
                     continue;
                 }
-                const int64_t a = static_cast<int64_t>(exp - 0.15 * kSampleRate);
-                const int64_t b = static_cast<int64_t>(exp + 0.25 * kSampleRate);
+                const int64_t a = static_cast<int64_t>(exp - 0.15 * gOutRate);
+                const int64_t b = static_cast<int64_t>(exp + 0.25 * gOutRate);
                 int64_t pk = a;
                 for (int64_t i = a; i < b; ++i) {
                     if (e2[i] > e2[pk]) {
@@ -994,8 +1003,8 @@ class ScalerQualityTest : public BaseSignalPathTest {
                 for (int64_t i = pk - 40 * w; i < pk - 8 * w; ++i) {
                     pre = std::max(pre, e2[i]);
                 }
-                offsets.push_back(1000.0 * (centroid - exp) / kSampleRate);
-                widths.push_back(1000.0 * (hi - lo) / kSampleRate);
+                offsets.push_back(1000.0 * (centroid - exp) / gOutRate);
+                widths.push_back(1000.0 * (hi - lo) / gOutRate);
                 preEchoes.push_back(10 * std::log10(std::max(1e-20, pre) / e2[pk]));
                 peaks.push_back(pkAbs / (kClickAmp * gain));
                 QJsonObject c;
@@ -1021,14 +1030,14 @@ class ScalerQualityTest : public BaseSignalPathTest {
                 const auto c = clicks[mid].toObject();
                 plot["excerpt_click"] = excerpt(r.left,
                         static_cast<int64_t>(c["expected_frame"].toDouble()),
-                        static_cast<int>(0.03 * kSampleRate));
+                        static_cast<int>(0.03 * gOutRate));
                 plot["excerpt_click_centroid_offset"] =
                         c["centroid_frame"].toDouble() - c["expected_frame"].toDouble();
             }
         } else {
             // music: level and peak against the source's 0.95 peak
-            const int64_t sa = static_cast<int64_t>(0.7 * kSampleRate);
-            const int64_t sb = n - kSampleRate / 10;
+            const int64_t sa = static_cast<int64_t>(0.7 * gOutRate);
+            const int64_t sb = n - gOutRate / 10;
             double sq = 0, pk = 0;
             int clipped = 0;
             for (int64_t i = sa; i < sb; ++i) {
@@ -1044,7 +1053,7 @@ class ScalerQualityTest : public BaseSignalPathTest {
             // Envelope modulation of the sustained chord: RMS in 5 ms windows
             // every 1 ms, strongest component 1..40 Hz relative to the mean.
             std::vector<double> envMs;
-            const int ms = kSampleRate / 1000;
+            const int ms = gOutRate / 1000;
             for (int64_t i = sa; i + 5 * ms <= sb; i += ms) {
                 double e = 0;
                 for (int j = 0; j < 5 * ms; ++j) {
@@ -1221,8 +1230,8 @@ TEST_F(ScalerQualityTest, Transitions) {
                     run.events.push_back({1.2,
                             [this] {
                                 seekFrames(0,
-                                        6.0 * kSampleRate +
-                                                0.37 * kSampleRate / kSineHz);
+                                        6.0 * kTrackRate +
+                                                0.37 * kTrackRate / kSineHz);
                             },
                             "seek",
                             0.5});
@@ -1279,17 +1288,17 @@ TEST_F(ScalerQualityTest, Loops) {
     // P = 100.227 frames. "half" loops end 180 degrees out of phase with the
     // loop start (worst case for any crossfade), "whole" loops are an exact
     // number of periods (the crossfade sees identical material).
-    const double period = kSampleRate / kSineHz;
+    const double period = kTrackRate / kSineHz;
     struct LoopLen {
         const char* name;
         double sec;
     };
     const std::vector<LoopLen> loops = {
-            {"long_half", (440 + 0.5) * period / kSampleRate}, // ~1.0 s
-            {"beat_half", (110 + 0.5) * period / kSampleRate}, // ~0.25 s
-            {"short_half", (27 + 0.5) * period / kSampleRate}, // ~62 ms
-            {"beat_whole", 110 * period / kSampleRate},
-            {"beat_third", (110 + 0.33) * period / kSampleRate},
+            {"long_half", (440 + 0.5) * period / kTrackRate}, // ~1.0 s
+            {"beat_half", (110 + 0.5) * period / kTrackRate}, // ~0.25 s
+            {"short_half", (27 + 0.5) * period / kTrackRate}, // ~62 ms
+            {"beat_whole", 110 * period / kTrackRate},
+            {"beat_third", (110 + 0.33) * period / kTrackRate},
     };
     for (const auto& e : m_engines) {
         for (int b : kBuffers) {
