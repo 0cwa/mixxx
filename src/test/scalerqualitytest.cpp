@@ -14,6 +14,9 @@
 //   MIXXX_SCALER_QUALITY_FILTER   only run scenarios whose name contains this
 //   MIXXX_SCALER_QUALITY_RAW=1    also write each run's left channel as .f32
 //   MIXXX_SCALER_QUALITY_SAMPLERATE  engine rate (tracks stay 44.1 kHz)
+//   MIXXX_SCALER_QUALITY_LOOPS    text file with loops in other tracks, for
+//                                 TrackLoops. One loop per line:
+//                                 name wav-file start-frame frames tempo seconds
 //
 // Each run appends one JSON object to metrics.jsonl and plot data to
 // plots.jsonl. tools/scaler_quality/report.py turns them into a report.
@@ -241,6 +244,7 @@ struct Scenario {
 
 struct Recording {
     std::vector<float> left;
+    std::vector<float> right;
     std::vector<double> cbPosFrames; // m_playPos before each callback (+1 at end)
     std::vector<double> cbTempo;     // signed tempo during each callback
     std::vector<double> cbNanos;
@@ -727,6 +731,7 @@ class ScalerQualityTest : public BaseSignalPathTest {
         const int callbacks = static_cast<int>(
                 std::ceil(run.durationSec * gOutRate / run.bufferFrames));
         r.left.reserve(callbacks * run.bufferFrames);
+        r.right.reserve(callbacks * run.bufferFrames);
         std::vector<bool> fired(run.events.size(), false);
         if (run.startPlaying) {
             ControlObject::set(ConfigKey(g, "play"), 1.0);
@@ -749,6 +754,7 @@ class ScalerQualityTest : public BaseSignalPathTest {
             const auto out = m_pEngineMixer->getDeckBuffer(deck);
             for (int i = 0; i < run.bufferFrames; ++i) {
                 r.left.push_back(out[2 * i]);
+                r.right.push_back(out[2 * i + 1]);
             }
         }
         r.cbPosFrames.push_back(buffer(deck)->getPlayPos().value());
@@ -1090,6 +1096,12 @@ class ScalerQualityTest : public BaseSignalPathTest {
             if (f.open(QIODevice::WriteOnly)) {
                 f.write(reinterpret_cast<const char*>(r.left.data()), r.left.size() * 4);
             }
+            // play position in frames before each callback, 64 bit float
+            QFile positions(QDir(m_outDir).filePath(run.name + ".pos.f64"));
+            if (positions.open(QIODevice::WriteOnly)) {
+                positions.write(reinterpret_cast<const char*>(r.cbPosFrames.data()),
+                        r.cbPosFrames.size() * 8);
+            }
         }
         EXPECT_TRUE(m["engine_active"].toBool())
                 << run.name.toStdString() << " ran on " << r.scalerClassStart.toStdString()
@@ -1316,6 +1328,177 @@ TEST_F(ScalerQualityTest, Loops) {
                     runAndAnalyse(run);
                 }
             }
+        }
+    }
+}
+
+// Changes close to the end of a loop, and jumps that are not loops. Compare the
+// raw recordings of two builds: positions and levels must not differ.
+TEST_F(ScalerQualityTest, LoopChanges) {
+    const QString g = group(0);
+    const double period = 1 / kSineHz;
+    const double loopSec = 110.5 * period; // ends with the opposite phase
+    const auto frames = [](double sec) {
+        return mixxx::audio::FramePos(sec * kTrackRate);
+    };
+    const auto set = [g](const char* name, double value) {
+        return [g, name, value] {
+            ControlObject::set(ConfigKey(g, name), value);
+        };
+    };
+    const auto setLoop = [this, frames](double startSec, double lengthSec) {
+        return [this, frames, startSec, lengthSec] {
+            buffer(0)->setLoop(frames(startSec), frames(startSec + lengthSec), true);
+        };
+    };
+
+    TrackPointer pTrack = m_pMixerDeck1->getLoadedTrack();
+    ASSERT_TRUE(pTrack);
+    // from 3 s to 7 s, with opposite phase
+    pTrack->createAndAddCue(mixxx::CueType::Jump,
+            0,
+            frames(7.0 + 0.5 * period),
+            frames(3.0));
+
+    for (const auto& e : m_engines) {
+        for (int b : {256, 1024}) {
+            const auto add = [&](const QString& name,
+                                     double startSec,
+                                     double loop,
+                                     std::vector<Event> events,
+                                     double tempo = 1.0) {
+                Scenario run;
+                run.kind = "loop_change";
+                run.engine = e;
+                run.bufferFrames = b;
+                run.tempo = tempo;
+                run.startSec = startSec;
+                run.loopLenSec = loop;
+                run.durationSec = 2.5;
+                run.events = std::move(events);
+                run.name = runName("change", e, b, tempo, name);
+                runAndAnalyse(run);
+                for (const char* control : {"slip_enabled",
+                             "repeat",
+                             "scratch2_enable",
+                             "scratch2",
+                             "pitch",
+                             "reverse"}) {
+                    ControlObject::set(ConfigKey(g, control), 0.0);
+                }
+            };
+            for (const double distance : {0.005, 0.03, 0.06}) {
+                const double at = 5 * loopSec - distance;
+                const QString suffix = QString::number(1000 * distance) + "ms";
+                add("disable_" + suffix,
+                        2.0,
+                        loopSec,
+                        {{at, set("loop_enabled", 0.0), "disable"}});
+                add("shorten_" + suffix,
+                        2.0,
+                        loopSec,
+                        {{at, setLoop(2.0, 60.5 * period), "shorten"}});
+                add("lengthen_" + suffix,
+                        2.0,
+                        loopSec,
+                        {{at, setLoop(2.0, 160.5 * period), "lengthen"}});
+                add("move_" + suffix,
+                        2.0,
+                        loopSec,
+                        {{at, setLoop(2.0 + 30.3 * period, loopSec), "move"}});
+                add("enable_" + suffix,
+                        1.5,
+                        0.0,
+                        {{0.5 + loopSec - distance, setLoop(2.0, loopSec), "enable"}});
+                add("reverse_" + suffix,
+                        2.0,
+                        loopSec,
+                        {{at, set("reverse", 1.0), "reverse"},
+                                {at + 0.35, set("reverse", 0.0), "forward"}});
+                add("seek_" + suffix,
+                        2.0,
+                        loopSec,
+                        {{at, [this] { seekFrames(0, 2.1 * kTrackRate); }, "seek"}});
+                add("tempo_" + suffix,
+                        2.0,
+                        loopSec,
+                        {{at, [this] { setTempo(0, 0.92); }, "tempo", 0.4, 0.92},
+                                {at + 0.8, [this] { setTempo(0, 1.0); }, "tempo", 0.4, 1.0}});
+                add("pitch_" + suffix,
+                        2.0,
+                        loopSec,
+                        {{at, set("pitch", 2.0), "pitch"},
+                                {at + 0.8, set("pitch", 0.0), "pitch"}});
+                add("scratch_" + suffix,
+                        2.0,
+                        loopSec,
+                        {{at, set("scratch2", 1.0), "scratch"},
+                                {at, set("scratch2_enable", 1.0), "scratch"},
+                                {at + 0.05, set("scratch2", -1.0), "scratch"},
+                                {at + 0.12, set("scratch2", 1.0), "scratch"},
+                                {at + 0.2, set("scratch2", -0.5), "scratch"},
+                                {at + 0.3, set("scratch2_enable", 0.0), "scratch"}});
+            }
+            add("slip",
+                    2.0,
+                    0.0,
+                    {{0.1, set("slip_enabled", 1.0), "slip"},
+                            {0.2, setLoop(2.1, loopSec), "loop"},
+                            {1.3, set("loop_enabled", 0.0), "disable"},
+                            {1.4, set("slip_enabled", 0.0), "slip_off"}});
+            add("saved_jump",
+                    2.5,
+                    0.0,
+                    {{0.0, set("hotcue_1_activate", 1.0), "arm"},
+                            {0.1, set("hotcue_1_activate", 0.0), "arm"}});
+            add("repeat", 11.0, 0.0, {{0.0, set("repeat", 1.0), "repeat"}});
+            add("track_start", 0.0, loopSec, {});
+            add("track_end", kTrackSeconds - loopSec, loopSec, {});
+        }
+    }
+}
+
+// Loops in other tracks, for listening and for comparisons with
+// tools/scaler_quality/loop_jump_reference.cpp. Writes stereo .f32 files that
+// begin at the loop start, and timing.jsonl with the processing time of every
+// callback in microseconds.
+TEST_F(ScalerQualityTest, TrackLoops) {
+    QFile list(qEnvironmentVariable("MIXXX_SCALER_QUALITY_LOOPS"));
+    if (!list.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        GTEST_SKIP() << "Set MIXXX_SCALER_QUALITY_LOOPS to run loops in other tracks";
+    }
+    while (!list.atEnd()) {
+        const QStringList fields =
+                QString::fromUtf8(list.readLine()).simplified().split(' ');
+        if (fields.size() != 6) {
+            continue;
+        }
+        ASSERT_TRUE(loadTrack(m_pMixerDeck1.get(), Track::newTemporary(fields[1])));
+        warmCache(0);
+        for (const auto& e : m_engines) {
+            Scenario run;
+            run.kind = "track";
+            run.engine = e;
+            run.bufferFrames = 1024;
+            run.startSec = fields[2].toDouble() / kTrackRate;
+            run.loopLenSec = fields[3].toDouble() / kTrackRate;
+            run.tempo = fields[4].toDouble();
+            run.durationSec = fields[5].toDouble();
+            run.name = fields[0] + "_" + e.name;
+            EXPECT_TRUE(prepare(run)) << run.name.toStdString();
+            const Recording r = record(run);
+            QFile f(QDir(m_outDir).filePath(run.name + ".f32"));
+            ASSERT_TRUE(f.open(QIODevice::WriteOnly));
+            for (size_t i = 0; i < r.left.size(); ++i) {
+                const float frame[2] = {r.left[i], r.right[i]};
+                f.write(reinterpret_cast<const char*>(frame), sizeof(frame));
+            }
+            QJsonArray micros;
+            for (double nanos : r.cbNanos) {
+                micros.append(std::round(nanos / 100) / 10);
+            }
+            appendJson("timing.jsonl",
+                    QJsonObject{{"name", run.name}, {"callback_us", micros}});
         }
     }
 }
