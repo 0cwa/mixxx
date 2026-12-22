@@ -1,6 +1,7 @@
 #include "engine/readaheadmanager.h"
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 #include "audio/frame.h"
@@ -69,11 +70,20 @@ SINT ReadAheadManager::getNextSamplesUnfaded(double dRate,
     pRead->startFrame = SampleUtil::roundPlayPosToFrameStart(
                                 m_currentPosition, channelCount) /
             channelCount;
-    return readNextSamples(dRate,
+    const SINT samples = readNextSamples(dRate,
             pOutput,
             requested_samples,
             channelCount,
             math_max<SINT>(grainFrames, 1));
+
+    const auto loopStart = dRate < 0 ? m_nextTriggerPosition : m_nextTargetPosition;
+    const auto loopEnd = dRate < 0 ? m_nextTargetPosition : m_nextTriggerPosition;
+    pRead->inLoop = loopStart.isValid() && loopEnd.isValid() && loopStart < loopEnd;
+    if (pRead->inLoop) {
+        pRead->loopStartFrame = static_cast<SINT>(std::lround(loopStart.value()));
+        pRead->loopEndFrame = static_cast<SINT>(std::lround(loopEnd.value()));
+    }
+    return samples;
 }
 
 CachingReader::ReadResult ReadAheadManager::readTrackFrames(SINT startFrame,

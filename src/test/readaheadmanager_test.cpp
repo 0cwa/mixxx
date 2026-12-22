@@ -663,6 +663,11 @@ TEST_F(ReadAheadManagerCrossfadeTest, UnfadedReportsJumps) {
                                   300 * m_channelCount,
                                   m_channelCount);
                 const SINT startFrame = read.startFrame;
+                EXPECT_EQ(unfaded, read.inLoop);
+                if (read.inLoop) {
+                    EXPECT_EQ(50000, read.loopStartFrame);
+                    EXPECT_EQ(52101, read.loopEndFrame);
+                }
                 if (startFrame != nextFrame) {
                     EXPECT_FALSE(read.crossFaded);
                     ++jumps;

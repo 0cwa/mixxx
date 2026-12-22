@@ -4989,7 +4989,9 @@ if(BUNGEE)
 
   target_sources(
     mixxx-lib
-    PRIVATE src/engine/bufferscalers/enginebufferscalebungee.cpp
+    PRIVATE
+      src/engine/bufferscalers/enginebufferscalebungee.cpp
+      src/engine/bufferscalers/loopjumpsearch.cpp
   )
   if(GNU_GCC OR LLVM_CLANG)
     # Bungee uses NaN in Bungee::Request::position as its documented flush

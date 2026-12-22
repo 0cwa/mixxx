@@ -53,6 +53,11 @@ class ReadAheadManager {
         SINT startFrame = 0;
         /// Whether that jump has been crossfaded nevertheless
         bool crossFaded = false;
+        /// The loop that playback will stay in after this read, if any. Rounded
+        /// to frames, for playback in both directions.
+        bool inLoop = false;
+        SINT loopStartFrame = 0;
+        SINT loopEndFrame = 0;
     };
 
     /// Like getNextSamples(), but without the crossfade into a loop start or

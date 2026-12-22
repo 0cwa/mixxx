@@ -7,10 +7,11 @@
 #include <vector>
 
 #include "engine/bufferscalers/enginebufferscale.h"
+#include "engine/bufferscalers/loopjumpsearch.h"
+#include "engine/readaheadmanager.h"
 #include "util/samplebuffer.h"
 
 class EngineBufferScaleBungeeBufferWindowTest;
-class ReadAheadManager;
 
 // Uses Bungee's low-level grain API to perform time-stretching and pitch-shifting.
 //
@@ -63,6 +64,12 @@ class ReadAheadManager;
 //   needs a few grains to get back to the original sound after a jump.
 //   So are jumps at the start or end of the track, where one side is missing.
 //
+//   In a loop, LoopJumpSearch looks for the point near its end where the jump
+//   is heard the least. The jump is made there, in both directions of playback,
+//   once the search is complete. ReadAheadManager still wraps at the loop end,
+//   so the play position and everything that depends on it does not change.
+//   Only the audio is up to 50 ms ahead of or behind the jump of the position.
+//
 // ## Thread safety & stretcher lifetime
 //
 //   Not thread-safe; intended for single-threaded engine use only. A valid
@@ -114,10 +121,14 @@ class EngineBufferScaleBungee final : public EngineBufferScale {
     // in the input of Bungee, to keep track of jumps in m_segments.
     SINT readInput(double signedEffectiveRate, SINT numFrames, SINT framePosition);
 
+    void updateSegments(const ReadAheadManager::UnfadedRead& read, SINT framePosition);
+
     // A part of the input without a jump, except for crossfaded ones. Maps
     // frames in the input of Bungee to frames in the track, at the first frame
-    // and at the first one after the last crossfaded jump.
+    // and at the first one after the last crossfaded jump. Grains belong to the
+    // segment if their centre is at firstCentre or behind it.
     struct Segment {
+        SINT firstCentre;
         SINT beginFrame;
         SINT beginTrackFrame;
         SINT lastFrame;
@@ -140,6 +151,10 @@ class EngineBufferScaleBungee final : public EngineBufferScale {
 
     // Consume skipped source frames from ReadAheadManager without storing them.
     SINT consumeReadAheadGap(double signedEffectiveRate, SINT framesToConsume);
+
+    // By how many frames the audio jumps earlier (or later if negative) than the
+    // position, for a jump that is read at framePosition.
+    SINT jumpLead(SINT fromTrackFrame, SINT toTrackFrame, SINT framePosition) const;
 
     // Read more input from ReadAheadManager into the buffered planar window.
     SINT appendInputFrames(double signedEffectiveRate, SINT framesToRead);
@@ -217,6 +232,10 @@ class EngineBufferScaleBungee final : public EngineBufferScale {
     std::array<Segment, 16> m_segments;
     int m_segmentCount;
     int m_previousSegment;
+    double m_previousCentre;
+
+    // Null if ReadAheadManager crossfades loops
+    std::unique_ptr<LoopJumpSearch> m_pJumpSearch;
 
     // Capacity of the buffered planar input window in frames.
     SINT m_inputBufferFrames;
