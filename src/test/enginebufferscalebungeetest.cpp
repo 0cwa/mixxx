@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <vector>
 
 #include "engine/bufferscalers/enginebufferscalebungee.h"
@@ -47,6 +48,17 @@ class ToneReadAhead final : public ReadAheadManager {
         return samples;
     }
 
+    SINT getNextSamplesUnfaded(double dRate,
+            CSAMPLE* pOutput,
+            SINT samples,
+            mixxx::audio::ChannelCount channels,
+            SINT,
+            SINT,
+            UnfadedRead* pRead) override {
+        pRead->startFrame = m_cursorFrame;
+        return getNextSamples(dRate, pOutput, samples, channels);
+    }
+
     SINT cursorFrame() const {
         return m_cursorFrame;
     }
@@ -77,6 +89,17 @@ class SilenceAdvancingReadAhead final : public ReadAheadManager {
         return samples;
     }
 
+    SINT getNextSamplesUnfaded(double dRate,
+            CSAMPLE* pOutput,
+            SINT samples,
+            mixxx::audio::ChannelCount channels,
+            SINT,
+            SINT,
+            UnfadedRead* pRead) override {
+        pRead->startFrame = m_advancedFrames;
+        return getNextSamples(dRate, pOutput, samples, channels);
+    }
+
     SINT advancedFrames() const {
         return m_advancedFrames;
     }
@@ -84,6 +107,118 @@ class SilenceAdvancingReadAhead final : public ReadAheadManager {
   private:
     SINT m_advancedFrames{0};
 };
+
+/// A 440 Hz tone with a loop. With an odd number of half periods the loop end
+/// is out of phase with its start, which is the worst case for a crossfade.
+class LoopedToneReadAhead final : public ReadAheadManager {
+  public:
+    LoopedToneReadAhead(SINT loopStart, SINT loopFrames)
+            : m_loopStart(loopStart),
+              m_loopEnd(loopStart + loopFrames),
+              m_frame(loopStart) {
+    }
+
+    SINT getNextSamples(double, CSAMPLE*, SINT, mixxx::audio::ChannelCount) override {
+        ADD_FAILURE() << "The crossfade must not be used";
+        return 0;
+    }
+
+    SINT getNextSamplesUnfaded(double dRate,
+            CSAMPLE* pOutput,
+            SINT samples,
+            mixxx::audio::ChannelCount channels,
+            SINT,
+            SINT,
+            UnfadedRead* pRead) override {
+        const bool reverse = dRate < 0;
+        const SINT toJump = reverse ? m_frame - m_loopStart : m_loopEnd - m_frame;
+        const SINT frames = m_loopEnabled && toJump >= 0
+                ? std::min<SINT>(toJump, samples / channels)
+                : samples / channels;
+        pRead->startFrame = m_frame;
+        readTrackFrames(m_frame, frames, reverse, pOutput, channels);
+        m_frame += reverse ? -frames : frames;
+        if (m_loopEnabled && frames == toJump) {
+            m_frame = reverse ? m_loopEnd : m_loopStart;
+        }
+        return frames * channels;
+    }
+
+    CachingReader::ReadResult readTrackFrames(SINT startFrame,
+            SINT numFrames,
+            bool reverse,
+            CSAMPLE* pOutput,
+            mixxx::audio::ChannelCount channels) override {
+        bool anyMissing = false;
+        for (SINT i = 0; i < numFrames; ++i) {
+            const SINT frame = reverse ? startFrame - 1 - i : startFrame + i;
+            const bool missing = frame < m_missingBefore || frame >= m_missingFrom;
+            for (int ch = 0; ch < channels; ++ch) {
+                pOutput[i * channels + ch] = missing
+                        ? CSAMPLE_ZERO
+                        : static_cast<CSAMPLE>(0.5 / (ch + 1) *
+                                  std::sin(2.0 * kPi * 440.0 * frame / kSampleRate));
+            }
+            anyMissing |= missing;
+        }
+        m_wasMissing |= anyMissing;
+        return anyMissing ? CachingReader::ReadResult::UNAVAILABLE
+                          : CachingReader::ReadResult::AVAILABLE;
+    }
+
+    bool m_loopEnabled = true;
+    SINT m_loopStart;
+    SINT m_loopEnd;
+    SINT m_missingBefore = std::numeric_limits<SINT>::min();
+    SINT m_missingFrom = std::numeric_limits<SINT>::max();
+    bool m_wasMissing = false;
+
+  private:
+    SINT m_frame;
+};
+
+struct ToneQuality {
+    double lowestDb; // lowest level relative to the tone, over 10 ms
+    double clickDb;  // largest sample that does not belong to the tone
+};
+
+ToneQuality toneQuality(const std::vector<CSAMPLE>& mono, double amplitude) {
+    const double c = 2 * std::cos(2 * kPi * 440.0 / kSampleRate);
+    double click = 0;
+    double lowest = 1;
+    double sum = 0;
+    constexpr std::size_t kWindow = 451; // 4.5 periods
+    for (std::size_t i = 1; i + 1 < mono.size(); ++i) {
+        click = std::max(click, std::abs(mono[i + 1] - c * mono[i] + mono[i - 1]));
+        sum += mono[i] * mono[i];
+        if (i > kWindow) {
+            sum -= mono[i - kWindow] * mono[i - kWindow];
+            lowest = std::min(lowest, std::sqrt(2 * sum / kWindow) / amplitude);
+        }
+    }
+    return {20 * std::log10(lowest), 20 * std::log10(click / amplitude)};
+}
+
+/// Runs the scaler and returns the given channel
+std::vector<CSAMPLE> runScaler(EngineBufferScaleBungee* pScaler,
+        SINT frames,
+        double* pSourceFrames = nullptr,
+        int channel = 0) {
+    const int channels = pScaler->getOutputSignal().getChannelCount();
+    std::vector<CSAMPLE> output(256 * channels);
+    std::vector<CSAMPLE> mono;
+    for (SINT done = 0; done < frames; done += 256) {
+        const double sourceFrames = pScaler->scaleBuffer(
+                output.data(), static_cast<SINT>(output.size()));
+        if (pSourceFrames) {
+            *pSourceFrames += sourceFrames;
+        }
+        for (SINT i = 0; i < 256; ++i) {
+            mono.push_back(output[i * channels + channel]);
+        }
+    }
+    return mono;
+}
 
 double goertzelPower(const std::vector<CSAMPLE>& mono, double hz) {
     const double coeff = 2.0 * std::cos(2.0 * kPi * hz / kSampleRate);
@@ -261,6 +396,123 @@ TEST(EngineBufferScaleBungeeTest, CacheMissAdvancesAndTransientZeroReadRecovers)
     EXPECT_TRUE(std::all_of(output.begin(), output.end(), [](CSAMPLE sample) {
         return util_isfinite(static_cast<double>(sample));
     }));
+}
+
+// The end of a loop must neither be heard as a dip nor as a click
+TEST(EngineBufferScaleBungeeTest, JoinsLoopOfOppositePhase) {
+    if (!EngineBufferScaleBungee::joinsJumps()) {
+        GTEST_SKIP() << "This Bungee library has no spliceGrain()";
+    }
+    // 110.5, 40.5 and 27.5 periods of 100.23 frames, the last is shorter than
+    // a grain of 4096 frames
+    for (const SINT loopFrames : {11075, 4059, 2756}) {
+        for (const double tempo : {1.0, 0.92, 1.4, -1.0, -0.8}) {
+            for (const auto channels : {mixxx::audio::ChannelCount::stereo(),
+                         mixxx::audio::ChannelCount::stem()}) {
+                LoopedToneReadAhead readAhead(50000, loopFrames);
+                EngineBufferScaleBungee scaler(&readAhead);
+                scaler.setSignal(mixxx::audio::SampleRate(kSampleRate), channels);
+                double tempoRatio = tempo;
+                double pitchRatio = 1.0;
+                scaler.setScaleParameters(1.0, &tempoRatio, &pitchRatio);
+                runScaler(&scaler, 4096);
+                double sourceFrames = 0;
+                const int channel = channels - 1;
+                const auto quality = toneQuality(
+                        runScaler(&scaler, 2 * kSampleRate, &sourceFrames, channel),
+                        0.5 / channels);
+                SCOPED_TRACE(testing::Message()
+                        << "loop " << loopFrames << " tempo " << tempo << " channels "
+                        << channels);
+                EXPECT_GT(quality.lowestDb, -1.0);
+                EXPECT_LT(quality.clickDb, -60.0);
+                EXPECT_NEAR(sourceFrames,
+                        std::ceil(2.0 * kSampleRate / 256) * 256 *
+                                std::abs(tempo),
+                        2.0);
+            }
+        }
+    }
+}
+
+TEST(EngineBufferScaleBungeeTest, LoopChangesStayClean) {
+    if (!EngineBufferScaleBungee::joinsJumps()) {
+        GTEST_SKIP() << "This Bungee library has no spliceGrain()";
+    }
+    LoopedToneReadAhead readAhead(50000, 11075);
+    EngineBufferScaleBungee scaler(&readAhead);
+    scaler.setSignal(mixxx::audio::SampleRate(kSampleRate),
+            mixxx::audio::ChannelCount::stereo());
+    double tempo = 1.0;
+    double pitch = 1.0;
+    scaler.setScaleParameters(1.0, &tempo, &pitch);
+    runScaler(&scaler, 4096);
+    std::vector<CSAMPLE> output;
+    const auto run = [&](SINT frames) {
+        const auto part = runScaler(&scaler, frames);
+        output.insert(output.end(), part.begin(), part.end());
+    };
+    // Change the loop at many different distances to its end
+    for (int i = 0; i < 40; ++i) {
+        run(3000 + 256 * i);
+        readAhead.m_loopEnd = 50000 + 11075 - 900 * (i % 7);
+        run(2000);
+        readAhead.m_loopStart = 50000 - 333 * (i % 5);
+        tempo = i % 3 ? 1.0 : 1.1;
+        scaler.setScaleParameters(1.0, &tempo, &pitch);
+    }
+    readAhead.m_loopEnabled = false;
+    run(8192);
+    const auto quality = toneQuality(output, 0.5);
+    EXPECT_GT(quality.lowestDb, -1.5);
+    EXPECT_LT(quality.clickDb, -50.0);
+}
+
+// Several jumps per grain, and more than are kept track of. ReadAheadManager
+// crossfades such loops, but this must be safe nevertheless.
+TEST(EngineBufferScaleBungeeTest, VeryShortLoopsStayBounded) {
+    if (!EngineBufferScaleBungee::joinsJumps()) {
+        GTEST_SKIP() << "This Bungee library has no spliceGrain()";
+    }
+    for (const SINT loopFrames : {1200, 330, 150, 7, 1}) {
+        for (const double tempo : {1.0, -0.7, 6.0}) {
+            LoopedToneReadAhead readAhead(50000, loopFrames);
+            EngineBufferScaleBungee scaler(&readAhead);
+            scaler.setSignal(mixxx::audio::SampleRate(kSampleRate),
+                    mixxx::audio::ChannelCount::stereo());
+            double tempoRatio = tempo;
+            double pitchRatio = 1.0;
+            scaler.setScaleParameters(1.0, &tempoRatio, &pitchRatio);
+            double sourceFrames = 0;
+            const auto output = runScaler(&scaler, 20 * 256, &sourceFrames);
+            EXPECT_TRUE(std::all_of(output.begin(), output.end(), [](CSAMPLE sample) {
+                return util_isfinite(static_cast<double>(sample)) && std::abs(sample) < 1.0f;
+            })) << loopFrames;
+            if (loopFrames >= 150) {
+                EXPECT_NEAR(sourceFrames, 20 * 256 * std::abs(tempo), 2.0) << loopFrames;
+            }
+        }
+    }
+}
+
+// The audio next to the loop is not cached
+TEST(EngineBufferScaleBungeeTest, MissingAudioNextToLoopDoesNotClick) {
+    if (!EngineBufferScaleBungee::joinsJumps()) {
+        GTEST_SKIP() << "This Bungee library has no spliceGrain()";
+    }
+    LoopedToneReadAhead readAhead(50000, 11075);
+    readAhead.m_missingBefore = 50000;
+    readAhead.m_missingFrom = 50000 + 11075;
+    EngineBufferScaleBungee scaler(&readAhead);
+    scaler.setSignal(mixxx::audio::SampleRate(kSampleRate),
+            mixxx::audio::ChannelCount::stereo());
+    double tempo = 1.0;
+    double pitch = 1.0;
+    scaler.setScaleParameters(1.0, &tempo, &pitch);
+    runScaler(&scaler, 4096);
+    const auto quality = toneQuality(runScaler(&scaler, kSampleRate), 0.5);
+    EXPECT_TRUE(readAhead.m_wasMissing);
+    EXPECT_LT(quality.clickDb, -40.0);
 }
 
 #endif // __BUNGEE__
