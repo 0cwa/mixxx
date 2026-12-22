@@ -930,21 +930,29 @@ QString Track::getURL() const {
     return m_record.getUrl();
 }
 
-const ConstWaveformPointer& Track::getWaveform() const {
+ConstWaveformPointer Track::getWaveform() const {
+    const auto locked = lockMutex(&m_qMutex);
     return m_waveform;
 }
 
 void Track::setWaveform(ConstWaveformPointer pWaveform) {
-    m_waveform = std::move(pWaveform);
+    {
+        const auto locked = lockMutex(&m_qMutex);
+        m_waveform.swap(pWaveform);
+    }
     emit waveformUpdated();
 }
 
 ConstWaveformPointer Track::getWaveformSummary() const {
+    const auto locked = lockMutex(&m_qMutex);
     return m_waveformSummary;
 }
 
 void Track::setWaveformSummary(ConstWaveformPointer pWaveform) {
-    m_waveformSummary = pWaveform;
+    {
+        const auto locked = lockMutex(&m_qMutex);
+        m_waveformSummary.swap(pWaveform);
+    }
     emit waveformSummaryUpdated();
 }
 
