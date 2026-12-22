@@ -23,6 +23,12 @@ class RateControl;
 /// point.
 class ReadAheadManager {
   public:
+    /// Length of the crossfade into a loop start or jump target, in track
+    /// frames (5.8 ms at 44.1 kHz). Material that is out of phase cancels out
+    /// halfway through the crossfade, so a long one is heard as a dropout and a
+    /// very short one as a click.
+    static constexpr SINT kCrossFadeFrames = 256;
+
     ReadAheadManager(); // Only for testing: ReadAheadManagerMock
     ReadAheadManager(CachingReader* reader,
             LoopingControl* pLoopingControl,
@@ -124,6 +130,15 @@ class ReadAheadManager {
     void addReadLogEntry(double virtualPlaypositionStart,
                          double virtualPlaypositionEndNonInclusive);
 
+    /// Crossfades pOutput with the samples at m_crossFadeSample, from
+    /// m_crossFadeGain to newGain, and advances both. Returns false and leaves
+    /// pOutput unchanged if the samples are not available.
+    bool crossFade(CSAMPLE* pOutput,
+            SINT numSamples,
+            CSAMPLE_GAIN newGain,
+            bool reverse,
+            mixxx::audio::ChannelCount channelCount);
+
     LoopingControl* m_pLoopingControl;
     CueControl* m_pCueControl;
     RateControl* m_pRateControl;
@@ -131,6 +146,9 @@ class ReadAheadManager {
     double m_currentPosition; // In absolute samples
     CachingReader* m_pReader;
     CSAMPLE* m_pCrossFadeBuffer;
+    CSAMPLE_GAIN m_crossFadeGain; // of the samples at m_crossFadeSample
+    SINT m_crossFadeSample;       // next sample to crossfade with
+    mixxx::audio::FramePos m_nextTargetPosition;
     int m_cacheMissCount;
     bool m_cacheMissExpected;
 };

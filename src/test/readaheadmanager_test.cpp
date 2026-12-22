@@ -4,6 +4,8 @@
 
 #include <QScopedPointer>
 #include <QtDebug>
+#include <algorithm>
+#include <vector>
 
 #include "control/controlobject.h"
 #include "engine/cachingreader/cachingreader.h"
@@ -12,6 +14,7 @@
 #include "test/mixxxtest.h"
 #include "util/assert.h"
 #include "util/defs.h"
+#include "util/math.h"
 #include "util/sample.h"
 
 namespace {
@@ -242,4 +245,296 @@ TEST_F(ReadAheadManagerTest, FractionalFrameLoop) {
 
     // The rounding error must not exceed a half frame (one samples in stereo)
     EXPECT_NEAR(16, m_pReadAheadManager->getPlaypos(), 1);
+}
+
+namespace {
+
+constexpr SINT kTrackFrames = 20000;
+constexpr SINT kFadeFrames = ReadAheadManager::kCrossFadeFrames;
+
+/// A slow ramp, silence outside of the track. Neighboring frames are almost
+/// equal, so a larger step in the output is a click.
+CSAMPLE trackSample(SINT frame, int channel) {
+    if (frame < 0 || frame >= kTrackFrames) {
+        return CSAMPLE_ZERO;
+    }
+    return (0.1f + 0.8f * static_cast<float>(frame) / kTrackFrames) /
+            static_cast<float>(channel + 1);
+}
+
+class RampReader : public StubReader {
+  public:
+    CachingReader::ReadResult read(SINT startSample,
+            SINT numSamples,
+            bool reverse,
+            CSAMPLE* buffer,
+            mixxx::audio::ChannelCount channelCount) override {
+        const SINT startFrame = startSample / channelCount;
+        const SINT frames = numSamples / channelCount;
+        const SINT firstFrame = reverse ? startFrame - frames : startFrame;
+        if (firstFrame < m_missBeforeFrame) {
+            return CachingReader::ReadResult::UNAVAILABLE;
+        }
+        for (SINT i = 0; i < frames; ++i) {
+            const SINT frame = reverse ? startFrame - 1 - i : startFrame + i;
+            for (int c = 0; c < channelCount; ++c) {
+                buffer[i * channelCount + c] = trackSample(frame, c);
+            }
+        }
+        return CachingReader::ReadResult::AVAILABLE;
+    }
+
+    SINT m_missBeforeFrame = -kTrackFrames;
+};
+
+class LoopControlWithLoop : public StubLoopControl {
+  public:
+    mixxx::audio::FramePos nextTrigger(bool reverse,
+            mixxx::audio::FramePos,
+            mixxx::audio::FramePos* pTargetPosition) override {
+        *pTargetPosition = reverse ? m_end : m_start;
+        return reverse ? m_start : m_end;
+    }
+
+    void setLoop(double start, double end) {
+        m_start = mixxx::audio::FramePos(start);
+        m_end = mixxx::audio::FramePos(end);
+    }
+
+    void disableLoop() {
+        m_start = mixxx::audio::kInvalidFramePos;
+        m_end = mixxx::audio::kInvalidFramePos;
+    }
+
+  private:
+    mixxx::audio::FramePos m_start;
+    mixxx::audio::FramePos m_end;
+};
+
+class CueControlWithJump : public StubCueControl {
+  public:
+    mixxx::audio::FramePos nextTrigger(bool,
+            mixxx::audio::FramePos currentPosition,
+            mixxx::audio::FramePos* pTargetPosition,
+            mixxx::audio::FrameDiff_t) override {
+        if (!m_from.isValid() || currentPosition > m_from) {
+            *pTargetPosition = mixxx::audio::kInvalidFramePos;
+            return mixxx::audio::kInvalidFramePos;
+        }
+        *pTargetPosition = m_to;
+        return m_from;
+    }
+
+    mixxx::audio::FramePos m_from;
+    mixxx::audio::FramePos m_to;
+};
+
+} // namespace
+
+class ReadAheadManagerCrossfadeTest : public ReadAheadManagerTest {
+  protected:
+    void SetUp() override {
+        m_pRampReader = new RampReader();
+        m_pReader.reset(m_pRampReader);
+        m_pLoop = new LoopControlWithLoop();
+        m_pLoopControl.reset(m_pLoop);
+        m_pJump = new CueControlWithJump();
+        m_pCueControl.reset(m_pJump);
+        m_pReadAheadManager.reset(new ReadAheadManager(m_pReader.data(),
+                m_pLoopControl.data(),
+                m_pCueControl.data()));
+    }
+
+    void seek(double frame) {
+        m_pReadAheadManager->notifySeek(frame * m_channelCount);
+    }
+
+    /// Reads exactly numFrames with requests of at most readFrames
+    std::vector<CSAMPLE> readFrames(SINT numFrames, SINT readFrames, double rate = 1.0) {
+        std::vector<CSAMPLE> result;
+        const SINT numSamples = numFrames * m_channelCount;
+        while (static_cast<SINT>(result.size()) < numSamples) {
+            const SINT samples = m_pReadAheadManager->getNextSamples(rate,
+                    m_pBuffer,
+                    math_min<SINT>(readFrames * m_channelCount,
+                            numSamples - static_cast<SINT>(result.size())),
+                    m_channelCount);
+            result.insert(result.end(), m_pBuffer, m_pBuffer + samples);
+        }
+        return result;
+    }
+
+    /// Largest difference between neighboring frames in the first channel
+    CSAMPLE maxStep(const std::vector<CSAMPLE>& samples) const {
+        CSAMPLE step = 0;
+        for (std::size_t i = m_channelCount; i < samples.size(); i += m_channelCount) {
+            step = math_max(step, std::abs(samples[i] - samples[i - m_channelCount]));
+        }
+        return step;
+    }
+
+    static void append(std::vector<CSAMPLE>* pTo, const std::vector<CSAMPLE>& from) {
+        pTo->insert(pTo->end(), from.begin(), from.end());
+    }
+
+    mixxx::audio::ChannelCount m_channelCount = mixxx::audio::ChannelCount::stereo();
+    RampReader* m_pRampReader;
+    LoopControlWithLoop* m_pLoop;
+    CueControlWithJump* m_pJump;
+};
+
+TEST_F(ReadAheadManagerCrossfadeTest, OnlyTheLastFramesAreFaded) {
+    m_pLoop->setLoop(5000, 7000);
+    seek(5000);
+    const auto samples = readFrames(2001, 4096);
+    const SINT fadeStart = 2000 - kFadeFrames;
+    for (SINT i = 0; i < fadeStart; ++i) {
+        ASSERT_FLOAT_EQ(trackSample(5000 + i, 0), samples[i * 2]) << i;
+    }
+    for (SINT i = 0; i < kFadeFrames; ++i) {
+        const float gain = static_cast<float>(i + 1) / kFadeFrames;
+        ASSERT_NEAR(trackSample(5000 + fadeStart + i, 0) * (1 - gain) +
+                        trackSample(3000 + fadeStart + i, 0) * gain,
+                samples[(fadeStart + i) * 2],
+                1e-5)
+                << i;
+    }
+    EXPECT_FLOAT_EQ(trackSample(5000, 0), samples[2000 * 2]);
+}
+
+TEST_F(ReadAheadManagerCrossfadeTest, IndependentOfReadSize) {
+    struct Loop {
+        double start;
+        double end;
+    };
+    for (const auto channelCount : {mixxx::audio::ChannelCount::stereo(),
+                 mixxx::audio::ChannelCount::stem()}) {
+        m_channelCount = channelCount;
+        for (const double rate : {1.0, -1.0}) {
+            for (const auto& loop : {Loop{5000, 5700},
+                         Loop{5000.3, 5700.8},
+                         // shorter than the crossfade
+                         Loop{5000.3, 5050.7},
+                         // no samples before the start or after the end
+                         Loop{0, 700},
+                         Loop{40, 700},
+                         Loop{kTrackFrames - 700, kTrackFrames}}) {
+                m_pLoop->setLoop(loop.start, loop.end);
+                const double start = rate > 0 ? loop.start : loop.end;
+                seek(start);
+                const auto expected = readFrames(3000, 4096, rate);
+                const double expectedPosition = m_pReadAheadManager->getPlaypos();
+                for (const SINT size : {SINT{1},
+                             SINT{7},
+                             SINT{100},
+                             kFadeFrames,
+                             kFadeFrames + 1,
+                             SINT{512}}) {
+                    seek(start);
+                    const auto actual = readFrames(3000, size, rate);
+                    for (std::size_t i = 0; i < expected.size(); ++i) {
+                        ASSERT_NEAR(expected[i], actual[i], 1e-4)
+                                << "sample " << i << " read size " << size
+                                << " rate " << rate << " loop " << loop.start;
+                    }
+                    EXPECT_NEAR(expectedPosition, m_pReadAheadManager->getPlaypos(), 1e-6);
+                }
+            }
+        }
+    }
+}
+
+TEST_F(ReadAheadManagerCrossfadeTest, SavedJumpIndependentOfReadSize) {
+    m_pJump->m_from = mixxx::audio::FramePos(5700.4);
+    m_pJump->m_to = mixxx::audio::FramePos(12000.2);
+    seek(5000);
+    const auto expected = readFrames(2000, 4096);
+    EXPECT_LT(maxStep(expected), 0.004f);
+    for (const SINT size : {1, 100, 512}) {
+        seek(5000);
+        const auto actual = readFrames(2000, size);
+        for (std::size_t i = 0; i < expected.size(); ++i) {
+            ASSERT_NEAR(expected[i], actual[i], 1e-4) << i << " read size " << size;
+        }
+    }
+}
+
+TEST_F(ReadAheadManagerCrossfadeTest, NoStepAtTrackBoundary) {
+    // The crossfade ends in the silence around the track
+    m_pLoop->setLoop(0, 10000);
+    seek(9000);
+    const auto forward = readFrames(1000, 256);
+    EXPECT_LT(maxStep(forward), 0.01f);
+    EXPECT_NEAR(CSAMPLE_ZERO, forward[999 * 2], 1e-5);
+
+    m_pLoop->setLoop(10000, kTrackFrames);
+    seek(11000);
+    const auto reverse = readFrames(1000, 256, -1.0);
+    EXPECT_LT(maxStep(reverse), 0.01f);
+    EXPECT_NEAR(CSAMPLE_ZERO, reverse[999 * 2], 1e-5);
+}
+
+TEST_F(ReadAheadManagerCrossfadeTest, LoopChangedDuringCrossfade) {
+    // The level differs by 0.4 between both ends of this loop
+    constexpr double kStart = 5000;
+    constexpr double kEnd = 15000;
+    constexpr CSAMPLE kMaxStep = 0.4f / (kFadeFrames / 2) * 1.1f;
+    const double middle = kEnd - kFadeFrames / 2;
+
+    // Enabled
+    m_pLoop->disableLoop();
+    seek(middle - 100);
+    auto samples = readFrames(100, 100);
+    m_pLoop->setLoop(kStart, kEnd);
+    append(&samples, readFrames(500, 100));
+    EXPECT_LT(maxStep(samples), kMaxStep);
+    EXPECT_FLOAT_EQ(trackSample(5000 + 500 - kFadeFrames / 2 - 1, 0),
+            samples[samples.size() - 2]);
+
+    // Disabled
+    seek(middle - 200);
+    samples = readFrames(200, 200);
+    m_pLoop->disableLoop();
+    append(&samples, readFrames(500, 25));
+    EXPECT_LT(maxStep(samples), kMaxStep);
+    EXPECT_FLOAT_EQ(trackSample(static_cast<SINT>(middle) + 499, 0),
+            samples[samples.size() - 2]);
+
+    // End moved
+    m_pLoop->setLoop(kStart, kEnd);
+    seek(middle - 200);
+    samples = readFrames(200, 200);
+    m_pLoop->setLoop(kStart, kEnd + 1000);
+    append(&samples, readFrames(500, 100));
+    EXPECT_LT(maxStep(samples), kMaxStep);
+    EXPECT_FLOAT_EQ(trackSample(static_cast<SINT>(middle) + 499, 0),
+            samples[samples.size() - 2]);
+}
+
+TEST_F(ReadAheadManagerCrossfadeTest, CacheMiss) {
+    // Only the samples before the loop start are missing
+    m_pRampReader->m_missBeforeFrame = 5000;
+    m_pLoop->setLoop(5000, 15000);
+    for (const SINT size : {50, 1000}) {
+        seek(14000);
+        const auto samples = readFrames(2000, size);
+        EXPECT_LT(maxStep(samples), 0.05f) << "read size " << size;
+        EXPECT_NEAR(CSAMPLE_ZERO, samples[999 * 2], 1e-5);
+    }
+}
+
+TEST_F(ReadAheadManagerCrossfadeTest, HintsCrossfadeSamples) {
+    const auto hinted = [this](double rate, SINT first, SINT last) {
+        HintVector hints;
+        m_pReadAheadManager->hintReader(rate, &hints, m_channelCount);
+        return std::any_of(hints.cbegin(), hints.cend(), [&](const Hint& hint) {
+            return hint.frame <= first && hint.frame + hint.frameCount > last;
+        });
+    };
+    m_pLoop->setLoop(50000, 90000);
+    seek(70000);
+    readFrames(100, 100);
+    EXPECT_TRUE(hinted(1.0, 50000 - kFadeFrames, 50000));
+    readFrames(100, 100, -1.0);
+    EXPECT_TRUE(hinted(-1.0, 90000, 90000 + kFadeFrames - 1));
 }

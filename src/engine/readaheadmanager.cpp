@@ -15,6 +15,8 @@ ReadAheadManager::ReadAheadManager()
           m_currentPosition(0),
           m_pReader(nullptr),
           m_pCrossFadeBuffer(SampleUtil::alloc(MAX_BUFFER_LEN)),
+          m_crossFadeGain(CSAMPLE_GAIN_ZERO),
+          m_crossFadeSample(0),
           m_cacheMissCount(0),
           m_cacheMissExpected(false) {
     // For testing only: ReadAheadManagerMock
@@ -29,6 +31,8 @@ ReadAheadManager::ReadAheadManager(CachingReader* pReader,
           m_currentPosition(0),
           m_pReader(pReader),
           m_pCrossFadeBuffer(SampleUtil::alloc(MAX_BUFFER_LEN)),
+          m_crossFadeGain(CSAMPLE_GAIN_ZERO),
+          m_crossFadeSample(0),
           m_cacheMissCount(0),
           m_cacheMissExpected(false) {
     DEBUG_ASSERT(m_pLoopingControl != nullptr);
@@ -64,13 +68,11 @@ SINT ReadAheadManager::getNextSamples(double dRate,
     const double loop_trigger = loopTriggerPosition.toSamplePosMaybeInvalid(channelCount);
     double target = targetPosition.toSamplePosMaybeInvalid(channelCount);
 
+    // Distance to the next trigger, if there is one ahead
+    bool triggerAhead = false;
     SINT preseek_samples = 0;
     double samplesToSeekTrigger = 0.0;
 
-    bool reachedTrigger = false;
-
-    // By default, we are reading as many sampler as requested
-    SINT samples_from_reader = requested_samples;
     if (loop_trigger != kNoTrigger) {
         samplesToSeekTrigger = in_reverse ? m_currentPosition - loop_trigger
                                           : loop_trigger - m_currentPosition;
@@ -79,11 +81,7 @@ SINT ReadAheadManager::getNextSamples(double dRate,
             // Use ceil here, to be sure to reach the loop trigger.
             preseek_samples = SampleUtil::ceilPlayPosToFrameStart(
                     samplesToSeekTrigger, channelCount);
-            // clamp requested samples from the caller to the loop trigger point
-            if (preseek_samples <= requested_samples) {
-                reachedTrigger = true;
-                samples_from_reader = preseek_samples;
-            }
+            triggerAhead = true;
         }
     }
 
@@ -106,32 +104,33 @@ SINT ReadAheadManager::getNextSamples(double dRate,
         jump_trigger = kNoTrigger;
     }
 
-    SINT prejump_samples = 0;
-    double samplesToJumpTrigger = 0.0;
-
+    mixxx::audio::FramePos triggerPosition = loopTriggerPosition;
     if (jump_trigger != kNoTrigger) {
-        samplesToJumpTrigger = in_reverse ? m_currentPosition - jump_trigger
-                                          : jump_trigger - m_currentPosition;
+        const double samplesToJumpTrigger = in_reverse
+                ? m_currentPosition - jump_trigger
+                : jump_trigger - m_currentPosition;
         if (samplesToJumpTrigger >= 0.0) {
             // We can only read whole frames from the reader.
             // Use ceil here, to be sure to reach the jump trigger.
-            prejump_samples = SampleUtil::ceilPlayPosToFrameStart(
+            const SINT prejump_samples = SampleUtil::ceilPlayPosToFrameStart(
                     samplesToJumpTrigger, channelCount);
-            // clamp requested samples from the caller to the jump trigger point
-            if (prejump_samples <= requested_samples) {
-                reachedTrigger = true;
-                // A loop end may be before the jump. If the jump is first, this
-                // should be our new target
-                if (loop_trigger == kNoTrigger || prejump_samples < preseek_samples) {
-                    samples_from_reader = prejump_samples;
-                    preseek_samples = prejump_samples;
-                    samplesToSeekTrigger = samplesToJumpTrigger;
-                    target = jumpTargetPosition.toSamplePosMaybeInvalid(channelCount);
-                    targetPosition = jumpTargetPosition;
-                }
+            // A loop end may be before the jump. If the jump is first, this
+            // should be our new target
+            if (!triggerAhead || prejump_samples < preseek_samples) {
+                triggerAhead = true;
+                preseek_samples = prejump_samples;
+                samplesToSeekTrigger = samplesToJumpTrigger;
+                target = jumpTargetPosition.toSamplePosMaybeInvalid(channelCount);
+                targetPosition = jumpTargetPosition;
+                triggerPosition = jumpTriggerPosition;
             }
         }
     }
+
+    // By default, we are reading as many samples as requested, but not beyond
+    // the trigger
+    const bool reachedTrigger = triggerAhead && preseek_samples <= requested_samples;
+    const SINT samples_from_reader = reachedTrigger ? preseek_samples : requested_samples;
 
     // Sanity checks.
     VERIFY_OR_DEBUG_ASSERT(samples_from_reader >= 0) {
@@ -166,6 +165,90 @@ SINT ReadAheadManager::getNextSamples(double dRate,
         m_cacheMissExpected = false;
     }
 
+    m_nextTargetPosition = triggerAhead ? targetPosition : mixxx::audio::kInvalidFramePos;
+    double positionAfterSeek = target;
+    if (triggerAhead && preseek_samples > 0) {
+        // we are up to one frame ahead of the loop trigger
+        const double overshoot = preseek_samples - samplesToSeekTrigger;
+        // start the loop later accordingly to be sure the loop length is as desired
+        // e.g. exactly one bar.
+        positionAfterSeek += overshoot;
+
+        // Example in frames;
+        // loop start 1.1 loop end 3.3 loop length 2.2
+        // m_currentPosition samplesToLoopTrigger preloop_samples
+        // 2.0               1.3                  2
+        // 1.8               1.5                  2
+        // 1.6               1.7                  2
+        // 1.4               1.9                  2
+        // 1.2               2.1                  3
+        // Average preloop_samples = 2.2
+    }
+
+    // Crossfade the last samples before the trigger with the samples before the
+    // target. This may take more than one read. The gain is picked up where the
+    // previous read left it, so the result doesn't depend on the read size.
+    const SINT maxFadeSamples = kCrossFadeFrames * channelCount;
+    const SINT fadeOffset = math_max<SINT>(preseek_samples - maxFadeSamples, 0);
+    const bool fadeToTarget = m_nextTargetPosition.isValid() &&
+            fadeOffset < samples_from_reader;
+    SINT fadeSample = 0;
+    if (fadeToTarget) {
+        const SINT samplesToTarget = preseek_samples - fadeOffset;
+        fadeSample = SampleUtil::roundPlayPosToFrameStart(positionAfterSeek +
+                        (in_reverse ? samplesToTarget : -samplesToTarget),
+                channelCount);
+    }
+
+    if (m_crossFadeGain > CSAMPLE_GAIN_ZERO &&
+            (!fadeToTarget || fadeSample != m_crossFadeSample)) {
+        // The loop or jump was disabled or moved during the crossfade.
+        // Return to the regular samples at the same pace.
+        const SINT fadeBackSamples = math_min(samples_from_reader,
+                SampleUtil::ceilPlayPosToFrameStart(
+                        m_crossFadeGain * maxFadeSamples, channelCount));
+        crossFade(pOutput,
+                fadeBackSamples,
+                math_max(CSAMPLE_GAIN_ZERO,
+                        m_crossFadeGain -
+                                static_cast<CSAMPLE_GAIN>(fadeBackSamples) /
+                                        maxFadeSamples),
+                in_reverse,
+                channelCount);
+        if (fadeToTarget) {
+            m_crossFadeGain = CSAMPLE_GAIN_ZERO;
+        }
+    }
+
+    if (fadeToTarget) {
+        // Start from the current gain instead of deriving it from the distance.
+        // This avoids a step if the loop is shorter than the crossfade or was
+        // enabled when we are already close to its end.
+        const SINT fadeSamples = samples_from_reader - fadeOffset;
+        const CSAMPLE_GAIN endGain = reachedTrigger
+                ? CSAMPLE_GAIN_ONE
+                : m_crossFadeGain +
+                        (CSAMPLE_GAIN_ONE - m_crossFadeGain) * fadeSamples /
+                                (preseek_samples - fadeOffset);
+        m_crossFadeSample = fadeSample;
+        if (!crossFade(pOutput + fadeOffset,
+                    fadeSamples,
+                    endGain,
+                    in_reverse,
+                    channelCount) &&
+                reachedTrigger) {
+            qDebug() << "ERROR: Couldn't get all needed samples for crossfade.";
+            // Cache miss - fade to silence instead
+            SampleUtil::applyRampingGain(pOutput + fadeOffset,
+                    CSAMPLE_GAIN_ONE,
+                    CSAMPLE_GAIN_ZERO,
+                    fadeSamples);
+            // Set the cache miss flag to decide when to apply ramping
+            // after the following read attempts.
+            m_cacheMissCount++;
+        }
+    }
+
     // Increment or decrement current read-ahead position
     // Mixing int and double here is desired, because the fractional frame should
     // be resist
@@ -181,92 +264,50 @@ SINT ReadAheadManager::getNextSamples(double dRate,
     if (reachedTrigger) {
         DEBUG_ASSERT(target != kNoTrigger);
         if (m_pRateControl) {
-            m_pRateControl->notifyWrapAround(loopTriggerPosition.isValid()
-                            ? loopTriggerPosition
-                            : jumpTriggerPosition,
-                    targetPosition);
+            m_pRateControl->notifyWrapAround(triggerPosition, targetPosition);
         }
         // TODO probably also useful for hotcue_X_indicator in CueControl::updateIndicators()
 
         // Jump to other end of loop or track.
-        m_currentPosition = target;
-        if (preseek_samples > 0) {
-            // we are up to one frame ahead of the loop trigger
-            double overshoot = preseek_samples - samplesToSeekTrigger;
-            // start the loop later accordingly to be sure the loop length is as desired
-            // e.g. exactly one bar.
-            m_currentPosition += overshoot;
-
-            // Example in frames;
-            // loop start 1.1 loop end 3.3 loop length 2.2
-            // m_currentPosition samplesToLoopTrigger preloop_samples
-            // 2.0               1.3                  2
-            // 1.8               1.5                  2
-            // 1.6               1.7                  2
-            // 1.4               1.9                  2
-            // 1.2               2.1                  3
-            // Average preloop_samples = 2.2
-        }
-
-        // start reading before the loop start point or the saved jump, to crossfade these samples
-        // with the samples we need to the loop end
-        int seek_read_position = SampleUtil::roundPlayPosToFrameStart(
-                m_currentPosition +
-                        (in_reverse ? preseek_samples : -preseek_samples),
-                channelCount);
-
-        int crossFadeStart = 0;
-        int crossFadeSamples = samples_from_reader;
-        if (seek_read_position < 0) {
-            // we start in the pre-role without suitable samples for crossfading
-            crossFadeStart = -seek_read_position;
-            crossFadeSamples -= crossFadeStart;
-        } else {
-            int trackSamples = static_cast<int>(
-                    m_pLoopingControl->getTrackFrame().toSamplePos(
-                            channelCount));
-            if (seek_read_position > trackSamples) {
-                // looping in reverse overlapping post-roll without samples
-                crossFadeStart = seek_read_position - trackSamples;
-                crossFadeSamples -= crossFadeStart;
-            }
-        }
-
-        if (crossFadeSamples > 0) {
-            const auto readResult = m_pReader->read(seek_read_position +
-                            (in_reverse ? crossFadeStart : -crossFadeStart),
-                    crossFadeSamples,
-                    in_reverse,
-                    m_pCrossFadeBuffer,
-                    channelCount);
-            if (readResult == CachingReader::ReadResult::UNAVAILABLE) {
-                qDebug() << "ERROR: Couldn't get all needed samples for crossfade.";
-                // Cache miss - no samples written
-                SampleUtil::clear(m_pCrossFadeBuffer, samples_from_reader);
-                // Set the cache miss flag to decide when to apply ramping
-                // after the following read attempts.
-                m_cacheMissCount++;
-            }
-
-            // do crossfade from the current buffer into the new loop beginning
-            if (samples_from_reader != 0) { // avoid division by zero
-                SampleUtil::linearCrossfadeBuffersOut(
-                        pOutput + SampleUtil::ceilPlayPosToFrameStart(crossFadeStart, channelCount),
-                        m_pCrossFadeBuffer,
-                        crossFadeSamples,
-                        channelCount);
-            }
-        } else {
-            // No samples for crossfading, ramp to zero
-            SampleUtil::applyRampingGain(pOutput,
-                    CSAMPLE_GAIN_ONE,
-                    CSAMPLE_GAIN_ZERO,
-                    samples_from_reader);
-        }
+        m_currentPosition = positionAfterSeek;
+        m_crossFadeGain = CSAMPLE_GAIN_ZERO;
     }
 
     // qDebug() << "read" << m_currentPosition << samples_from_reader;
     return samples_from_reader;
+}
+
+bool ReadAheadManager::crossFade(CSAMPLE* pOutput,
+        SINT numSamples,
+        CSAMPLE_GAIN newGain,
+        bool reverse,
+        mixxx::audio::ChannelCount channelCount) {
+    if (numSamples <= 0) {
+        return true;
+    }
+    // Outside of the track the reader returns silence
+    const auto readResult = m_pReader->read(m_crossFadeSample,
+            numSamples,
+            reverse,
+            m_pCrossFadeBuffer,
+            channelCount);
+    if (readResult == CachingReader::ReadResult::UNAVAILABLE) {
+        // Cache miss - leave pOutput as it is
+        m_crossFadeGain = CSAMPLE_GAIN_ZERO;
+        return false;
+    }
+    SampleUtil::applyRampingGain(pOutput,
+            CSAMPLE_GAIN_ONE - m_crossFadeGain,
+            CSAMPLE_GAIN_ONE - newGain,
+            numSamples);
+    SampleUtil::addWithRampingGain(pOutput,
+            m_pCrossFadeBuffer,
+            m_crossFadeGain,
+            newGain,
+            numSamples);
+    m_crossFadeSample += reverse ? -numSamples : numSamples;
+    m_crossFadeGain = newGain;
+    return true;
 }
 
 void ReadAheadManager::addRateControl(RateControl* pRateControl) {
@@ -278,6 +319,7 @@ void ReadAheadManager::notifySeek(double seekPosition) {
     m_currentPosition = seekPosition;
     m_cacheMissCount = 0;
     m_cacheMissExpected = true;
+    m_crossFadeGain = CSAMPLE_GAIN_ZERO;
     m_readAheadLog.clear();
 }
 
@@ -285,6 +327,18 @@ void ReadAheadManager::hintReader(double dRate,
         gsl::not_null<HintVector*> pHintList,
         mixxx::audio::ChannelCount channelCount) {
     bool in_reverse = dRate < 0;
+
+    if (m_nextTargetPosition.isValid()) {
+        // The samples for the crossfade are located before the target and may
+        // be in a chunk that is not covered by the hints for the target itself.
+        const SINT targetFrame = static_cast<SINT>(
+                m_nextTargetPosition.toLowerFrameBoundary().value());
+        pHintList->append(Hint{
+                in_reverse ? targetFrame : targetFrame - kCrossFadeFrames,
+                kCrossFadeFrames + 1,
+                Hint::Type::LoopStartEnabled});
+    }
+
     Hint current_position;
 
     // SoundTouch can read up to 2 chunks ahead. Always keep 2 chunks ahead in
