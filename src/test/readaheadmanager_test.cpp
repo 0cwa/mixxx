@@ -548,6 +548,36 @@ TEST_F(ReadAheadManagerCrossfadeTest, LoopStartMovedDuringCrossfade) {
     }
 }
 
+TEST_F(ReadAheadManagerCrossfadeTest, DirectionChangedDuringCrossfade) {
+    // Scratching back and forth before the loop end. The level differs by
+    // about 0.4 between both ends of the loop.
+    constexpr CSAMPLE kMaxStep = 0.4f / kFadeFrames * 1.5f;
+    for (const double offset : {0.0, 0.3, 0.5, 0.8}) {
+        m_pLoop->setLoop(5000 + offset, 15000.4);
+        seek(14500);
+        auto samples = readFrames(400, 64);
+        append(&samples, readFrames(20, 64, -1.0));
+        append(&samples, readFrames(5, 64));
+        append(&samples, readFrames(20, 64, -1.0));
+        EXPECT_LT(maxStep(samples), kMaxStep) << "loop start offset " << offset;
+        // The crossfade is complete when the loop end is reached
+        append(&samples, readFrames(136, 64));
+        EXPECT_LT(maxStep(samples), kMaxStep) << "loop start offset " << offset;
+        EXPECT_NEAR(trackSample(5000, 0), samples[samples.size() - 2], 1e-3);
+    }
+}
+
+TEST_F(ReadAheadManagerCrossfadeTest, DirectionChangedInShortLoop) {
+    // The crossfades at both ends of the loop overlap, so that one is still
+    // fading out when the other one starts.
+    m_pLoop->setLoop(5000, 5400);
+    seek(5200);
+    auto samples = readFrames(150, 64);
+    append(&samples, readFrames(140, 64, -1.0));
+    append(&samples, readFrames(190, 64));
+    EXPECT_LT(maxStep(samples), 3e-4f);
+}
+
 TEST_F(ReadAheadManagerCrossfadeTest, CacheMiss) {
     // Only the samples before the loop start are missing
     m_pRampReader->m_missBeforeFrame = 5000;

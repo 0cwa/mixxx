@@ -1,5 +1,7 @@
 #include "engine/readaheadmanager.h"
 
+#include <utility>
+
 #include "audio/frame.h"
 #include "engine/cachingreader/cachingreader.h"
 #include "engine/controls/cuecontrol.h"
@@ -196,6 +198,20 @@ SINT ReadAheadManager::getNextSamples(double dRate,
         fadeInStart = SampleUtil::roundPlayPosToFrameStart(positionAfterSeek +
                         (in_reverse ? samplesToTarget : -samplesToTarget),
                 channelCount);
+    }
+
+    if (fadeInSamples > 0 && m_fadeOutSamples > 0 && fadeInStart == m_fadeOut.sample) {
+        // We are approaching the previous target again, for example after
+        // changing the direction twice while scratching. Resume that crossfade
+        // instead of starting a second one with the same samples. m_fadeOut is
+        // mixed on top of m_fadeIn, so convert the gains to keep both levels.
+        const CSAMPLE_GAIN fadeInLevel =
+                m_fadeIn.gain * (CSAMPLE_GAIN_ONE - m_fadeOut.gain);
+        std::swap(m_fadeIn, m_fadeOut);
+        m_fadeIn.gain /= CSAMPLE_GAIN_ONE - fadeInLevel;
+        m_fadeOut.gain = fadeInLevel;
+        m_fadeOutSamples = SampleUtil::ceilPlayPosToFrameStart(
+                m_fadeOut.gain * kCrossFadeFrames * channelCount, channelCount);
     }
 
     if (m_fadeIn.gain > CSAMPLE_GAIN_ZERO &&
