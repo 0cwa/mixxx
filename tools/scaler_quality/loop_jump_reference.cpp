@@ -3,6 +3,7 @@
 //
 // Usage: loop_jump_reference <in.wav> <out.f32> <loop start, seconds>
 //     <loop length, frames> <tempo> <seconds> <fade|position|splice> [cold]
+//     [frames]
 //
 // The input must be a 32 bit float stereo WAV file at 44.1 kHz. The output is
 // raw 32 bit float stereo.
@@ -16,6 +17,9 @@
 //
 // With cold, there is silence before the loop start until the first jump. This
 // is what a deck does that starts to play there.
+//
+// The last argument is only for splice. It moves the jump to that many frames
+// before the loop end, as src/engine/bufferscalers/loopjumpsearch.h does.
 //
 // Build it with the headers and library from build_bungee.sh.
 
@@ -57,7 +61,7 @@ std::vector<float> readWav(const char* path) {
 } // namespace
 
 int main(int argc, char** argv) {
-    if (argc != 8 && argc != 9) {
+    if (argc < 8 || argc > 10) {
         std::fprintf(stderr, "see the comment in the source for the usage\n");
         return 1;
     }
@@ -67,7 +71,8 @@ int main(int argc, char** argv) {
     const double tempo = std::atof(argv[5]);
     const size_t want = static_cast<size_t>(std::atof(argv[6]) * kRate) * 2;
     const std::string mode = argv[7];
-    const bool cold = argc == 9;
+    const bool cold = argc > 8 && !std::strcmp(argv[8], "cold");
+    const long lead = argc > (cold ? 9 : 8) ? std::atol(argv[argc - 1]) : 0;
 
     const auto sample = [&](long frame, int channel) {
         const long i = 2 * (start + frame) + channel;
@@ -97,7 +102,9 @@ int main(int argc, char** argv) {
     std::vector<float> data;
     long previousPass = 0;
     while (out.size() < want) {
-        const long pass = std::max(0L, static_cast<long>(std::floor(request.position / length)));
+        const long pass = std::max(0L,
+                static_cast<long>(
+                        std::floor((request.position + lead) / length)));
         Bungee::Request grain = request;
         if (mode == "position") {
             grain.position -= static_cast<double>(pass) * length;

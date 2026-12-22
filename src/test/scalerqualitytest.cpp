@@ -39,9 +39,13 @@
 
 #include "control/controlobject.h"
 #include "engine/bufferscalers/enginebufferscale.h"
+#include "engine/bufferscalers/loopjumpsearch.h"
 #include "engine/enginebuffer.h"
+#include "engine/readaheadmanager.h"
+#include "sources/soundsourceproxy.h"
 #include "test/signalpathtest.h"
 #include "track/track.h"
+#include "util/samplebuffer.h"
 
 namespace {
 
@@ -1457,6 +1461,84 @@ TEST_F(ScalerQualityTest, LoopChanges) {
         }
     }
 }
+
+#ifdef __BUNGEE__
+namespace {
+
+/// Reads from a track in memory
+class TrackReadAhead final : public ReadAheadManager {
+  public:
+    explicit TrackReadAhead(TrackPointer pTrack) {
+        const auto pSource = SoundSourceProxy(pTrack).openAudioSource();
+        VERIFY_OR_DEBUG_ASSERT(pSource) {
+            return;
+        }
+        m_channelCount = pSource->getSignalInfo().getChannelCount();
+        const SINT samples = pSource->frameLength() * m_channelCount;
+        m_samples = mixxx::SampleBuffer(samples);
+        pSource->readSampleFrames(mixxx::WritableSampleFrames(
+                pSource->frameIndexRange(),
+                mixxx::SampleBuffer::WritableSlice(m_samples)));
+    }
+
+    CachingReader::ReadResult readTrackFrames(SINT startFrame,
+            SINT numFrames,
+            bool reverse,
+            CSAMPLE* pOutput,
+            mixxx::audio::ChannelCount channelCount) override {
+        const SINT first = startFrame * m_channelCount;
+        const SINT samples = numFrames * m_channelCount;
+        if (reverse || channelCount != m_channelCount || first < 0 ||
+                first + samples > m_samples.size()) {
+            return CachingReader::ReadResult::UNAVAILABLE;
+        }
+        SampleUtil::copy(pOutput, m_samples.data(first), samples);
+        return CachingReader::ReadResult::AVAILABLE;
+    }
+
+    mixxx::audio::ChannelCount m_channelCount;
+
+  private:
+    mixxx::SampleBuffer m_samples;
+};
+
+} // namespace
+
+// Where Bungee jumps back in the loops of TrackLoops, and how long it takes to
+// find that out. Writes jump_search.jsonl, with the offset in frames before the
+// loop end and the processing time of every step in microseconds.
+TEST_F(ScalerQualityTest, LoopJumpSearch) {
+    QFile list(qEnvironmentVariable("MIXXX_SCALER_QUALITY_LOOPS"));
+    if (!list.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        GTEST_SKIP() << "Set MIXXX_SCALER_QUALITY_LOOPS to search in other tracks";
+    }
+    while (!list.atEnd()) {
+        const QStringList fields =
+                QString::fromUtf8(list.readLine()).simplified().split(' ');
+        if (fields.size() != 6) {
+            continue;
+        }
+        TrackReadAhead readAhead(Track::newTemporary(fields[1]));
+        LoopJumpSearch search(4096, mixxx::audio::SampleRate(44100));
+        std::vector<CSAMPLE> buffer(4096 * readAhead.m_channelCount);
+        const SINT start = fields[2].toInt();
+        search.setLoop(start, start + fields[3].toInt());
+        QJsonArray micros;
+        while (!search.offsetFrames() && micros.size() < 100) {
+            const auto begin = std::chrono::steady_clock::now();
+            search.searchStep(&readAhead, buffer.data(), 4096, readAhead.m_channelCount);
+            micros.append(std::chrono::duration<double, std::micro>(
+                    std::chrono::steady_clock::now() - begin)
+                            .count());
+        }
+        ASSERT_TRUE(search.offsetFrames()) << fields[0].toStdString();
+        appendJson("jump_search.jsonl",
+                QJsonObject{{"name", fields[0]},
+                        {"offset", static_cast<int>(*search.offsetFrames())},
+                        {"step_us", micros}});
+    }
+}
+#endif
 
 // Loops in other tracks, for listening and for comparisons with
 // tools/scaler_quality/loop_jump_reference.cpp. Writes stereo .f32 files that
