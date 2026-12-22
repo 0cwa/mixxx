@@ -56,8 +56,10 @@ No defect was found in our Bungee scaler, so no fix was made.
 - Signalsmith's loop dips are about as deep as linear's at both rates. On the
   third-of-a-beat loop its worst wrap click is -23 dB against -32 dB or
   lower for the other engines. This fits the "settling noise" in the
-  reviewer's December screenshot. Start and seek did not reproduce the bent
-  ramps from February, which were on an older revision that reset on pause.
+  reviewer's December screenshot. Start did not reproduce the bent ramp from
+  February, which was on an older revision that reset on pause. The seek
+  ramp was reported on 6 December 2026, after the tested revision ca2d43712e
+  was committed. We did not reproduce it either and do not know why.
 - Rubber Band R3 at a 48 kHz engine and tempo 1.0 plays a pure sine 3.4 dB
   too loud (peak 0.74 instead of 0.50). Programme material is only +0.1 dB.
 - SoundTouch clicks land 15 ms early to 9 ms late, depending on tempo.
