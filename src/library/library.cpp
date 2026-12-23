@@ -11,9 +11,7 @@
 #include "library/banshee/bansheefeature.h"
 #include "library/browse/browsefeature.h"
 #include "library/dateformatbroadcaster.h"
-#ifdef __ENGINEPRIME__
 #include "library/export/libraryexporter.h"
-#endif
 #include "library/externaltrackcollection.h"
 #include "library/itunes/itunesfeature.h"
 #include "library/library_prefs.h"
@@ -90,20 +88,17 @@ Library::Library(
             this,
             m_pConfig);
     addFeature(m_pMixxxLibraryFeature);
-#ifdef __ENGINEPRIME__
     connect(m_pMixxxLibraryFeature,
             &MixxxLibraryFeature::exportLibrary,
             this,
             &Library::exportLibrary,
             Qt::DirectConnection /* signal-to-signal */);
-#endif
 
     m_pAutoDJFeature = make_parented<AutoDJFeature>(this, m_pConfig, pPlayerManager);
     addFeature(m_pAutoDJFeature);
 
     m_pPlaylistFeature = make_parented<PlaylistFeature>(this, UserSettingsPointer(m_pConfig));
     addFeature(m_pPlaylistFeature);
-#ifdef __ENGINEPRIME__
     connect(m_pPlaylistFeature,
             &PlaylistFeature::exportAllPlaylists,
             this,
@@ -114,11 +109,9 @@ Library::Library(
             this,
             &Library::exportPlaylist, // signal-to-signal
             Qt::DirectConnection);
-#endif
 
     m_pCrateFeature = make_parented<CrateFeature>(this, m_pConfig);
     addFeature(m_pCrateFeature);
-#ifdef __ENGINEPRIME__
     connect(m_pCrateFeature,
             &CrateFeature::exportAllCrates,
             this,
@@ -129,7 +122,6 @@ Library::Library(
             this,
             &Library::exportCrate, // signal-to-signal
             Qt::DirectConnection);
-#endif
 
     m_pBrowseFeature = make_parented<BrowseFeature>(
             this, m_pConfig, pRecordingManager);
@@ -794,13 +786,11 @@ void Library::showAutoDJ() {
     m_pSidebarModel->slotFeatureSelect(m_pAutoDJFeature, QModelIndex(), false);
 }
 
-#ifdef __ENGINEPRIME__
 std::unique_ptr<mixxx::LibraryExporter> Library::makeLibraryExporter(
         QWidget* parent) {
     return std::make_unique<mixxx::LibraryExporter>(
             parent, m_pConfig, m_pTrackCollectionManager);
 }
-#endif
 
 bool Library::isTrackIdInCurrentLibraryView(const TrackId& trackId) {
     VERIFY_OR_DEBUG_ASSERT(trackId.isValid()) {

@@ -1513,7 +1513,11 @@ add_library(
   src/library/dlgtrackinfomulti.ui
   src/library/dlgtrackmetadataexport.cpp
   src/library/export/coverartcopyworker.cpp
+  src/library/export/dlglibraryexport.cpp
   src/library/export/dlgtrackexport.ui
+  src/library/export/libraryexporter.cpp
+  src/library/export/libraryexportjob.cpp
+  src/library/export/rekordboxexportjob.cpp
   src/library/export/trackexportdlg.cpp
   src/library/export/trackexportwizard.cpp
   src/library/export/trackexportworker.cpp
@@ -1548,6 +1552,8 @@ add_library(
   src/library/recording/recordingfeature.cpp
   src/library/rekordbox/rekordboxanlzreader.cpp
   src/library/rekordbox/rekordboxanlzwriter.cpp
+  src/library/rekordbox/rekordboxconverter.cpp
+  src/library/rekordbox/rekordboxdevicewriter.cpp
   src/library/rekordbox/rekordboxexport.cpp
   src/library/rekordbox/rekordboxfeature.cpp
   src/library/rekordbox/rekordboximporter.cpp
@@ -3163,6 +3169,7 @@ if(BUILD_TESTING)
     src/test/queryutiltest.cpp
     src/test/rangelist_test.cpp
     src/test/readaheadmanager_test.cpp
+    src/test/rekordboxexporttest.cpp
     src/test/rekordboximporttest.cpp
     src/test/rekordboxsqltest.cpp
     src/test/rekordboxwritertest.cpp
@@ -3632,13 +3639,7 @@ if(ENGINEPRIME)
   endif()
 
   # Include conditional sources only required with Engine Prime export support.
-  target_sources(
-    mixxx-lib
-    PRIVATE
-      src/library/export/dlglibraryexport.cpp
-      src/library/export/engineprimeexportjob.cpp
-      src/library/export/libraryexporter.cpp
-  )
+  target_sources(mixxx-lib PRIVATE src/library/export/engineprimeexportjob.cpp)
   target_compile_definitions(mixxx-lib PUBLIC __ENGINEPRIME__)
 endif()
 

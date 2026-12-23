@@ -4,11 +4,17 @@
 #include <QFormLayout>
 #include <QGridLayout>
 #include <QHBoxLayout>
+#include <QMessageBox>
 #include <QPushButton>
 #include <QStandardPaths>
+#include <QStorageInfo>
+#ifdef __ENGINEPRIME__
 #include <djinterop/djinterop.hpp>
 
 #include "library/export/engineprimeexportrequest.h"
+#endif
+#include "library/export/rekordboxexportjob.h"
+#include "library/rekordbox/rekordboxdevicewriter.h"
 #include "library/trackcollection.h"
 #include "library/trackcollectionmanager.h"
 #include "library/trackset/crate/crate.h"
@@ -16,12 +22,17 @@
 #include "library/trackset/crate/cratestorage.h"
 #include "moc_dlglibraryexport.cpp"
 
+#ifdef __ENGINEPRIME__
 namespace e = djinterop::engine;
+#endif
 
 namespace mixxx {
 
 namespace {
+#ifdef __ENGINEPRIME__
 const QString kDefaultMixxxExportDirName = QStringLiteral("mixxx-export");
+#endif
+const QString kFormatConfigItemName = QStringLiteral("LastLibraryExportFormat");
 const QString kLastDirConfigItemName = QStringLiteral("LastLibraryExportDirectory");
 
 void populateCrates(
@@ -86,6 +97,23 @@ DlgLibraryExport::DlgLibraryExport(
 
     m_pExportDirectoryTextField->setText(lastExportDirectory);
 
+    m_pFormatCombo = make_parented<QComboBox>(this);
+#ifdef __ENGINEPRIME__
+    //: "Engine DJ" must not be translated
+    m_pFormatCombo->addItem(tr("Engine DJ"), static_cast<int>(Format::EngineDj));
+#endif
+    //: "Rekordbox" must not be translated
+    m_pFormatCombo->addItem(tr("Rekordbox USB device"),
+            static_cast<int>(Format::RekordboxDevice));
+    m_pFormatCombo->setCurrentIndex(std::max(0,
+            m_pFormatCombo->findData(m_pConfig->getValue(
+                    ConfigKey("[Library]", kFormatConfigItemName), 0))));
+    connect(m_pFormatCombo,
+            &QComboBox::currentIndexChanged,
+            this,
+            &DlgLibraryExport::formatChanged);
+
+    m_pVersionLabel = make_parented<QLabel>(tr("Database version"), this);
     m_pVersionCombo = make_parented<QComboBox>(this);
     m_pVersionCombo->setSizeAdjustPolicy(QComboBox::AdjustToContents);
 
@@ -118,8 +146,9 @@ DlgLibraryExport::DlgLibraryExport(
     pExportDirLayout->addWidget(pExportDirBrowseButton);
 
     auto pFormLayout = std::make_unique<QFormLayout>();
+    pFormLayout->addRow(tr("Format"), m_pFormatCombo);
     pFormLayout->addRow(tr("Export directory"), pExportDirLayout.release());
-    pFormLayout->addRow(tr("Database version"), m_pVersionCombo);
+    pFormLayout->addRow(m_pVersionLabel, m_pVersionCombo);
     pFormLayout->addRow(m_pExistingDatabaseLabel);
 
     // Buttons to begin the export or cancel.
@@ -164,8 +193,7 @@ DlgLibraryExport::DlgLibraryExport(
     pLayout->addLayout(pButtonBarLayout.release(), 4, 0, 1, 3);
 
     setLayout(pLayout);
-    //: "Engine DJ" must not be translated
-    setWindowTitle(tr("Export Library to Engine DJ"));
+    setWindowTitle(tr("Export Library"));
 
     show();
     raise();
@@ -250,6 +278,85 @@ void DlgLibraryExport::exportRequested() {
         return;
     }
 
+    switch (selectedFormat()) {
+    case Format::EngineDj:
+#ifdef __ENGINEPRIME__
+        requestEnginePrimeExport();
+#endif
+        break;
+    case Format::RekordboxDevice: {
+        RekordboxExportRequest request;
+        request.devicePath = m_pExportDirectoryTextField->text();
+        addSelection(&request);
+        emit startRekordboxExport(request);
+        break;
+    }
+    }
+    accept();
+}
+
+DlgLibraryExport::Format DlgLibraryExport::selectedFormat() const {
+    return static_cast<Format>(m_pFormatCombo->currentData().toInt());
+}
+
+void DlgLibraryExport::formatChanged() {
+    m_pConfig->setValue(ConfigKey("[Library]", kFormatConfigItemName),
+            static_cast<int>(selectedFormat()));
+    checkExistingDatabase();
+}
+
+void DlgLibraryExport::addSelection(LibraryExportRequest* pRequest) const {
+    if (m_pCratesList->isEnabled()) {
+        const auto selectedItems = m_pCratesList->selectedItems();
+        for (auto* pItem : selectedItems) {
+            CrateId id{pItem->data(Qt::UserRole)};
+            pRequest->crateIdsToExport.insert(id);
+        }
+    }
+    if (m_pPlaylistsList->isEnabled()) {
+        const auto selectedItems = m_pPlaylistsList->selectedItems();
+        for (auto* pItem : selectedItems) {
+            int id = pItem->data(Qt::UserRole).toInt();
+            pRequest->playlistIdsToExport.insert(id);
+        }
+    }
+}
+
+void DlgLibraryExport::checkExistingDatabase() {
+    const bool hasVersions = selectedFormat() == Format::EngineDj;
+    m_pVersionLabel->setVisible(hasVersions);
+    m_pVersionCombo->setVisible(hasVersions);
+    switch (selectedFormat()) {
+    case Format::EngineDj:
+#ifdef __ENGINEPRIME__
+        checkExistingEnginePrimeDatabase();
+#endif
+        break;
+    case Format::RekordboxDevice:
+        checkExistingRekordboxDevice();
+        break;
+    }
+}
+
+void DlgLibraryExport::checkExistingRekordboxDevice() {
+    const QString path = m_pExportDirectoryTextField->text();
+    QStringList notes;
+    if (QDir(path) != QDir(QStorageInfo(path).rootPath())) {
+        notes << tr(
+                "Players only find the library in the top folder of a USB "
+                "device or SD card. The chosen directory is not one.");
+    }
+    if (rekordbox::DeviceWriter::hasForeignLibrary(path)) {
+        notes << tr(
+                "The device contains a library that was not exported by "
+                "Mixxx. Its playlists will be replaced. A backup of the "
+                "database is saved next to it, and the music files are kept.");
+    }
+    m_pExistingDatabaseLabel->setText(notes.join(QStringLiteral("\n\n")));
+}
+
+#ifdef __ENGINEPRIME__
+void DlgLibraryExport::requestEnginePrimeExport() {
     QDir baseExportDirectory{m_pExportDirectoryTextField->text()};
     const auto databaseDirectory = baseExportDirectory.filePath(
             e::default_database_dir_name);
@@ -266,26 +373,12 @@ void DlgLibraryExport::exportRequested() {
     pRequest->engineLibraryDbDir.setPath(databaseDirectory);
     pRequest->musicFilesDir.setPath(musicDirectory);
     pRequest->exportSchemaVersion = exportSchemaVersion;
-    if (m_pCratesList->isEnabled()) {
-        const auto selectedItems = m_pCratesList->selectedItems();
-        for (auto* pItem : selectedItems) {
-            CrateId id{pItem->data(Qt::UserRole)};
-            pRequest->crateIdsToExport.insert(id);
-        }
-    }
-    if (m_pPlaylistsList->isEnabled()) {
-        const auto selectedItems = m_pPlaylistsList->selectedItems();
-        for (auto* pItem : selectedItems) {
-            int id = pItem->data(Qt::UserRole).toInt();
-            pRequest->playlistIdsToExport.insert(id);
-        }
-    }
+    addSelection(pRequest.get());
 
     emit startEnginePrimeExport(pRequest);
-    accept();
 }
 
-void DlgLibraryExport::checkExistingDatabase() {
+void DlgLibraryExport::checkExistingEnginePrimeDatabase() {
     QDir baseExportDirectory{m_pExportDirectoryTextField->text()};
     const auto databaseDirectory = baseExportDirectory.filePath(
             e::default_database_dir_name);
@@ -334,5 +427,6 @@ void DlgLibraryExport::checkExistingDatabase() {
         m_pVersionCombo->setEnabled(false);
     }
 }
+#endif
 
 } // namespace mixxx

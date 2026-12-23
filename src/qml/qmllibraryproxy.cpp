@@ -14,9 +14,7 @@
 #include "library/librarytablemodel.h"
 #include "library/trackcollection.h"
 #include "library/trackcollectionmanager.h"
-#ifdef __ENGINEPRIME__
 #include "library/export/libraryexporter.h"
-#endif
 #include "moc_qmllibraryproxy.cpp"
 #include "preferences/colorpalettesettings.h"
 #include "qml/qmlconfigproxy.h"
@@ -178,7 +176,6 @@ QmlLibraryProxy::QmlLibraryProxy(QObject* parent)
                 deliverPendingLibraryScanSummary();
             });
     deliverPendingLibraryScanSummary();
-#ifdef __ENGINEPRIME__
     m_pLibraryExporter = s_pLibrary->makeLibraryExporter(nullptr);
     connect(s_pLibrary.get(),
             &Library::exportLibrary,
@@ -192,7 +189,6 @@ QmlLibraryProxy::QmlLibraryProxy(QObject* parent)
             &Library::exportPlaylist,
             m_pLibraryExporter.get(),
             &mixxx::LibraryExporter::slotRequestExportWithInitialPlaylist);
-#endif
 }
 
 QmlLibraryProxy::~QmlLibraryProxy() = default;
@@ -319,21 +315,11 @@ void QmlLibraryProxy::createPlaylist() {
     s_pLibrary->slotCreatePlaylist();
 }
 
-bool QmlLibraryProxy::enginePrimeExportAvailable() const {
-#ifdef __ENGINEPRIME__
-    return true;
-#else
-    return false;
-#endif
-}
-
 void QmlLibraryProxy::exportLibrary() {
-#ifdef __ENGINEPRIME__
     VERIFY_OR_DEBUG_ASSERT(s_pLibrary) {
         return;
     }
     emit s_pLibrary->exportLibrary();
-#endif
 }
 
 void QmlLibraryProxy::rescanLibrary() {

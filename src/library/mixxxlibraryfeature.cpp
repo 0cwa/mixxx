@@ -1,9 +1,7 @@
 #include "library/mixxxlibraryfeature.h"
 
 #include <QtDebug>
-#ifdef __ENGINEPRIME__
 #include <QMenu>
-#endif
 
 #include "library/basetrackcache.h"
 #include "library/dao/trackschema.h"
@@ -20,9 +18,7 @@
 #include "sources/soundsourceproxy.h"
 #include "util/dnd.h"
 #include "widget/wlibrary.h"
-#ifdef __ENGINEPRIME__
 #include "widget/wlibrarysidebar.h"
-#endif
 
 MixxxLibraryFeature::MixxxLibraryFeature(Library* pLibrary,
         UserSettingsPointer pConfig)
@@ -130,13 +126,11 @@ MixxxLibraryFeature::MixxxLibraryFeature(Library* pLibrary,
 
     m_pSidebarModel->setRootItem(std::move(pRootItem));
 
-#ifdef __ENGINEPRIME__
-    m_pExportLibraryAction = make_parented<QAction>(tr("Export to Engine DJ"), this);
+    m_pExportLibraryAction = make_parented<QAction>(tr("Export to Other DJ Software..."), this);
     connect(m_pExportLibraryAction.get(),
             &QAction::triggered,
             this,
             &MixxxLibraryFeature::exportLibrary);
-#endif
 }
 
 void MixxxLibraryFeature::bindLibraryWidget(WLibrary* pLibraryWidget,
@@ -201,12 +195,10 @@ void MixxxLibraryFeature::searchAndActivate(const QString& query) {
     selectAndActivate();
 }
 
-#ifdef __ENGINEPRIME__
 void MixxxLibraryFeature::bindSidebarWidget(WLibrarySidebar* pSidebarWidget) {
     // store the sidebar widget pointer for later use in onRightClick
     m_pSidebarWidget = pSidebarWidget;
 }
-#endif
 
 void MixxxLibraryFeature::slotUpdateTrackCount() {
     m_trackCount = m_pLibraryTableModel->rowCount();
@@ -261,10 +253,8 @@ bool MixxxLibraryFeature::dragMoveAccept(const QList<QUrl>& urls) {
     return DragAndDropHelper::urlsContainSupportedTrackFiles(urls, true);
 }
 
-#ifdef __ENGINEPRIME__
 void MixxxLibraryFeature::onRightClick(const QPoint& globalPos) {
     QMenu menu(m_pSidebarWidget);
     menu.addAction(m_pExportLibraryAction.get());
     menu.exec(globalPos);
 }
-#endif

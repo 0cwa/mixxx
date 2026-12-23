@@ -34,9 +34,7 @@
 #include "library/library.h"
 #include "library/library_decl.h"
 #include "library/library_prefs.h"
-#ifdef __ENGINEPRIME__
 #include "library/export/libraryexporter.h"
-#endif
 #include "library/library_prefs.h"
 #include "library/trackcollectionmanager.h"
 #include "mixer/playerinfo.h"
@@ -182,7 +180,6 @@ void MixxxMainWindow::initialize() {
             m_toolTipsCfg == mixxx::preferences::Tooltips::On);
 #endif
 
-#ifdef __ENGINEPRIME__
     // Initialise library exporter
     // This has to be done before switching to fullscreen
     m_pLibraryExporter = m_pCoreServices->getLibrary()->makeLibraryExporter(this);
@@ -198,7 +195,6 @@ void MixxxMainWindow::initialize() {
             &Library::exportPlaylist,
             m_pLibraryExporter.get(),
             &mixxx::LibraryExporter::slotRequestExportWithInitialPlaylist);
-#endif
 
     // Turn on fullscreen mode
     // if we were told to start in fullscreen mode on the command-line
@@ -524,10 +520,8 @@ MixxxMainWindow::~MixxxMainWindow() {
     qDebug() << t.elapsed(false).debugMillisWithUnit() << "deleting DeveloperToolsDlg";
     delete m_pDeveloperToolsDlg;
 
-#ifdef __ENGINEPRIME__
     qDebug() << t.elapsed(false).debugMillisWithUnit() << "deleting LibraryExporter";
     m_pLibraryExporter.reset();
-#endif
 
     qDebug() << t.elapsed(false).debugMillisWithUnit() << "deleting DlgPreferences";
     delete m_pPrefDlg;
@@ -983,14 +977,12 @@ void MixxxMainWindow::connectMenuBar() {
                 Qt::UniqueConnection);
     }
 
-#ifdef __ENGINEPRIME__
     DEBUG_ASSERT(m_pLibraryExporter);
     connect(m_pMenuBar,
             &WMainMenuBar::exportLibrary,
             m_pLibraryExporter.get(),
             &mixxx::LibraryExporter::slotRequestExport,
             Qt::UniqueConnection);
-#endif
 }
 
 /// Enable/disable listening to Alt key press for toggling the menubar.
