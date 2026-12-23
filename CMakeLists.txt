@@ -1547,10 +1547,13 @@ add_library(
   src/library/recording/dlgrecording.ui
   src/library/recording/recordingfeature.cpp
   src/library/rekordbox/rekordboxanlzreader.cpp
+  src/library/rekordbox/rekordboxanlzwriter.cpp
+  src/library/rekordbox/rekordboxexport.cpp
   src/library/rekordbox/rekordboxfeature.cpp
   src/library/rekordbox/rekordboximporter.cpp
   src/library/rekordbox/rekordboxlibrary.cpp
   src/library/rekordbox/rekordboxpdbreader.cpp
+  src/library/rekordbox/rekordboxpdbwriter.cpp
   src/library/rekordbox/rekordboxsqlreader.cpp
   src/library/rekordbox/rekordboxxmlreader.cpp
   src/library/rekordbox/sqlcipher.cpp
@@ -3162,6 +3165,7 @@ if(BUILD_TESTING)
     src/test/readaheadmanager_test.cpp
     src/test/rekordboximporttest.cpp
     src/test/rekordboxsqltest.cpp
+    src/test/rekordboxwritertest.cpp
     src/test/rekordboxxmltest.cpp
     src/test/replaygaintest.cpp
     src/test/rescalertest.cpp

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QDate>
 #include <QString>
 #include <QtGlobal>
 #include <optional>
@@ -50,6 +51,12 @@ struct Track {
     int trackNumber = 0;
     int durationSeconds = 0;
     int bitrate = 0;
+    /// The following are only used for exporting
+    int sampleRate = 0;
+    int bitDepth = 16;
+    qint64 fileSize = 0;
+    int playCount = 0;
+    QDate dateAdded;
     /// 0 to 5 stars
     int rating = 0;
     double bpm = 0;
