@@ -1,0 +1,347 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="auto">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mixxx Keylock &amp; Loop Quality Lab (WebAssembly)</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Mixxx Keylock &amp; Loop Quality Lab</h1>
+      <p>Runs real compiled <b>Bungee v2.4.15</b> (unpatched &amp; <code>spliceGrain</code>), <b>Signalsmith Stretch v1.3.2</b>, and <b>Mixxx Linear</b> locally in your browser via WebAssembly. Drop in your own tracks — nothing leaves your machine.</p>
+    </div>
+    <div class="hdr-right">
+      <span id="wasm-pill" class="pill">Loading WASM…</span>
+      <button id="btn-theme" title="Toggle light/dark theme">Theme: Auto</button>
+    </div>
+  </header>
+
+  <nav class="tabs" role="tablist">
+    <button id="tab-blind" class="active" role="tab" aria-selected="true">1. Blind A/B/C/D Test</button>
+    <button id="tab-explore" role="tab" aria-selected="false">2. Drop-Your-Own-Audio Explorer</button>
+    <button id="tab-explain" role="tab" aria-selected="false">3. How It Works (Diagrams)</button>
+  </nav>
+
+  <!-- ================= TAB 1: BLIND A/B/C/D TEST ================= -->
+  <section id="view-blind">
+    <div class="card">
+      <div class="controls">
+        <button id="blind-stop">Stop</button>
+        <button id="blind-slow" aria-pressed="false">0.5× Slow-Mo</button>
+        <div class="ctrl-group">
+          <span class="ctrl-lbl">Tempo:</span>
+          <select id="blind-tempo">
+            <option value="0.60">−40% (0.60×)</option>
+            <option value="0.85">−15% (0.85×)</option>
+            <option value="0.92">−8% (0.92×)</option>
+            <option value="1.00" selected>Normal (1.00×)</option>
+            <option value="1.40">+40% (1.40×)</option>
+            <option value="1.50">+50% (1.50×)</option>
+          </select>
+        </div>
+        <div class="ctrl-group">
+          <span class="ctrl-lbl">Callback:</span>
+          <select id="blind-cb">
+            <option value="256">256 fr (5.8 ms)</option>
+            <option value="1024" selected>1024 fr (23 ms)</option>
+            <option value="4096">4096 fr (93 ms)</option>
+          </select>
+        </div>
+        <div class="ctrl-group">
+          <span class="ctrl-lbl">Engine set:</span>
+          <select id="blind-set">
+            <option value="core" selected>4-way: Old Mixxx vs Fixed 5.8ms vs Signalsmith vs Bungee splice</option>
+            <option value="all">6-way: All scalers (Linear/Signalsmith/Bungee old &amp; new)</option>
+            <option value="bungee">3-way: Fixed 5.8ms vs Bungee unpatched vs Bungee splice</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="controls" style="margin-bottom:6px">
+        <button id="blind-hide-clips" aria-pressed="false">Hide clip names (double-blind)</button>
+        <button id="blind-show-viz" aria-pressed="false">Show join waveform &amp; EQ diff</button>
+        <button id="blind-reshuffle">Reshuffle letters</button>
+        <button id="blind-reveal">Reveal names</button>
+        <button id="blind-copy">Copy picks (Markdown)</button>
+        <span id="blind-status" class="muted" role="status">Initializing…</span>
+      </div>
+
+      <p class="muted" style="margin:6px 0 10px">
+        <b>Letters are scrambled independently in every row</b> (A in Row 1 is not the same engine as A in Row 2). Click <b>Original</b> to hear the untouched audio, then switch live between letters — playback stays beat-synchronized and loudness-matched. Click <b>★</b> to record your favourite per row.
+      </p>
+
+      <div id="blind-drop" class="dropzone" tabindex="0">
+        <b>Drop your own audio file here</b> (WAV / MP3 / FLAC / OGG) or click to add a blind-test row for your track — processed 100% locally in WebAssembly.
+        <input id="blind-file" type="file" accept="audio/*">
+      </div>
+
+      <div id="blind-rows"></div>
+    </div>
+
+    <div id="blind-viz-card" class="card hidden">
+      <div class="controls" style="justify-content:space-between;margin-bottom:8px">
+        <b id="blind-viz-title">Select a version above to inspect its loop join (−45 ms to +65 ms)</b>
+        <div class="legend">
+          <span><i class="dot" style="background:var(--muted);opacity:.6"></i>Original beat (ghost)</span>
+          <span><i class="dot" style="background:var(--accent)"></i>Selected version</span>
+          <span><i class="dot" style="background:var(--danger)"></i>Loop wrap (0 ms)</span>
+          <button id="blind-reset-zoom" style="padding:3px 8px;font-size:12px">Reset zoom</button>
+        </div>
+      </div>
+      <canvas id="cv-blind-join" width="960" height="165" style="height:165px"></canvas>
+      <div class="metrics-grid">
+        <div class="mcard"><div class="ml">Worst dip near join</div><div class="mv" id="bm-dip">—</div></div>
+        <div class="mcard"><div class="ml">Attack 0–10 ms vs Orig</div><div class="mv" id="bm-atk">—</div></div>
+        <div class="mcard"><div class="ml">Peak error 0–15 ms</div><div class="mv" id="bm-pk">—</div></div>
+        <div class="mcard"><div class="ml">WASM render time</div><div class="mv" id="bm-ms">—</div></div>
+        <div class="mcard"><div class="ml">Zoom window</div><div class="mv" id="bm-zoom">−45 .. +65 ms</div></div>
+      </div>
+      <div class="bands" id="blind-bands"></div>
+    </div>
+  </section>
+
+  <!-- ================= TAB 2: DROP-YOUR-OWN-AUDIO EXPLORER ================= -->
+  <section id="view-explore" class="hidden">
+    <div class="card">
+      <div id="ex-drop" class="dropzone" tabindex="0">
+        <b>Drop any audio file here</b> (WAV / MP3 / FLAC / OGG) or click to browse — or pick a built-in CC0 test signal below.
+        <input id="ex-file" type="file" accept="audio/*">
+      </div>
+
+      <div class="controls">
+        <div class="ctrl-group">
+          <span class="ctrl-lbl">Preset:</span>
+          <div id="ex-presets" class="ctrl-group"></div>
+        </div>
+      </div>
+
+      <div class="controls">
+        <button id="ex-play" aria-pressed="false">Play Loop</button>
+        <button id="ex-play-orig" class="orig-btn" aria-pressed="false">Play Original (unlooped)</button>
+        <button id="ex-slow" aria-pressed="false">0.5× Slow-Mo</button>
+        <div class="ctrl-group">
+          <span class="ctrl-lbl">Engine:</span>
+          <select id="ex-engine">
+            <option value="0">Mixxx Linear (old variable fade)</option>
+            <option value="1">Mixxx Linear (PR #108 fixed 5.8 ms)</option>
+            <option value="2">Signalsmith Stretch (old variable fade)</option>
+            <option value="3">Signalsmith Stretch (PR #108 fixed 5.8 ms)</option>
+            <option value="4">Bungee v2.4.15 unpatched (PR #105/#16435 + 5.8 ms)</option>
+            <option value="5">Bungee + spliceGrain exact end (PR #117)</option>
+            <option value="6" selected>Bungee + spliceGrain + LoopJumpSearch (PR #117)</option>
+          </select>
+        </div>
+        <div class="ctrl-group">
+          <span class="ctrl-lbl">Tempo:</span>
+          <select id="ex-tempo">
+            <option value="0.60">−40% (0.60×)</option>
+            <option value="0.85">−15% (0.85×)</option>
+            <option value="0.92">−8% (0.92×)</option>
+            <option value="1.00" selected>1.00×</option>
+            <option value="1.40">+40% (1.40×)</option>
+            <option value="1.50">+50% (1.50×)</option>
+          </select>
+        </div>
+        <div class="ctrl-group">
+          <span class="ctrl-lbl">Callback:</span>
+          <select id="ex-cb">
+            <option value="256">256 fr (5.8 ms)</option>
+            <option value="1024" selected>1024 fr (23 ms)</option>
+            <option value="4096">4096 fr (93 ms)</option>
+          </select>
+        </div>
+        <button id="ex-to-blind">Blind-test this loop →</button>
+      </div>
+
+      <div class="controls" style="justify-content:space-between;margin-bottom:6px">
+        <div class="ctrl-group">
+          <span class="ctrl-lbl">Loop length snap:</span>
+          <button data-ex-len="100">100 ms</button>
+          <button data-ex-len="251.13">251.1 ms (180° @ 440Hz)</button>
+          <button data-ex-len="468.75">1 beat (128 BPM)</button>
+          <button data-ex-len="234.38">1/2 beat</button>
+          <button data-ex-len="117.19">1/4 beat</button>
+        </div>
+        <span id="ex-range" class="muted mono">—</span>
+      </div>
+
+      <p class="muted" style="margin:0 0 6px">Drag the blue edges to resize the loop, or drag the highlighted middle to slide the loop across the track. Audio re-renders live in WebAssembly on release.</p>
+      <canvas id="cv-ex-full" width="960" height="125" style="height:125px;cursor:ew-resize"></canvas>
+
+      <div class="controls" style="justify-content:space-between;margin:14px 0 6px">
+        <b id="ex-join-title">Zoomed join waveform (−45 ms to +65 ms around loop wrap)</b>
+        <div class="legend">
+          <span><i class="dot" style="background:var(--muted);opacity:.6"></i>Original (ghost)</span>
+          <span><i class="dot" style="background:var(--accent)"></i>WASM output</span>
+          <span><i class="dot" style="background:var(--danger)"></i>Loop wrap (0 ms)</span>
+          <button id="ex-reset-zoom" style="padding:3px 8px;font-size:12px">Reset zoom</button>
+        </div>
+      </div>
+      <canvas id="cv-ex-join" width="960" height="165" style="height:165px"></canvas>
+
+      <div class="metrics-grid">
+        <div class="mcard"><div class="ml">Worst dip near join</div><div class="mv" id="em-dip">—</div></div>
+        <div class="mcard"><div class="ml">Attack 0–10 ms vs Orig</div><div class="mv" id="em-atk">—</div></div>
+        <div class="mcard"><div class="ml">LoopJumpSearch offset</div><div class="mv" id="em-jump">—</div></div>
+        <div class="mcard"><div class="ml">WASM render time</div><div class="mv" id="em-ms">—</div></div>
+        <div class="mcard"><div class="ml">Zoom window</div><div class="mv" id="em-zoom">−45 .. +65 ms</div></div>
+      </div>
+      <div class="bands" id="ex-bands"></div>
+    </div>
+  </section>
+
+  <!-- ================= TAB 3: HOW IT WORKS (DIAGRAMS) ================= -->
+  <section id="view-explain" class="hidden">
+    <div class="card">
+      <h2>1. Why Mixxx Loops Dip &amp; Click Today (Shared <code>ReadAheadManager</code>)</h2>
+      <p class="muted">When a loop wraps, <code>ReadAheadManager</code> crossfades the tail before <code>loopEnd</code> with audio before <code>loopStart</code>. Currently, the fade length is simply whatever remained in the last read chunk — anywhere from <b>1 frame</b> (causing Signalsmith's −23 dB "settling noise" click) up to a <b>full 4096-frame callback</b> (a 61 ms dropout on Linear). Fixing the fade to <b>256 frames (5.8 ms)</b> in PR #108 eliminates both extremes for every scaler.</p>
+
+      <div class="controls" style="margin-top:8px">
+        <span class="ctrl-lbl">Simulate callback buffer size:</span>
+        <input id="diag-cb" type="range" min="0" max="2" step="1" value="2" style="width:180px">
+        <span id="diag-cb-lbl" class="mono">4096 frames (93 ms)</span>
+      </div>
+      <div class="diagram-wrap" id="diag1"></div>
+    </div>
+
+    <div class="card">
+      <h2>2. How Bungee's <code>spliceGrain()</code> + <code>LoopJumpSearch</code> Eliminates Out-of-Phase Dips</h2>
+      <p class="muted">Even with a fixed 5.8 ms crossfade, two waves in opposite phase still cancel in the middle (−12 to −20 dB on sustained tones/pads). Because Bungee already runs an STFT grain pipeline, it can join the two sides natively in frequency space — continuing matched tonal phases smoothly while keeping broadband high-frequency drum transients (&gt; ~2 kHz) phase-coherent and unwinding bass phase quickly back to original.</p>
+      <div class="diagram-wrap">
+        <svg viewBox="0 0 900 220" width="900" height="220" font-family="system-ui, sans-serif">
+          <defs>
+            <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" opacity="0.7"/>
+            </marker>
+          </defs>
+          <!-- Boxes -->
+          <g fill="none" stroke="currentColor" stroke-opacity="0.35" stroke-width="1.3">
+            <rect x="14" y="28" width="168" height="72" rx="8" fill="#4f8cff" fill-opacity="0.10" stroke="#4f8cff"/>
+            <rect x="14" y="122" width="168" height="72" rx="8" fill="#a78bfa" fill-opacity="0.10" stroke="#a78bfa"/>
+            <rect x="228" y="64" width="190" height="92" rx="8" fill="#34d399" fill-opacity="0.10" stroke="#34d399"/>
+            <rect x="462" y="24" width="206" height="76" rx="8" fill="#f59e0b" fill-opacity="0.10" stroke="#f59e0b"/>
+            <rect x="462" y="118" width="206" height="76" rx="8" fill="#4f8cff" fill-opacity="0.10" stroke="#4f8cff"/>
+            <rect x="712" y="64" width="174" height="92" rx="8" fill="#34d399" fill-opacity="0.14" stroke="#34d399"/>
+          </g>
+          <g fill="currentColor" font-size="12.5">
+            <text x="98" y="54" text-anchor="middle" font-weight="700">Segment A (End)</text>
+            <text x="98" y="73" text-anchor="middle" opacity="0.75" font-size="11.5">analyseGrain()</text>
+            <text x="98" y="90" text-anchor="middle" opacity="0.65" font-size="11">Saves expected phase</text>
+
+            <text x="98" y="148" text-anchor="middle" font-weight="700">Segment B (Start)</text>
+            <text x="98" y="167" text-anchor="middle" opacity="0.75" font-size="11.5">spliceGrain()</text>
+            <text x="98" y="184" text-anchor="middle" opacity="0.65" font-size="11">Chosen by LoopJumpSearch</text>
+
+            <text x="323" y="90" text-anchor="middle" font-weight="700">Selective Phase Match</text>
+            <text x="323" y="110" text-anchor="middle" opacity="0.8" font-size="11.5">Tonal &amp; matched energy:</text>
+            <text x="323" y="126" text-anchor="middle" opacity="0.8" font-size="11.5">continue Segment A phase</text>
+            <text x="323" y="144" text-anchor="middle" opacity="0.7" font-size="11">&gt;2 kHz drums/hats: rotation = 0</text>
+
+            <text x="565" y="49" text-anchor="middle" font-weight="700">Transient Protection</text>
+            <text x="565" y="68" text-anchor="middle" opacity="0.8" font-size="11.5">Onsets &gt;2.5× snap rotation → 0</text>
+            <text x="565" y="86" text-anchor="middle" opacity="0.7" font-size="11">Kicks &amp; snares stay punchy</text>
+
+            <text x="565" y="143" text-anchor="middle" font-weight="700">ERB-Scaled Settling</text>
+            <text x="565" y="162" text-anchor="middle" opacity="0.8" font-size="11.5">8¢ mid/high · ~1.8 Hz bass floor</text>
+            <text x="565" y="180" text-anchor="middle" opacity="0.7" font-size="11">Returns to bit-exact at 1.0×</text>
+
+            <text x="799" y="94" text-anchor="middle" font-weight="700">Seamless Output</text>
+            <text x="799" y="115" text-anchor="middle" fill="#34d399" font-weight="700" font-size="13">0.0 dB Sine Dip</text>
+            <text x="799" y="135" text-anchor="middle" opacity="0.8" font-size="11.5">−56 to −77 dB click</text>
+          </g>
+          <!-- Arrows -->
+          <g stroke="currentColor" stroke-opacity="0.55" stroke-width="1.5" fill="none" marker-end="url(#arr)">
+            <path d="M 182 64 C 204 64, 206 96, 224 96"/>
+            <path d="M 182 158 C 204 158, 206 124, 224 124"/>
+            <path d="M 418 96 C 438 96, 440 62, 458 62"/>
+            <path d="M 418 124 C 438 124, 440 156, 458 156"/>
+            <path d="M 668 62 C 690 62, 692 96, 708 96"/>
+            <path d="M 668 156 C 690 156, 692 124, 708 124"/>
+          </g>
+        </svg>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>3. Why Volume Changes With Tempo Even With Keylock On (<code>EnginePregain</code>)</h2>
+      <p class="muted">Reviewers on Signalsmith PR #15902 noticed audio sounding quieter at slower tempos and clipping near +50%. That comes from Mixxx's shared <code>EnginePregain</code> applying speed-based gain even when keylock is active — affecting Linear, Rubber Band, SoundTouch, Signalsmith, and Bungee alike.</p>
+      <div class="diagram-wrap">
+        <svg viewBox="0 0 900 130" width="900" height="130" font-family="system-ui, sans-serif">
+          <defs>
+            <marker id="arr2" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" opacity="0.7"/>
+            </marker>
+          </defs>
+          <g fill="none" stroke-width="1.3">
+            <rect x="20" y="28" width="210" height="74" rx="8" fill="#4f8cff" fill-opacity="0.10" stroke="#4f8cff"/>
+            <rect x="285" y="20" width="320" height="90" rx="8" fill="#f59e0b" fill-opacity="0.12" stroke="#f59e0b"/>
+            <rect x="660" y="28" width="220" height="74" rx="8" fill="#f87171" fill-opacity="0.10" stroke="#f87171"/>
+          </g>
+          <g fill="currentColor" font-size="12.5">
+            <text x="125" y="57" text-anchor="middle" font-weight="700">Any Keylock Scaler</text>
+            <text x="125" y="77" text-anchor="middle" opacity="0.75" font-size="11.5">Level stays ±0.1 dB flat</text>
+            <text x="125" y="93" text-anchor="middle" opacity="0.65" font-size="11">(Bungee / Signalsmith / RB3)</text>
+
+            <text x="445" y="45" text-anchor="middle" font-weight="700">EnginePregain (Shared Mixxx Code)</text>
+            <text x="445" y="66" text-anchor="middle" opacity="0.85" font-size="12">Tempo 0.60× → −2.4 dB  |  0.85× → −0.7 dB</text>
+            <text x="445" y="86" text-anchor="middle" opacity="0.85" font-size="12">Tempo 1.50× (gain &lt; 0.9) → up to +1.0 dB</text>
+            <text x="445" y="102" text-anchor="middle" opacity="0.65" font-size="11">Applies regardless of keylock state</text>
+
+            <text x="770" y="57" text-anchor="middle" font-weight="700">Deck Output</text>
+            <text x="770" y="77" text-anchor="middle" opacity="0.8" font-size="11.5">Quieter at −40% / −15%</text>
+            <text x="770" y="94" text-anchor="middle" opacity="0.8" font-size="11.5">+1 dB boost + stretcher peaks = clip</text>
+          </g>
+          <g stroke="currentColor" stroke-opacity="0.55" stroke-width="1.5" fill="none" marker-end="url(#arr2)">
+            <line x1="230" y1="65" x2="281" y2="65"/>
+            <line x1="605" y1="65" x2="656" y2="65"/>
+          </g>
+        </svg>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>4. Measured Results in Real Mixxx Engine (44.1 kHz, 180° Opposite-Phase 440 Hz Loop)</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Configuration</th>
+              <th>Dip below −3 dB (med / worst)</th>
+              <th>Worst click (dB)</th>
+              <th>Click timing error</th>
+              <th>Applies to</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>Mixxx Linear (old, 4096-fr cb)</td><td class="mono">29.3 / 61.2 ms</td><td class="mono">−37.2 dB</td><td class="mono">0.00 ms</td><td>Current <code>main</code></td></tr>
+            <tr><td>Mixxx Linear (old, 256-fr cb)</td><td class="mono">2.3 / 3.8 ms</td><td class="mono">−20.8 dB</td><td class="mono">0.00 ms</td><td>Current <code>main</code></td></tr>
+            <tr><td>Signalsmith (old, 1/3-beat loop)</td><td class="mono">~3.8 ms</td><td class="mono">−23.0 dB</td><td class="mono">&lt; 1 ms</td><td>PR #15902 + current <code>main</code></td></tr>
+            <tr><td><b>PR #108 Fixed 256-fr fade (all scalers)</b></td><td class="mono"><b>3.8 / 3.8 ms</b></td><td class="mono"><b>−41.8 to −46 dB</b></td><td class="mono">0.00–0.03 ms</td><td>Every scaler (Linear, RB3, ST, SS, Bungee)</td></tr>
+            <tr><td><b>Bungee + <code>spliceGrain()</code> (PR #117)</b></td><td class="mono"><b>0.0 / 0.0 ms</b></td><td class="mono"><b>−55.8 to −76.7 dB</b></td><td class="mono"><b>0.03 ms</b></td><td>Bungee Basic (0.85×, 1.0×, 1.4×)</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    <div>
+      Built for <a href="https://github.com/mixxxdj/mixxx/pull/15902" target="_blank" rel="noopener">Mixxx #15902</a> &amp; <a href="https://github.com/mixxxdj/mixxx/pull/16435" target="_blank" rel="noopener">#16435</a> ·
+      Fork queue: <a href="https://github.com/0cwa/mixxx/pull/105" target="_blank" rel="noopener">#105</a>,
+      <a href="https://github.com/0cwa/mixxx/pull/107" target="_blank" rel="noopener">#107</a>,
+      <a href="https://github.com/0cwa/mixxx/pull/108" target="_blank" rel="noopener">#108</a>,
+      <a href="https://github.com/0cwa/mixxx/pull/117" target="_blank" rel="noopener">#117</a>
+    </div>
+    <div>
+      MPL-2.0 source notice: patched Bungee v2.4.15 source patch (<a href="bungee-splice-grain.patch">bungee-splice-grain.patch</a>, <a href="LICENSE-MPL-2.0.txt">MPL-2.0</a>) · Signalsmith Stretch v1.3.2 (MIT)
+    </div>
+  </footer>
+</div>
+
+<script src="dsp.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
