@@ -149,6 +149,7 @@ class WTrackMenu : public QMenu {
     void slotClearComment();
     void slotResetMainCue();
     void slotClearHotCues();
+    void slotClearMemoryCues();
     void slotResetIntroCue();
     void slotResetOutroCue();
     void slotClearLoops();
@@ -365,6 +366,7 @@ class WTrackMenu : public QMenu {
     parented_ptr<QAction> m_pClearRatingAction;
     parented_ptr<QAction> m_pClearMainCueAction;
     parented_ptr<QAction> m_pClearHotCuesAction;
+    parented_ptr<QAction> m_pClearMemoryCuesAction;
     parented_ptr<QAction> m_pClearIntroCueAction;
     parented_ptr<QAction> m_pClearOutroCueAction;
     parented_ptr<QAction> m_pClearLoopsAction;
