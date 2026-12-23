@@ -2231,6 +2231,11 @@ QPushButton#pushButtonRepeatPlaylist:!checked {
   background-color: #dc4141 !important;
 }
 
+#CueCopyButton {
+  color: #d2d2d1;
+  border: 1px solid #000;
+  padding: 3px;
+}
 #CueStandardButton, #CueSavedLoopButton, #CueSavedJumpButton {
   /* color buttons are 42x24 px.
   To get the final size for the Delete button consider border width.
