@@ -3,22 +3,27 @@
 #include <mp3guessenc.h>
 
 #include <QDir>
+#include <QFileDialog>
 #include <QMessageBox>
 #include <QSettings>
 #include <QString>
 #include <QStringList>
 #include <QtDebug>
 
+#include "library/dao/settingsdao.h"
 #include "library/dao/trackschema.h"
 #include "library/library.h"
 #include "library/queryutil.h"
 #include "library/rekordbox/rekordboxanlzreader.h"
 #include "library/rekordbox/rekordboximporter.h"
 #include "library/rekordbox/rekordboxpdbreader.h"
+#include "library/rekordbox/rekordboxxmlreader.h"
 #include "library/trackcollection.h"
 #include "library/trackcollectionmanager.h"
 #include "library/treeitem.h"
 #include "moc_rekordboxfeature.cpp"
+#include "track/beats.h"
+#include "track/cue.h"
 #include "track/keyfactory.h"
 #include "track/track.h"
 #include "util/color/color.h"
@@ -39,6 +44,18 @@ const QStringList kPdbPaths = {
         QStringLiteral("PIONEER/rekordbox/export.pdb"),  // FAT32/exFat
         QStringLiteral(".PIONEER/rekordbox/export.pdb"), // HFS+ media
 };
+
+const QString kLibraryPathKey = QStringLiteral("mixxx.rekordboxfeature.librarypath");
+
+QString pathOf(const TreeItem& item) {
+    return item.getData().toList().at(0).toString();
+}
+
+/// Whether the tracks are managed on this computer, instead of on a device
+/// that was prepared for players.
+bool isLocalLibrary(const QString& path) {
+    return path.endsWith(QLatin1String(".xml"), Qt::CaseInsensitive);
+}
 
 QString findRekordboxPdbPath(const QString& devicePath) {
     const QDir deviceDir(devicePath);
@@ -134,9 +151,21 @@ QList<TreeItem*> findRekordboxDevices() {
     return foundDevices;
 }
 
+/// The libraries on this computer. The caller owns the items.
+QList<TreeItem*> findLocalLibraries(const QString& chosenPath) {
+    QList<TreeItem*> libraries;
+    if (!chosenPath.isEmpty() && QFileInfo::exists(chosenPath)) {
+        libraries << new TreeItem(QFileInfo(chosenPath).fileName(),
+                QVariant(QList<QString>{chosenPath, IS_RECORDBOX_DEVICE}));
+    }
+    return libraries;
+}
+
 QString parseDeviceDB(mixxx::DbConnectionPoolPtr dbConnectionPool, TreeItem* deviceItem) {
-    const QString devicePath = deviceItem->getData().toList().at(0).toString();
-    const QString dbPath = findRekordboxPdbPath(devicePath);
+    const QString devicePath = pathOf(*deviceItem);
+    const QString dbPath = isLocalLibrary(devicePath)
+            ? devicePath
+            : findRekordboxPdbPath(devicePath);
     if (dbPath.isEmpty()) {
         return devicePath;
     }
@@ -158,9 +187,11 @@ QString parseDeviceDB(mixxx::DbConnectionPoolPtr dbConnectionPool, TreeItem* dev
         qWarning() << "Failed to open" << dbPath << file.errorString();
         return QString();
     }
-    const auto library = mixxx::rekordbox::readPdb(file.readAll(), devicePath);
+    const auto library = isLocalLibrary(devicePath)
+            ? mixxx::rekordbox::readXml(&file)
+            : mixxx::rekordbox::readPdb(file.readAll(), devicePath);
     qDebug() << "Found" << library.tracks.size()
-             << "audio files in Rekordbox device" << devicePath;
+             << "audio files in Rekordbox library" << devicePath;
 
     // The pooler limits the lifetime all thread-local connections,
     // that should be closed immediately before exiting this function.
@@ -356,12 +387,34 @@ TrackPointer RekordboxPlaylistModel::getTrack(const QModelIndex& index) const {
     }
 #endif
 
-    QString anlzPath =
-            getFieldVariant(index, ColumnCache::COLUMN_REKORDBOX_ANALYZE_PATH)
-                    .toString();
-    mixxx::rekordbox::applyAnalysis(track.get(),
-            mixxx::rekordbox::readAnlzFiles(anlzPath),
-            timingOffset);
+    const auto importedTrack = mixxx::rekordbox::loadImportedTrack(m_database,
+            getFieldVariant(index, ColumnCache::COLUMN_PLAYLISTTRACKSTABLE_TRACKID));
+    auto analysis = importedTrack.analysis
+            ? *importedTrack.analysis
+            : mixxx::rekordbox::readAnlzFiles(
+                      getFieldVariant(index, ColumnCache::COLUMN_REKORDBOX_ANALYZE_PATH)
+                              .toString());
+
+    // Libraries on this computer often contain tracks that are also used in
+    // Mixxx. Only fill in what is missing there, instead of discarding what
+    // has been edited in Mixxx.
+    const bool onlyMissing = isLocalLibrary(importedTrack.rootPath);
+    if (onlyMissing) {
+        const auto pBeats = track->getBeats();
+        // The beats that are derived from the BPM alone don't have a version
+        if (pBeats && !pBeats->getSubVersion().isEmpty()) {
+            analysis.beatMillis.clear();
+            analysis.tempoMarkers.clear();
+        }
+        const QList<CuePointer> cuePoints = track->getCuePoints();
+        for (const CuePointer& pCue : cuePoints) {
+            if (pCue->getHotCue() != Cue::kNoHotCue) {
+                analysis.cues.clear();
+                break;
+            }
+        }
+    }
+    mixxx::rekordbox::applyAnalysis(track.get(), analysis, timingOffset);
 
     // Assume that the key of the file the has been analyzed in Recordbox is correct
     // and prevent the AnalyzerKey from re-analyzing.
@@ -372,12 +425,16 @@ TrackPointer RekordboxPlaylistModel::getTrack(const QModelIndex& index) const {
     // Earlier versions allow any format
     // Decision: We normalize the KeyText here to not write garbage to the
     // file metadata and it is unlikely to loose extra info.
-    track->setKeys(KeyFactory::makeBasicKeysNormalized(
-            getFieldVariant(index, ColumnCache::COLUMN_LIBRARYTABLE_KEY).toString(),
-            mixxx::track::io::key::USER));
+    if (!onlyMissing || track->getKey() == mixxx::track::io::key::INVALID) {
+        track->setKeys(KeyFactory::makeBasicKeysNormalized(
+                getFieldVariant(index, ColumnCache::COLUMN_LIBRARYTABLE_KEY).toString(),
+                mixxx::track::io::key::USER));
+    }
 
-    track->setColor(mixxx::RgbColor::fromQVariant(
-            getFieldVariant(index, ColumnCache::COLUMN_LIBRARYTABLE_COLOR)));
+    if (!onlyMissing || !track->getColor()) {
+        track->setColor(mixxx::RgbColor::fromQVariant(
+                getFieldVariant(index, ColumnCache::COLUMN_LIBRARYTABLE_COLOR)));
+    }
 
     return track;
 }
@@ -483,9 +540,47 @@ void RekordboxFeature::bindLibraryWidget(WLibrary* pLibraryWidget,
 void RekordboxFeature::htmlLinkClicked(const QUrl& link) {
     if (QString(link.path()) == "refresh") {
         activate();
+    } else if (link.path() == QLatin1String("chooselibrary")) {
+        chooseLibraryFile();
     } else {
         qDebug() << "Unknown link clicked" << link;
     }
+}
+
+void RekordboxFeature::chooseLibraryFile() {
+    SettingsDAO settings(m_pTrackCollection->database());
+    const QString path = QFileDialog::getOpenFileName(nullptr,
+            tr("Select a Rekordbox XML file"),
+            settings.getValue(kLibraryPathKey, QDir::homePath()),
+            QStringLiteral("Rekordbox XML (*.xml)"));
+    if (path.isEmpty()) {
+        return;
+    }
+    // The system sandboxer (if we are sandboxed) has granted us permission to
+    // the file. Keep it for future runs.
+    mixxx::FileInfo fileInfo(path);
+    Sandbox::createSecurityToken(&fileInfo);
+    settings.setValue(kLibraryPathKey, path);
+
+    // Read the file again, even if it was the same one before
+    clearLastRightClickedIndex();
+    TreeItem* pRootItem = m_pSidebarModel->getRootItem();
+    for (int row = pRootItem->childRows() - 1; row >= 0; --row) {
+        if (isLocalLibrary(pathOf(*pRootItem->child(row)))) {
+            removeSource(row);
+        }
+    }
+    activate();
+}
+
+void RekordboxFeature::removeSource(int row) {
+    // The worker thread adds children to the item
+    m_tracksFuture.waitForFinished();
+    QSqlDatabase database = m_pTrackCollection->database();
+    ScopedTransaction transaction(database);
+    mixxx::rekordbox::clearLibrary(database, pathOf(*m_pSidebarModel->getRootItem()->child(row)));
+    transaction.commit();
+    m_pSidebarModel->removeRows(row, 1);
 }
 
 std::unique_ptr<BaseSqlTableModel>
@@ -528,6 +623,9 @@ QString RekordboxFeature::formatRootViewHtml() const {
             "an external device via<br/>"
             "<i>Preferences > Advanced > Database management</i>.<br/>"
             "<br/>"
+            "The collection of Rekordbox on this computer can be read after "
+            "exporting it with <i>File > Export Collection in xml format</i>.<br/>"
+            "<br/>"
             "The following data is read:");
 
     QStringList items;
@@ -555,6 +653,10 @@ QString RekordboxFeature::formatRootViewHtml() const {
     //https://github.com/mixxxdj/mixxx/issues/9103
     html.append(QString("<a style=\"color:#0496FF;\" href=\"refresh\">%1</a>")
                         .arg(refreshLink));
+    html.append(QStringLiteral(
+            "<br/><br/>"
+            "<a style=\"color:#0496FF;\" href=\"chooselibrary\">%1</a>")
+                    .arg(tr("Choose Rekordbox XML file...")));
     return html;
 }
 
@@ -565,7 +667,11 @@ void RekordboxFeature::activate() {
     qDebug() << "RekordboxFeature::activate()";
 
     // Let a worker thread do the XML parsing
-    m_devicesFuture = QtConcurrent::run(findRekordboxDevices);
+    const QString chosenPath =
+            SettingsDAO(m_pTrackCollection->database()).getValue(kLibraryPathKey);
+    m_devicesFuture = QtConcurrent::run([chosenPath] {
+        return findLocalLibraries(chosenPath) + findRekordboxDevices();
+    });
     m_devicesFutureWatcher.setFuture(m_devicesFuture);
     m_title = tr("(loading) Rekordbox");
     //calls a slot in the sidebar model such that 'Rekordbox (isLoading)' is displayed.
@@ -640,6 +746,7 @@ void RekordboxFeature::onRekordboxDevicesFound() {
 
     if (foundDevices.size() == 0) {
         // No Rekordbox devices found
+        m_tracksFuture.waitForFinished();
         ScopedTransaction transaction(database);
 
         mixxx::rekordbox::recreateTables(database);
@@ -655,7 +762,7 @@ void RekordboxFeature::onRekordboxDevicesFound() {
             bool removeChild = true;
 
             for (const auto& pDeviceFound : foundDevices) {
-                if (pDeviceFound->getLabel() == child->getLabel()) {
+                if (pathOf(*pDeviceFound) == pathOf(*child)) {
                     removeChild = false;
                     break;
                 }
@@ -663,12 +770,7 @@ void RekordboxFeature::onRekordboxDevicesFound() {
 
             if (removeChild) {
                 // Device has since been unmounted, cleanup DB
-                ScopedTransaction transaction(database);
-                mixxx::rekordbox::clearLibrary(
-                        database, child->getData().toList().at(0).toString());
-                transaction.commit();
-
-                m_pSidebarModel->removeRows(deviceIndex, 1);
+                removeSource(deviceIndex);
             }
         }
 
@@ -679,7 +781,7 @@ void RekordboxFeature::onRekordboxDevicesFound() {
             for (int deviceIndex = 0; deviceIndex < root->childRows(); deviceIndex++) {
                 TreeItem* child = root->child(deviceIndex);
 
-                if (pDeviceFound->getLabel() == child->getLabel()) {
+                if (pathOf(*pDeviceFound) == pathOf(*child)) {
                     // This device already exists in the TreeModel, don't add or parse is again
                     addNewChild = false;
                 }
@@ -711,16 +813,19 @@ void RekordboxFeature::onTracksFound() {
         qWarning() << "Failed to load Rekordbox database:" << e.what();
     }
 
+    if (!m_loadingIndex.isValid()) {
+        // The device has been removed in the meantime
+        return;
+    }
+
     if (devicePlaylist.isEmpty()) {
         // Allow another attempt when the device is activated the next time
-        if (m_loadingIndex.isValid()) {
-            auto* pItem = static_cast<TreeItem*>(m_loadingIndex.internalPointer());
-            QList<QVariant> data = pItem->getData().toList();
-            data[1] = QVariant(IS_RECORDBOX_DEVICE);
-            pItem->setData(QVariant(data));
-            if (pItem->childRows() > 0) {
-                m_pSidebarModel->removeRows(0, pItem->childRows(), m_loadingIndex);
-            }
+        auto* pItem = static_cast<TreeItem*>(m_loadingIndex.internalPointer());
+        QList<QVariant> data = pItem->getData().toList();
+        data[1] = QVariant(IS_RECORDBOX_DEVICE);
+        pItem->setData(QVariant(data));
+        if (pItem->childRows() > 0) {
+            m_pSidebarModel->removeRows(0, pItem->childRows(), m_loadingIndex);
         }
         return;
     }

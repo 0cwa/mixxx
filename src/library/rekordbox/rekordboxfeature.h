@@ -1,7 +1,7 @@
 // This feature reads tracks, playlists and folders from removable Recordbox
 // prepared devices (USB drives, etc), by parsing the binary *.PDB files
-// stored on each removable device. It does not read the locally stored
-// Rekordbox database (Collection).
+// stored on each removable device. The locally stored Rekordbox database
+// (Collection) can be read after exporting it as an XML file.
 
 // It draws heavily from the hard work completed here:
 
@@ -75,9 +75,11 @@ class RekordboxFeature : public BaseExternalLibraryFeature {
 
   private slots:
     void htmlLinkClicked(const QUrl& link);
+    void chooseLibraryFile();
 
   private:
     QString formatRootViewHtml() const;
+    void removeSource(int row);
     std::unique_ptr<BaseSqlTableModel> createPlaylistModelForPlaylist(
             const QVariant& data) override;
 
