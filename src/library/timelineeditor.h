@@ -53,6 +53,7 @@ class TimelineEditor final {
 
     bool edit(uint64_t revision, MusicalTimeline::Point point);
     bool dismiss(uint64_t revision, MusicalTimeline::Dismissal decision);
+    bool setMeter(uint64_t revision, std::vector<MusicalTimeline::MeterSection> sections);
     bool undo(uint64_t revision);
     bool redo(uint64_t revision);
 

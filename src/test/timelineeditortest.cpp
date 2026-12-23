@@ -316,6 +316,39 @@ TEST_F(TimelineEditorTest, ScannerCannotDiscardDuplicateWithFutureDecisions) {
     EXPECT_EQ(scalar("SELECT hex(payload) FROM track_structure").toString(), "FF");
 }
 
+TEST_F(TimelineEditorTest, MeterEditsDoNotMoveIntroOutroOrUnlockTheGrid) {
+    auto grid = mixxx::Beats::fromConstTempo(m_track->getSampleRate(), FramePos(0), mixxx::Bpm(120));
+    ASSERT_TRUE(m_track->trySetBeats(grid));
+    m_track->setBpmLocked(true);
+    m_track->setMainCuePosition(FramePos(512));
+    ASSERT_TRUE(m_track->createAndAddCue(
+            mixxx::CueType::Intro, Cue::kNoHotCue, FramePos(22050), FramePos()));
+    ASSERT_TRUE(m_track->createAndAddCue(
+            mixxx::CueType::Outro, Cue::kNoHotCue, FramePos(), FramePos(1102500)));
+    auto editor = open();
+    const std::vector<Timeline::MeterSection> sections{
+            {FramePos(88200), 4, 4, {1, 1, 1, 1}}, {FramePos(176400), 4, 4, {1, 1, 1, 1}, 2}};
+    ASSERT_TRUE(editor.setMeter(0, sections));
+    ASSERT_TRUE(editor.undo(1));
+    ASSERT_TRUE(editor.snapshot()->meter().empty());
+    ASSERT_TRUE(editor.redo(2));
+    ASSERT_EQ(save(editor), Save::Saved);
+    ASSERT_NO_FATAL_FAILURE(reload());
+    auto reopened = open();
+    ASSERT_TRUE(reopened.snapshot());
+    EXPECT_EQ(reopened.snapshot()->meter(), sections);
+    EXPECT_EQ(reopened.snapshot()->editRevision(), 3);
+    EXPECT_TRUE(m_track->isBpmLocked());
+    ASSERT_TRUE(m_track->getBeats());
+    EXPECT_EQ(*m_track->getBeats(), *grid);
+    EXPECT_EQ(m_track->getMainCuePosition(), FramePos(512));
+    const auto intro = m_track->findCueByType(mixxx::CueType::Intro);
+    const auto outro = m_track->findCueByType(mixxx::CueType::Outro);
+    ASSERT_TRUE(intro && outro);
+    EXPECT_EQ(intro->getPosition(), FramePos(22050));
+    EXPECT_EQ(outro->getEndPosition(), FramePos(1102500));
+}
+
 class TimelineRestartTest : public MixxxTest, SoundSourceProviderRegistration {
   protected:
     void exercise(const QString& path, const QString& id, QString* pWrittenId) {

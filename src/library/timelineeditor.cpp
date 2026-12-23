@@ -96,6 +96,10 @@ bool TimelineEditor::restore(
     return true;
 }
 
+bool TimelineEditor::setMeter(uint64_t revision, std::vector<MusicalTimeline::MeterSection> sections) {
+    return m_draft && stage(m_draft->setMeter(revision, std::move(sections)));
+}
+
 bool TimelineEditor::undo(uint64_t revision) {
     return restore(revision, m_undo, m_redo);
 }

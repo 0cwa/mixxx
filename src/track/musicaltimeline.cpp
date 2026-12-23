@@ -24,6 +24,106 @@ MusicalTimeline::Job MusicalTimeline::job() const {
     return {m_identity, m_editRevision, m_analysisGeneration, m_pendingRequest};
 }
 
+bool MusicalTimeline::validMeter(const std::vector<MeterSection>& sections) const {
+    constexpr uint32_t kMaxPulses = 64;
+    if (sections.size() > 4096) {
+        return false;
+    }
+    audio::FramePos previous;
+    for (const auto& section : sections) {
+        if (section.pulses > kMaxPulses || section.firstBarPulses > kMaxPulses ||
+                (!section.pulses && section.firstBarPulses)) {
+            return false;
+        }
+        if (section.origin) {
+            if (!section.origin->isValid() || section.origin->value() < 0 ||
+                    *section.origin >= m_identity.end || (previous.isValid() && *section.origin <= previous)) {
+                return false;
+            }
+            previous = *section.origin;
+        } else if (sections.size() != 1 || !section.pulses || section.firstBarPulses || section.restartNumbering) {
+            return false;
+        }
+        if (section.groups.empty()) {
+            if (section.denominator) {
+                return false;
+            }
+        } else {
+            const auto unit = section.denominator;
+            if (section.groups.size() != section.pulses || !unit || unit > 64 || (unit & (unit - 1))) {
+                return false;
+            }
+            uint32_t total = 0;
+            for (const auto beats : section.groups) {
+                if (!beats || beats > kMaxPulses - total) {
+                    return false;
+                }
+                total += beats;
+            }
+        }
+    }
+    return true;
+}
+
+MusicalTimeline::Snapshot MusicalTimeline::setMeter(
+        uint64_t expectedRevision, std::vector<MeterSection> sections) const {
+    if (expectedRevision != m_editRevision || m_editRevision == std::numeric_limits<uint64_t>::max() ||
+            sections == m_meter || !validMeter(sections)) {
+        return {};
+    }
+    auto next = std::unique_ptr<MusicalTimeline>(new MusicalTimeline(*this));
+    next->m_meter = std::move(sections);
+    ++next->m_editRevision;
+    next->m_pendingRequest.reset();
+    return Snapshot(std::move(next));
+}
+
+std::vector<MusicalTimeline::Bar> MusicalTimeline::bars(std::span<const audio::FramePos> beats) const {
+    if (m_meter.empty() || !m_meter.front().origin) {
+        return {};
+    }
+    audio::FramePos previous;
+    for (const auto beat : beats) {
+        if (!beat.isValid() || beat.value() < 0 || beat > m_identity.end ||
+                (previous.isValid() && beat <= previous)) {
+            return {};
+        }
+        previous = beat;
+    }
+
+    std::vector<Bar> result;
+    if (m_meter.front().origin->value() > 0) {
+        result.push_back({audio::FramePos(0), *m_meter.front().origin, 0, Bar::Kind::Pickup});
+    }
+    uint64_t number = 1;
+    for (size_t i = 0; i < m_meter.size(); ++i) {
+        const auto& section = m_meter[i];
+        const auto start = *section.origin;
+        const auto end = i + 1 == m_meter.size() ? m_identity.end : *m_meter[i + 1].origin;
+        const auto first = std::lower_bound(beats.begin(), beats.end(), start);
+        if (!section.pulses || first == beats.end() || *first != start) {
+            result.push_back({start, end, 0, Bar::Kind::Unknown});
+            number = 1;
+            continue;
+        }
+        if (section.restartNumbering) {
+            number = 1;
+        }
+        auto beat = first;
+        while (*beat < end) {
+            const bool special = beat == first && section.firstBarPulses != 0;
+            const auto count = special ? section.firstBarPulses : section.pulses;
+            if (beats.end() - beat <= count || beat[count] > end) {
+                result.push_back({*beat, end, number++, Bar::Kind::Partial});
+                break;
+            }
+            result.push_back({*beat, beat[count], number++, special ? Bar::Kind::Exceptional : Bar::Kind::Full});
+            beat += count;
+        }
+    }
+    return result;
+}
+
 bool MusicalTimeline::validPoint(const Point& point) const {
     return !point.id.isNull() && point.frame.isValid() && point.frame.value() >= 0 &&
             point.frame < m_identity.end;
@@ -114,6 +214,7 @@ MusicalTimeline::Snapshot MusicalTimeline::restoreEdits(
     std::copy_if(earlier.m_points.begin(), earlier.m_points.end(), std::back_inserter(next->m_points),
             [](const Point& point) { return point.source != Source::Generated; });
     next->m_dismissals = earlier.m_dismissals;
+    next->m_meter = earlier.m_meter;
     ++next->m_editRevision;
     next->m_pendingRequest.reset();
     return Snapshot(std::move(next));

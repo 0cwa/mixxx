@@ -28,6 +28,15 @@ message MusicalTimelineRecord {
     double first_frame = 3;
     double end_frame = 4;
   }
+  message MeterSection {
+    bool phase_known = 1;
+    double origin_frame = 2;
+    uint32 pulses = 3;
+    uint32 denominator = 4;
+    repeated uint32 groups = 5;
+    uint32 first_bar_pulses = 6;
+    bool restart_numbering = 7;
+  }
   uint32 format_version = 1;
   int32 track_id = 2;
   bytes audio_fingerprint = 3;
@@ -37,4 +46,5 @@ message MusicalTimelineRecord {
   uint64 edit_revision = 7;
   repeated Point points = 8;
   repeated Dismissal dismissals = 9;
+  repeated MeterSection meter = 10;
 }

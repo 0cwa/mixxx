@@ -13,6 +13,7 @@ namespace {
 using Timeline = MusicalTimeline;
 using Record = proto::MusicalTimelineRecord;
 constexpr int kVersion = 1;
+constexpr int kMeterVersion = 2;
 constexpr int kMaxBytes = 4 * 1024 * 1024;
 
 Record::Kind encode(Timeline::Kind kind) {
@@ -59,7 +60,21 @@ std::optional<Timeline::Source> decode(Record::Source source) {
 
 QByteArray MusicalTimeline::serialize() const {
     Record record;
-    record.set_format_version(kVersion);
+    record.set_format_version(m_meter.empty() ? kVersion : kMeterVersion);
+    for (const auto& section : m_meter) {
+        auto* row = record.add_meter();
+        row->set_phase_known(section.origin.has_value());
+        if (section.origin) {
+            row->set_origin_frame(section.origin->value());
+        }
+        row->set_pulses(section.pulses);
+        row->set_denominator(section.denominator);
+        for (const auto group : section.groups) {
+            row->add_groups(group);
+        }
+        row->set_first_bar_pulses(section.firstBarPulses);
+        row->set_restart_numbering(section.restartNumbering);
+    }
     record.set_track_id(m_identity.track.toVariant().toInt());
     record.set_audio_fingerprint(m_identity.audioFingerprint.toStdString());
     record.set_sample_rate(m_identity.rate.value());
@@ -99,7 +114,7 @@ MusicalTimeline::DecodeResult MusicalTimeline::deserialize(const QByteArray& byt
             !record.ParseFromArray(bytes.constData(), bytes.size())) {
         return invalid;
     }
-    if (record.format_version() != kVersion) {
+    if (record.format_version() != kVersion && record.format_version() != kMeterVersion) {
         return {{}, DecodeError::UnsupportedVersion};
     }
     Identity identity{TrackId(QVariant(record.track_id())),
@@ -113,6 +128,26 @@ MusicalTimeline::DecodeResult MusicalTimeline::deserialize(const QByteArray& byt
         return invalid;
     }
     auto restored = std::unique_ptr<MusicalTimeline>(new MusicalTimeline(*next));
+    if ((record.format_version() == kVersion) != record.meter().empty() || record.meter_size() > 4096) {
+        return invalid;
+    }
+    for (const auto& row : record.meter()) {
+        MeterSection section;
+        if (row.phase_known()) {
+            section.origin = audio::FramePos(row.origin_frame());
+        } else if (row.origin_frame() != 0) {
+            return invalid;
+        }
+        section.pulses = row.pulses();
+        section.denominator = row.denominator();
+        section.groups.assign(row.groups().begin(), row.groups().end());
+        section.firstBarPulses = row.first_bar_pulses();
+        section.restartNumbering = row.restart_numbering();
+        restored->m_meter.push_back(std::move(section));
+    }
+    if (!restored->validMeter(restored->m_meter)) {
+        return invalid;
+    }
     QSet<QUuid> seen;
     std::set<std::pair<Kind, double>> positions;
     for (const auto& row : record.points()) {

@@ -124,7 +124,7 @@ TEST(MusicalTimelineTest, ProtobufPreservesDecisionsAcrossRestart) {
 
 TEST(MusicalTimelineTest, FutureAndMalformedDataAreDistinguishable) {
     proto::MusicalTimelineRecord future;
-    future.set_format_version(2);
+    future.set_format_version(99);
     const auto bytes = QByteArray::fromStdString(future.SerializeAsString());
     auto unknown = Timeline::deserialize(bytes);
     EXPECT_FALSE(unknown.snapshot);
@@ -211,6 +211,144 @@ TEST(MusicalTimelineTest, ImportCannotRestoreADismissedIntent) {
     ASSERT_TRUE(restored);
     EXPECT_TRUE(restored->dismissals().empty());
     EXPECT_EQ(restored->points(), (std::vector<Timeline::Point>{cut}));
+}
+
+using Section = Timeline::MeterSection;
+using Bar = Timeline::Bar;
+using Frame = audio::FramePos;
+
+TEST(MusicalTimelineTest, PickupShortBarAndLocalResetUseActualPulseFrames) {
+    auto root = Timeline::create(identity());
+    std::vector<Frame> pulses;
+    for (double frame : {0, 100, 230, 400, 610, 700, 810, 1000, 1200, 1430, 1900, 3000,
+                 3100, 3260, 3560, 4000, 5000, 6100, 7600, 8900}) {
+        pulses.emplace_back(frame);
+    }
+    const Section main{Frame(230), 4, 4, {1, 1, 1, 1}};
+    const Section shorten{Frame(810), 4, 4, {1, 1, 1, 1}, 2};
+    const Section reset{Frame(3560), 3, 8, {2, 2, 3}, 0, true};
+    auto manual = root->setMeter(0, {main, shorten, reset});
+    ASSERT_TRUE(manual);
+    EXPECT_EQ(manual->bars(pulses), (std::vector<Bar>{
+            {Frame(0), Frame(230), 0, Bar::Kind::Pickup},
+            {Frame(230), Frame(810), 1, Bar::Kind::Full},
+            {Frame(810), Frame(1200), 2, Bar::Kind::Exceptional},
+            {Frame(1200), Frame(3100), 3, Bar::Kind::Full},
+            {Frame(3100), Frame(3560), 4, Bar::Kind::Partial},
+            {Frame(3560), Frame(6100), 1, Bar::Kind::Full},
+            {Frame(6100), Frame(9000), 2, Bar::Kind::Partial}}));
+    auto decoded = Timeline::deserialize(manual->serialize());
+    ASSERT_TRUE(decoded.snapshot);
+    EXPECT_EQ(decoded.snapshot->meter(), manual->meter());
+    EXPECT_EQ(decoded.snapshot->bars(pulses), manual->bars(pulses));
+}
+
+TEST(MusicalTimelineTest, UnknownMeterAndUnknownPhaseDoNotImplyFourFour) {
+    auto root = Timeline::create(identity());
+    const std::vector<Frame> pulses{Frame(0), Frame(100), Frame(200), Frame(300)};
+    EXPECT_TRUE(root->bars(pulses).empty());
+    const Section sixEight{std::nullopt, 2, 8, {3, 3}};
+    auto noPhase = root->setMeter(0, {sixEight});
+    ASSERT_TRUE(noPhase);
+    EXPECT_TRUE(noPhase->bars(pulses).empty());
+    auto roundTrip = Timeline::deserialize(noPhase->serialize());
+    ASSERT_TRUE(roundTrip.snapshot);
+    EXPECT_EQ(roundTrip.snapshot->meter(), noPhase->meter());
+    const Section noMeter{Frame(0), 0, 0, {}};
+    auto noCount = noPhase->setMeter(1, {noMeter});
+    ASSERT_TRUE(noCount);
+    EXPECT_EQ(noCount->bars(pulses),
+            (std::vector<Bar>{{Frame(0), Frame(9000), 0, Bar::Kind::Unknown}}));
+    auto counted = noCount->setMeter(2, {{Frame(0), 2, 0, {}}});
+    ASSERT_TRUE(counted);
+    EXPECT_EQ(counted->meter().front().denominator, 0u);
+    EXPECT_TRUE(counted->meter().front().groups.empty());
+    EXPECT_EQ(counted->bars(pulses).front().end, Frame(200));
+}
+
+TEST(MusicalTimelineTest, GridChangeRetainsTheOriginAndAbstainsWhenItNoLongerFits) {
+    auto root = Timeline::create(identity())->beginAnalysis(1);
+    auto manual = root->setMeter(0, {{Frame(100.5), 2, 8, {3, 3}}});
+    ASSERT_TRUE(manual);
+    EXPECT_FALSE(manual->publish(root->job(), {}));
+    auto changed = manual->withGrid("grid-b", 2);
+    ASSERT_TRUE(changed);
+    EXPECT_EQ(changed->meter(), manual->meter());
+    std::vector<Frame> shifted{Frame(0), Frame(101), Frame(210), Frame(330)};
+    EXPECT_EQ(changed->bars(shifted), (std::vector<Bar>{
+            {Frame(0), Frame(100.5), 0, Bar::Kind::Pickup},
+            {Frame(100.5), Frame(9000), 0, Bar::Kind::Unknown}}));
+    EXPECT_EQ(changed->bars({}).back().kind, Bar::Kind::Unknown);
+    auto cleared = changed->setMeter(1, {});
+    ASSERT_TRUE(cleared);
+    auto restored = cleared->restoreEdits(2, *manual);
+    ASSERT_TRUE(restored);
+    EXPECT_EQ(restored->meter(), manual->meter());
+    EXPECT_EQ(restored->identity(), changed->identity());
+    EXPECT_EQ(restored->editRevision(), 3u);
+}
+
+TEST(MusicalTimelineTest, InvalidMeterIsRejectedAtomicallyAndOnDecode) {
+    auto root = Timeline::create(identity());
+    const Section good{Frame(0), 2, 8, {3, 3}};
+    for (const Section& bad : std::vector<Section>{
+                 {Frame(-1), 2, 0, {}}, {Frame(9000), 2, 0, {}}, {Frame(), 2, 0, {}},
+                 {Frame(0), 2, 3, {1, 1}}, {Frame(0), 2, 4, {1}}, {Frame(0), 2, 4, {1, 0}},
+                 {Frame(0), 2, 0, {1, 1}}, {Frame(0), 1, 0, {}, 65}, {Frame(0), 0, 0, {}, 2},
+                 {Frame(0), 65, 0, {}}, {Frame(0), 2, 4, {64, UINT32_MAX}},
+                 {std::nullopt, 0, 0, {}}, {std::nullopt, 4, 0, {}, 2}}) {
+        EXPECT_FALSE(root->setMeter(0, {bad}));
+    }
+    EXPECT_FALSE(root->setMeter(1, {good}));
+    EXPECT_FALSE(root->setMeter(0, {good, good}));
+    EXPECT_FALSE(root->setMeter(0, {good, {std::nullopt, 2, 0, {}}}));
+    EXPECT_EQ(root->editRevision(), 0u);
+    auto manual = root->setMeter(0, {good});
+    ASSERT_TRUE(manual);
+    EXPECT_FALSE(manual->setMeter(1, {good}));
+    for (const auto& invalid : std::vector<std::vector<Frame>>{
+                 {Frame(0), Frame(0)}, {Frame(10), Frame(5)}, {Frame()}, {Frame(-1)}, {Frame(9001)}}) {
+        EXPECT_TRUE(manual->bars(invalid).empty());
+    }
+    proto::MusicalTimelineRecord record;
+    ASSERT_TRUE(record.ParseFromString(manual->serialize().toStdString()));
+    EXPECT_EQ(record.format_version(), 2u);
+    record.set_format_version(1);
+    EXPECT_EQ(Timeline::deserialize(QByteArray::fromStdString(record.SerializeAsString())).error,
+            Timeline::DecodeError::Invalid);
+    record.set_format_version(2);
+    record.mutable_meter(0)->set_pulses(9);
+    EXPECT_EQ(Timeline::deserialize(QByteArray::fromStdString(record.SerializeAsString())).error,
+            Timeline::DecodeError::Invalid);
+}
+
+TEST(MusicalTimelineTest, ExhaustiveShortPulseSequencesHaveContiguousHalfOpenBars) {
+    const auto root = Timeline::create(identity());
+    for (uint32_t count = 2; count <= 32; ++count) {
+        std::vector<Frame> pulses;
+        for (uint32_t i = 0; i < count; ++i) {
+            pulses.emplace_back(i * i + 0.125);
+        }
+        pulses.emplace_back(9000);
+        for (uint32_t origin = 0; origin < count; ++origin) {
+            for (uint32_t meter = 1; meter <= 12; ++meter) {
+                auto timeline = root->setMeter(0, {{pulses[origin], meter, 0, {}}});
+                ASSERT_TRUE(timeline);
+                const auto spans = timeline->bars(pulses);
+                ASSERT_EQ(spans.size(), 1u + (count - origin + meter - 1) / meter);
+                EXPECT_EQ(spans.front().kind, Bar::Kind::Pickup);
+                EXPECT_EQ(spans.front().start, Frame(0));
+                EXPECT_EQ(spans.back().end, timeline->identity().end);
+                for (uint32_t i = origin; i < count; ++i) {
+                    const auto n = (i - origin) / meter + 1;
+                    EXPECT_EQ(spans[n].number, n);
+                    EXPECT_EQ(spans[n - 1].end, spans[n].start);
+                    EXPECT_LE(spans[n].start, pulses[i]);
+                    EXPECT_LT(pulses[i], spans[n].end);
+                }
+            }
+        }
+    }
 }
 
 } // namespace
