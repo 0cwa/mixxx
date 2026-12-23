@@ -1,0 +1,40 @@
+syntax = "proto3";
+
+package mixxx.proto;
+option optimize_for = LITE_RUNTIME;
+
+message MusicalTimelineRecord {
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    PLAYABLE_CUT = 1;
+    SECTION_EDGE = 2;
+  }
+  enum Source {
+    SOURCE_UNSPECIFIED = 0;
+    MANUAL = 1;
+    ACCEPTED = 2;
+    IMPORTED = 3;
+  }
+  message Point {
+    bytes id = 1;
+    double frame = 2;
+    Kind kind = 3;
+    Source source = 4;
+    string role = 5;
+  }
+  message Dismissal {
+    bytes id = 1;
+    Kind kind = 2;
+    double first_frame = 3;
+    double end_frame = 4;
+  }
+  uint32 format_version = 1;
+  int32 track_id = 2;
+  bytes audio_fingerprint = 3;
+  uint32 sample_rate = 4;
+  double end_frame = 5;
+  bytes grid_digest = 6;
+  uint64 edit_revision = 7;
+  repeated Point points = 8;
+  repeated Dismissal dismissals = 9;
+}
