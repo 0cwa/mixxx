@@ -51,6 +51,10 @@
               <TextColor>#FFFFFF</TextColor>
               <Text> %1 </Text>
             </DefaultMark>
+            <MemoryCueMark>
+              <VisibilityControl>[Skin],show_memory_cues</VisibilityControl>
+              <Align>top|right</Align>
+            </MemoryCueMark>
             <MarkRange>
               <StartControl>loop_start_position</StartControl>
               <EndControl>loop_end_position</EndControl>
