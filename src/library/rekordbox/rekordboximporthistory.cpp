@@ -54,7 +54,8 @@ QString cuesFingerprint(const ::Track& track) {
                 // Hot cues can have an unused end position
                 type == CueType::HotCue ? QString() : toString(position.endPosition),
                 RgbColor::toQString(pCue->getColor()),
-                pCue->getLabel()}
+                pCue->getLabel(),
+                pCue->isActiveLoop() ? QStringLiteral("active") : QString()}
                         .join(QChar('\t')));
     }
     lines.sort();

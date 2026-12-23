@@ -93,6 +93,7 @@ QByteArray beatGridSection(const std::vector<GridBeat>& beats) {
 
 constexpr quint32 kMemoryCueList = 0;
 constexpr quint32 kHotCueList = 1;
+constexpr quint32 kActiveLoopStatus = 4;
 
 QByteArray cueTypeAndPosition(const Cue& cue) {
     return u8(cue.endMillis ? 2 : 1) + QByteArray("\x00\x03\xe8", 3) +
@@ -120,7 +121,8 @@ QByteArray basicCueSection(quint32 type, const std::vector<Cue>& cues) {
             }
         }
         body += QByteArrayLiteral("PCPT") + u32(28) + u32(56) + u32(cueSlot(cues[i])) +
-                u32(0) + u32(0x10000) + u16(previous) + u16(next) +
+                u32(cues[i].isActiveLoop ? kActiveLoopStatus : 0) +
+                u32(0x10000) + u16(previous) + u16(next) +
                 cueTypeAndPosition(cues[i]) + QByteArray(16, '\0');
     }
     const quint32 lastMemoryCue = type == kMemoryCueList && count > 0
