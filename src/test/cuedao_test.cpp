@@ -37,6 +37,7 @@ TEST_F(CueDAOTest, MemoryCues) {
     const auto pCue = newMemoryCue(1000, 0, RgbColor(0x123456));
     pCue->setLabel(QStringLiteral("Drop"));
     const auto pLoop = newMemoryCue(1000, 3000, RgbColor(0x123456));
+    pLoop->setActiveLoop(true);
     m_cueDao.saveTrackCues(m_trackId, {pCue, pLoop});
 
     const auto cues = m_cueDao.getCuesForTrack(m_trackId);
@@ -45,7 +46,15 @@ TEST_F(CueDAOTest, MemoryCues) {
     EXPECT_EQ(cues[0]->getHotCue(), Cue::kNoHotCue);
     EXPECT_EQ(cues[0]->getLabel(), "Drop");
     EXPECT_FALSE(cues[0]->getEndPosition().isValid());
+    EXPECT_FALSE(cues[0]->isActiveLoop());
     EXPECT_EQ(cues[1]->getEndPosition(), audio::FramePos(3000));
+    EXPECT_TRUE(cues[1]->isActiveLoop());
+
+    // Update an existing row
+    cues[1]->setActiveLoop(false);
+    EXPECT_TRUE(cues[1]->isDirty());
+    m_cueDao.saveTrackCues(m_trackId, cues);
+    EXPECT_FALSE(m_cueDao.getCuesForTrack(m_trackId)[1]->isActiveLoop());
 }
 
 TEST_F(CueDAOTest, RepairMemoryCues) {
