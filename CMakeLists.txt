@@ -1262,6 +1262,7 @@ add_library(
   EXCLUDE_FROM_ALL
   src/analyzer/analyzerbeats.cpp
   src/analyzer/phrasefeatures.cpp
+  src/analyzer/phrasemeter.cpp
   src/analyzer/phrasemodel.cpp
   src/analyzer/phrasesource.cpp
   src/analyzer/analyzerebur128.cpp
@@ -3081,6 +3082,7 @@ if(BUILD_TESTING)
     src/test/analyserwaveformtest.cpp
     src/test/analyzerkey_test.cpp
     src/test/analyzersilence_test.cpp
+    src/test/phrasemetertest.cpp
     src/test/phrasemodeltest.cpp
     src/test/audiotaperpot_test.cpp
     src/test/autodjprocessor_test.cpp
