@@ -153,6 +153,19 @@ DlgMusicalTimeline::DlgMusicalTimeline(
     connect(zoom, &QSlider::valueChanged, m_strip, &WTimelineStrip::setZoom);
     m_strip->zoomRequested = [zoom](int value) { zoom->setValue(value); };
 
+    auto* suggestions = new QHBoxLayout;
+    body->addLayout(suggestions);
+    m_acceptSuggestion = button(m_body, tr("&Accept suggestion"), "acceptSuggestion");
+    m_dismissSuggestion = button(m_body, tr("D&ismiss suggestion"), "dismissSuggestion");
+    m_usePattern = button(m_body, QString(), "usePattern");
+    suggestions->addWidget(m_acceptSuggestion);
+    suggestions->addWidget(m_dismissSuggestion);
+    suggestions->addStretch();
+    suggestions->addWidget(m_usePattern);
+    connect(m_acceptSuggestion, &QPushButton::clicked, this, [this] { review(Editor::Decision::Accept); });
+    connect(m_dismissSuggestion, &QPushButton::clicked, this, [this] { review(Editor::Decision::Dismiss); });
+    connect(m_usePattern, &QPushButton::clicked, this, &DlgMusicalTimeline::usePattern);
+
     auto* main = new QHBoxLayout;
     body->addLayout(main, 2);
     m_list = new QTreeWidget(m_body);
@@ -264,6 +277,11 @@ DlgMusicalTimeline::DlgMusicalTimeline(
     m_redo->setShortcut(QKeySequence::Redo);
     footer->addWidget(m_undo);
     footer->addWidget(m_redo);
+    m_detect = button(this, tr("Detect &phrases"), "detectPhrases");
+    m_detect->setToolTip(tr("Analyze this track offline. Suggested sections stay private until you accept and save them."));
+    m_detect->setVisible(mixxx::PhraseModel::embedded().valid());
+    footer->addWidget(m_detect);
+    connect(m_detect, &QPushButton::clicked, this, &DlgMusicalTimeline::detect);
     connect(m_undo, &QPushButton::clicked, this, [this] { history(false); });
     connect(m_redo, &QPushButton::clicked, this, [this] { history(true); });
     m_status = new QLabel(this);
@@ -276,7 +294,8 @@ DlgMusicalTimeline::DlgMusicalTimeline(
     footer->addWidget(m_reload);
     connect(m_reload, &QPushButton::clicked, this, [this] {
         const auto reload = [this] {
-            m_original.reset();
+            clearSuggestions();
+        m_original.reset();
             m_editor.reset();
             m_selection = {};
             m_meterIndex = -1;
@@ -307,8 +326,9 @@ DlgMusicalTimeline::DlgMusicalTimeline(
                 return;
             }
             m_reader.cancel();
-            m_busy = false;
-            updateActions();
+            m_analyzing = m_busy = false;
+            clearSuggestions();
+            refresh();
             status(tr("The beat grid or timeline changed. Reload to edit the "
                       "current version."),
                     true);
@@ -410,6 +430,149 @@ void DlgMusicalTimeline::read(bool saving) {
             });
 }
 
+void DlgMusicalTimeline::clearSuggestions() {
+    m_proposals.clear();
+    m_pattern.reset();
+    m_analysisSource = {};
+}
+
+bool DlgMusicalTimeline::suggestionsCurrent() const {
+    return m_manager && m_original && m_track->getMusicalTimeline() == m_original &&
+            m_analysisSource.isCurrent(m_track->getLocation());
+}
+
+void DlgMusicalTimeline::detect() {
+    if (m_analyzing) {
+        m_reader.cancel();
+        m_analyzing = m_busy = false;
+        updateActions();
+        status(tr("Detection stopped. Your edits are unchanged."));
+        return;
+    }
+    if (m_busy || !m_editor || !m_manager) {
+        return;
+    }
+    if (!m_proposals.empty() || m_pattern) {
+        clearSuggestions();
+        refresh();
+        status(tr("Suggestions hidden. Your edits are unchanged."));
+        return;
+    }
+    if (m_track->getMusicalTimeline() != m_original) {
+        status(tr("This track changed. Reopen the timeline to analyze it."), true);
+        return;
+    }
+    const auto rate = m_original->identity().rate.value();
+    std::vector<double> grid;
+    for (auto pulse : m_strip->view().pulses) {
+        grid.push_back(pulse.value() / rate);
+    }
+    m_analyzing = m_busy = true;
+    updateActions();
+    status(tr("Detecting phrases on this computer…"));
+    m_reader.start(this, m_track->getLocation(), mixxx::TimelineReader::Request::Phrases, [this](mixxx::TimelineReader::Result result) { showSuggestions(std::move(result)); }, std::move(grid));
+}
+
+void DlgMusicalTimeline::showSuggestions(mixxx::TimelineReader::Result result) {
+    m_analyzing = m_busy = false;
+    m_analysisSource = std::move(result.source);
+    if (!suggestionsCurrent() || !m_editor->matches(m_analysisSource)) {
+        clearSuggestions();
+        updateActions();
+        status(tr("Audio or grid changed, or analysis failed. Your edits are unchanged."), true);
+        return;
+    }
+    const auto& identity = m_original->identity();
+    const auto roleName = [](mixxx::PhraseBoundary::Role role) -> QString {
+        using Role = mixxx::PhraseBoundary::Role;
+        switch (role) {
+        case Role::Intro:
+            return tr("Intro");
+        case Role::Buildup:
+            return tr("Buildup");
+        case Role::Drop:
+            return tr("Drop");
+        case Role::Breakdown:
+            return tr("Breakdown");
+        case Role::Outro:
+            return tr("Outro");
+        case Role::Groove:
+            return tr("Groove");
+        }
+        return {};
+    };
+    const QUuid scope(QStringLiteral("{6dbff52f-8909-4c8c-9c2e-9320f0d9788c}"));
+    for (const auto& boundary : result.boundaries) {
+        const Frame frame(static_cast<double>(boundary.step) * identity.rate.value() /
+                mixxx::PhraseFeatures::kFramesPerSecond);
+        const auto id = QUuid::createUuidV5(scope, identity.audioFingerprint + QByteArray::number(boundary.step));
+        m_proposals.push_back({id, frame, Timeline::Kind::SectionEdge, Timeline::Source::Generated, boundary.role ? roleName(*boundary.role) : QString()});
+    }
+    m_pattern = result.meter;
+    refresh();
+    const auto& points = m_strip->view().timeline->points();
+    const auto isSuggestion = [](const auto& point) { return point.source == Timeline::Source::Generated; };
+    const auto count = std::count_if(points.begin(), points.end(), isSuggestion);
+    if (count > 0) {
+        selectPoint(std::find_if(points.begin(), points.end(), isSuggestion)->id);
+        status(count == 1 ? tr("Review the suggested section before saving.")
+                          : tr("Review the %1 suggested sections before saving.").arg(count));
+    } else {
+        status(tr("No new section changes found. You can still add markers by hand."));
+    }
+}
+
+void DlgMusicalTimeline::review(Editor::Decision decision) {
+    const auto* point = selected();
+    if (!point || point->source != Timeline::Source::Generated || m_busy) {
+        return;
+    }
+    if (!suggestionsCurrent()) {
+        clearSuggestions();
+        refresh();
+        status(tr("This track changed. Reopen the timeline to analyze it."), true);
+        return;
+    }
+    auto proposal = *point;
+    const auto at = proposal.frame;
+    if (decision == Editor::Decision::Accept) {
+        proposal.role = m_role->text().trimmed();
+    }
+    const auto changed = m_editor->review(revision(), std::move(proposal), decision);
+    finishEdit(changed, tr("The suggestion is no longer available."));
+    if (changed) {
+        const auto& points = m_strip->view().timeline->points();
+        const auto next = std::find_if(points.begin(), points.end(), [&](const auto& entry) {
+            return entry.source == Timeline::Source::Generated && entry.frame > at;
+        });
+        if (next != points.end()) {
+            selectPoint(next->id);
+        }
+    }
+}
+
+void DlgMusicalTimeline::usePattern() {
+    if (m_busy || !m_pattern || !m_editor || !m_editor->snapshot()->meter().empty()) {
+        return;
+    }
+    const auto& pulses = m_strip->view().pulses;
+    const auto origin = static_cast<size_t>(m_pattern->firstDownbeat);
+    if (!suggestionsCurrent() || origin >= pulses.size()) {
+        clearSuggestions();
+        refresh();
+        status(tr("This track changed. Reopen the timeline to analyze it."), true);
+        return;
+    }
+    const auto count = static_cast<uint32_t>(m_pattern->pulses);
+    Timeline::MeterSection section{pulses[origin], count, 0, {}};
+    const bool changed = m_editor->setMeter(revision(), {section});
+    if (changed) {
+        m_selection = {};
+        m_meterIndex = 0;
+    }
+    finishEdit(changed, tr("Could not apply the proposed bar pattern."));
+}
+
 uint64_t DlgMusicalTimeline::revision() const {
     return m_editor->snapshot()->editRevision();
 }
@@ -418,10 +581,8 @@ const DlgMusicalTimeline::Timeline::Point* DlgMusicalTimeline::selected() const 
     if (!m_editor || m_selection.isNull()) {
         return nullptr;
     }
-    const auto& points = m_editor->snapshot()->points();
-    const auto it = std::find_if(points.begin(),
-            points.end(),
-            [this](const auto& point) { return point.id == m_selection; });
+    const auto& points = m_strip->view().timeline->points();
+    const auto it = std::find_if(points.begin(), points.end(), [this](const auto& point) { return point.id == m_selection; });
     return it != points.end() ? &*it : nullptr;
 }
 
@@ -434,10 +595,29 @@ void DlgMusicalTimeline::updateActions() {
     m_redo->setEnabled(ready && m_editor->canRedo());
     m_save->setEnabled(ready && m_editor->modified());
     const auto* point = selected();
-    m_move->setEnabled(point);
-    m_remove->setEnabled(point);
-    m_earlier->setEnabled(point);
-    m_later->setEnabled(point);
+    const bool suggestion = point && point->source == Timeline::Source::Generated;
+    const bool canEdit = point && !suggestion;
+    m_move->setEnabled(canEdit);
+    m_remove->setEnabled(canEdit);
+    m_earlier->setEnabled(canEdit);
+    m_later->setEnabled(canEdit);
+    m_detect->setEnabled(m_analyzing || ready);
+    m_detect->setText(m_analyzing ? tr("Stop detection") : (!m_proposals.empty() || m_pattern) ? tr("Hide suggestions")
+                                                                                               : tr("Detect &phrases"));
+    m_acceptSuggestion->setVisible(!m_proposals.empty());
+    m_dismissSuggestion->setVisible(!m_proposals.empty());
+    m_acceptSuggestion->setEnabled(suggestion);
+    m_dismissSuggestion->setEnabled(suggestion);
+    const auto& pulses = m_strip->view().pulses;
+    const bool offerBars = m_pattern && m_editor && m_editor->snapshot()->meter().empty() &&
+            static_cast<size_t>(m_pattern->firstDownbeat) < pulses.size();
+    if (offerBars) {
+        m_usePattern->setText(tr("Use %1-beat bars from %2")
+                        .arg(m_pattern->pulses)
+                        .arg(timeText(pulses[m_pattern->firstDownbeat])));
+        m_usePattern->setMinimumWidth(m_usePattern->sizeHint().width());
+    }
+    m_usePattern->setVisible(offerBars);
     m_remove->setText(point && point->kind == Timeline::Kind::SectionEdge
                     ? tr("&Merge…")
                     : tr("&Remove…"));
@@ -484,7 +664,11 @@ void DlgMusicalTimeline::cursor(Frame frame) {
 }
 
 void DlgMusicalTimeline::refresh() {
-    const auto& state = m_editor->snapshot();
+    auto state = m_editor->preview(m_proposals);
+    if (!state) {
+        clearSuggestions();
+        state = m_editor->snapshot();
+    }
     m_strip->setLayoutData({state, m_grid});
     const QSignalBlocker blocker(m_list);
     m_list->clear();
@@ -643,7 +827,7 @@ void DlgMusicalTimeline::add(Timeline::Kind kind) {
 }
 
 void DlgMusicalTimeline::move(Frame frame, bool snap) {
-    if (!selected()) {
+    if (!selected() || selected()->source == Timeline::Source::Generated) {
         return;
     }
     const auto target = snap ? snapped(frame) : frame;
