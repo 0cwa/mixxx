@@ -112,6 +112,25 @@ Item {
             }
         }
         Menu {
+            enabled: !!track
+            title: qsTr("Musical Timeline")
+
+            MenuItem {
+                text: qsTr("Prepare Timeline…")
+                onTriggered: root.library.prepareTimeline(track)
+            }
+            MenuSeparator {
+            }
+            MenuItem {
+                text: qsTr("Show on Decks")
+                onTriggered: root.library.setTimelineVisible(track, true)
+            }
+            MenuItem {
+                text: qsTr("Hide on Decks")
+                onTriggered: root.library.setTimelineVisible(track, false)
+            }
+        }
+        Menu {
             id: analyzeMenu
 
             enabled: {

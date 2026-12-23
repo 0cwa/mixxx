@@ -15,6 +15,7 @@
 #include "library/coverartutils.h"
 #include "library/dao/trackschema.h"
 #include "library/dlgtagfetcher.h"
+#include "library/dlgmusicaltimeline.h"
 #include "library/dlgtrackinfo.h"
 #include "library/dlgtrackinfomulti.h"
 #include "library/dlgtrackmetadataexport.h"
@@ -365,6 +366,34 @@ void WTrackMenu::createActions() {
     }
 
     if (featureIsEnabled(Feature::Properties)) {
+        if (m_pLibrary) {
+            m_pTimelineMenu = make_parented<QMenu>(tr("Musical Timeline"), this);
+            m_pTimelineMenu->setObjectName("timelineMenu");
+            m_pPrepareTimeline = make_parented<QAction>(tr("Prepare Timeline…"), this);
+            m_pPrepareTimeline->setObjectName("prepareTimeline");
+            m_pTimelineMenu->addAction(m_pPrepareTimeline);
+            connect(m_pPrepareTimeline, &QAction::triggered, this, [this] {
+                if (getTrackCount() == 1) {
+                    DlgMusicalTimeline::showFor(m_pLibrary->trackCollectionManager(),
+                            getFirstTrackPointer(), parentWidget() ? parentWidget()->window() : nullptr);
+                }
+            });
+            m_pTimelineMenu->addSeparator();
+            for (const bool visible : {true, false}) {
+                auto* action = m_pTimelineMenu->addAction(visible
+                                ? tr("Show on Decks")
+                                : tr("Hide on Decks"));
+                action->setObjectName(visible ? "showTimeline" : "hideTimeline");
+                connect(action, &QAction::triggered, this, [this, visible] {
+                    auto& dao = m_pLibrary->trackCollectionManager()->internalCollection()->getTrackDAO();
+                    const auto ids = getTrackIds();
+                    if (ids.size() != getTrackCount() || !dao.setTimelineVisible(ids, visible)) {
+                        QMessageBox::warning(parentWidget(), tr("Musical Timeline"),
+                                tr("Could not change visibility for the selection. Check that all tracks are in the library."));
+                    }
+                });
+            }
+        }
         m_pPropertiesAct = make_parented<QAction>(tr("Properties"), this);
         // This is just for having the shortcut displayed next to the action
         // when the menu is invoked from the tracks table.
@@ -787,6 +816,9 @@ void WTrackMenu::setupActions() {
 
     if (featureIsEnabled(Feature::Properties)) {
         addSeparator();
+        if (m_pTimelineMenu) {
+            addMenu(m_pTimelineMenu);
+        }
         addAction(m_pPropertiesAct);
     }
 }
@@ -1231,6 +1263,10 @@ void WTrackMenu::updateMenus() {
     }
 
     if (featureIsEnabled(Feature::Properties)) {
+        if (m_pTimelineMenu) {
+            m_pPrepareTimeline->setEnabled(singleTrackSelected);
+            m_pTimelineMenu->setEnabled(getTrackCount() > 0);
+        }
         m_pPropertiesAct->setEnabled(true);
     }
 

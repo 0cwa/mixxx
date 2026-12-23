@@ -326,6 +326,8 @@ class WTrackMenu : public QMenu {
     parented_ptr<QAction> m_pRemoveFromDiskAct;
 
     // Show track-editor action
+    parented_ptr<QMenu> m_pTimelineMenu;
+    parented_ptr<QAction> m_pPrepareTimeline;
     parented_ptr<QAction> m_pPropertiesAct;
 
     // Open file in default file browser

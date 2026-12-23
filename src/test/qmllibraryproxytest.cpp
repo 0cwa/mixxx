@@ -1,6 +1,11 @@
 #include <gtest/gtest.h>
 
 #include <QDialog>
+#include <QDoubleSpinBox>
+#include <QLineEdit>
+#include <QPushButton>
+#include <QTest>
+#include <QTreeWidget>
 #include <QEvent>
 #include <QFile>
 #include <QFileDialog>
@@ -11,6 +16,11 @@
 
 #include "control/controlobject.h"
 #include "coreservices.h"
+#include "library/dlgmusicaltimeline.h"
+#include "library/library.h"
+#include "library/trackcollection.h"
+#include "library/trackcollectionmanager.h"
+#include "widget/wtrackmenu.h"
 #include "qml/qmllibraryproxy.h"
 #include "qml/qmltrackproxy.h"
 #include "test/mixxxtest.h"
@@ -92,6 +102,83 @@ class QmlLibraryProxyTest : public MixxxTest {
     std::shared_ptr<mixxx::CoreServices> m_coreServices;
     std::vector<std::unique_ptr<ControlObject>> m_testControls;
 };
+
+TEST_F(QmlLibraryProxyTest, PrepareAndReopenFromBothLibrarySurfaces) {
+    auto* library = m_proxy->get();
+    ASSERT_TRUE(library);
+    auto* manager = library->trackCollectionManager();
+    const auto path = getTestDataDir().filePath(QStringLiteral("prepared.wav"));
+    ASSERT_TRUE(QFile::copy(getTestDir().filePath(QStringLiteral("sine-30.wav")), path));
+    auto track = manager->getOrAddTrack(TrackRef::fromFilePath(path));
+    ASSERT_TRUE(track && track->getId().isValid());
+    auto& dao = manager->internalCollection()->getTrackDAO();
+    mixxx::qml::QmlTrackProxy trackProxy(track);
+    QWidget parent;
+    WTrackMenu menu(&parent, config(), library, WTrackMenu::Feature::Properties);
+    menu.loadTrack(track, QStringLiteral("[Channel1]"));
+    menu.updateMenus();
+    auto prepare = menu.findChild<QAction*>("prepareTimeline");
+    auto show = menu.findChild<QAction*>("showTimeline");
+    auto hide = menu.findChild<QAction*>("hideTimeline");
+    ASSERT_TRUE(prepare && show && hide && prepare->isEnabled());
+    show->trigger();
+    EXPECT_EQ(dao.timelineVisible(track->getId()), true);
+    m_proxy->setTimelineVisible(&trackProxy, false);
+    EXPECT_EQ(dao.timelineVisible(track->getId()), false);
+    const auto playing = ControlObject::get(ConfigKey("[Channel1]", "play"));
+    const auto position = ControlObject::get(ConfigKey("[Channel1]", "playposition"));
+    auto open = [&](bool qml) -> DlgMusicalTimeline* {
+        if (qml) {
+            m_proxy->prepareTimeline(&trackProxy);
+        } else {
+            prepare->trigger();
+        }
+        for (auto* widget : QApplication::topLevelWidgets()) {
+            auto* dialog = qobject_cast<DlgMusicalTimeline*>(widget);
+            if (dialog && dialog->isVisible()) {
+                auto* frame = dialog->findChild<QDoubleSpinBox*>("frame");
+                if (frame && QTest::qWaitFor([frame] { return frame->isEnabled(); }, 5000)) {
+                    return dialog;
+                }
+            }
+        }
+        return nullptr;
+    };
+    for (bool qml : {false, true}) {
+        auto* dialog = open(qml);
+        ASSERT_TRUE(dialog);
+        auto* role = dialog->findChild<QLineEdit*>("role");
+        auto* frame = dialog->findChild<QDoubleSpinBox*>("frame");
+        auto* list = dialog->findChild<QTreeWidget*>("events");
+        ASSERT_TRUE(role && frame && list);
+        EXPECT_EQ(list->topLevelItemCount(), qml ? 1 : 0);
+        role->setText(QStringLiteral("Groove"));
+        frame->setValue(qml ? 25000.25 : 12000.25);
+        QTest::mouseClick(dialog->findChild<QPushButton*>("split"), Qt::LeftButton);
+        QTest::mouseClick(dialog->findChild<QPushButton*>("later"), Qt::LeftButton);
+        EXPECT_EQ(frame->value(), qml ? 25001.25 : 12001.25);
+        QPointer<DlgMusicalTimeline> pending = dialog;
+        QTest::mouseClick(dialog->findChild<QPushButton*>("saveTimeline"), Qt::LeftButton);
+        ASSERT_TRUE(QTest::qWaitFor([&] { return pending.isNull(); }, 5000));
+    }
+    auto* dialog = open(false);
+    ASSERT_TRUE(dialog);
+    auto* list = dialog->findChild<QTreeWidget*>("events");
+    ASSERT_EQ(list->topLevelItemCount(), 2);
+    EXPECT_EQ(list->topLevelItem(0)->text(3), "Groove");
+    EXPECT_EQ(list->topLevelItem(1)->text(3), "Groove");
+    ASSERT_TRUE(track->getMusicalTimeline());
+    ASSERT_EQ(track->getMusicalTimeline()->points().size(), 2u);
+    EXPECT_EQ(track->getMusicalTimeline()->points()[0].frame, mixxx::audio::FramePos(12001.25));
+    EXPECT_EQ(track->getMusicalTimeline()->points()[1].frame, mixxx::audio::FramePos(25001.25));
+    dialog->close();
+    m_proxy->setTimelineVisible(&trackProxy, true);
+    EXPECT_EQ(dao.timelineVisible(track->getId()), true);
+    hide->trigger();
+    EXPECT_EQ(dao.timelineVisible(track->getId()), false);
+    EXPECT_EQ(ControlObject::get(ConfigKey("[Channel1]", "play")), playing);
+    EXPECT_EQ(ControlObject::get(ConfigKey("[Channel1]", "playposition")), position);
+}
 
 TEST_F(QmlLibraryProxyTest, DeckHotcueJumpDirectionMatchesLegacyRules) {
     constexpr auto kSampleRate = mixxx::audio::SampleRate(8000);
