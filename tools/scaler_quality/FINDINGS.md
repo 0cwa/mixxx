@@ -144,3 +144,26 @@ the track, in 36 one-beat loops of three tracks (median/worst, dB):
 - A callback of 1024 frames takes 0.35 ms in the median, and 0.46 ms at a
   wrap (worst 0.61 ms). The longest ones of all runs were 3 to 5 ms with and
   without the patch, on a machine that was also busy with other work.
+
+### Preserving high-frequency transients and faster bass settling
+
+Two refinements in `bungee-splice-grain.patch` keep the same 23 ms overlap-add
+join and identical 440 Hz out-of-phase sine results while improving real music
+loops:
+
+- Above bin 180 (~2 kHz at Bungee's ~11 Hz bin spacing across all sample
+  rates), `Synthesis::splice()` only continues the phase of narrow tonal peaks
+  whose peak energy is at least 6x their edge valleys. Broadband drum and
+  cymbal transients keep `rotation = 0`.
+- `Synthesis::settle()` adds an ERB-scaled low-frequency glide floor (~1.8 Hz,
+  capped at ~32 cents for sub-bass) so bass phase returns within a single beat
+  instead of ~1.1 s at 100 Hz, and snaps upper-band rotations back to original
+  immediately on broadband onsets (energy jump > 2.5x above ~500 Hz).
+
+Measured on the 1-beat music loops at tempo 1.0 (before -> after):
+
+- Stasis (chosen jump point): loop body error -14.1 -> -20.2 dB.
+- The Chain (exact / chosen): loop body error -16.8 / -16.5 -> -20.5 / -20.1 dB;
+  high-frequency attack snap error (exact) -2.37 -> -1.64 dB.
+- Heartbeats (exact / chosen): loop body error -18.8 / -2.6 -> -21.1 / -6.1 dB;
+  high-frequency attack snap error (exact) -0.73 -> +0.04 dB.

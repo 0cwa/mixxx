@@ -181,7 +181,7 @@ index 8e4fa49..4d1c6ed 100644
 
  template <class S, const char *const *e, const char *const *v>
 diff --git a/src/Synthesis.cpp b/src/Synthesis.cpp
-index fd8b797..595b65c 100644
+index fd8b797..e4a25fb 100644
 --- a/src/Synthesis.cpp
 +++ b/src/Synthesis.cpp
 @@ -8,6 +8,9 @@
@@ -194,7 +194,7 @@ index fd8b797..595b65c 100644
  namespace Bungee {
 
  static constexpr int flagReverse0 = 1 << 0;
-@@ -38,6 +41,79 @@ struct Synthesis::Temporal
+@@ -38,6 +41,112 @@ struct Synthesis::Temporal
  	}
  };
 
@@ -215,17 +215,32 @@ index fd8b797..595b65c 100644
 +void Synthesis::splice(Grain &grain)
 +{
 +	constexpr auto maxEnergyRatio = 4.f;
++	// Above ~2 kHz (bin ~180 across Bungee's ~11 Hz bin spacing at every sample rate),
++	// broadband drum and cymbal transients lose vertical phase coherence if rotated.
++	// Only phase-continue sharp tonal peaks above that bin.
++	constexpr int highTonalBin = 180;
++	constexpr float minHighTonalProminence = 6.f;
 +
 +	Stretch::Frequency(grain.analysis.speed)(grain.validBinCount, grain.rotation, grain.phase);
 +
 +	int n = 0;
 +	for (const auto &partial : grain.partials)
 +	{
++		const int start = n;
 +		const auto peak = partial.peak;
 +		const auto ratio = grain.energy[peak] / (spliceEnergy[peak] + 1e-20f);
 +
++		bool continuePhase = ratio <= maxEnergyRatio && ratio >= 1.f / maxEnergyRatio;
++		if (continuePhase && peak > highTonalBin)
++		{
++			const int rightEdge = std::min(grain.validBinCount - 1, partial.end - 1);
++			const float valley = 0.5f * (grain.energy[start] + grain.energy[rightEdge]);
++			if (grain.energy[peak] < minHighTonalProminence * (valley + 1e-20f))
++				continuePhase = false;
++		}
++
 +		Phase::Type rotation = 0;
-+		if (ratio <= maxEnergyRatio && ratio >= 1.f / maxEnergyRatio)
++		if (continuePhase)
 +			rotation = grain.reverse() ? splicePhase[peak] + grain.phase[peak] : splicePhase[peak] - grain.phase[peak];
 +
 +		const Phase::Type change = rotation - grain.rotation[peak];
@@ -238,15 +253,31 @@ index fd8b797..595b65c 100644
 +}
 +
 +// Removes the rotation that is left over from a splice where this is not heard: at once from partials that
-+// suddenly become louder, and gradually from all others if there is no other reason to rotate them.
++// suddenly become louder (or across upper bands on a broadband onset), and gradually from all others if
++// there is no other reason to rotate them.
 +void Synthesis::settle(int log2SynthesisHop, Grain &grain, const Grain &previous)
 +{
-+	constexpr auto onsetEnergyRatio = 3.f;
-+	constexpr auto maxDetune = 0.0046; // 8 cents
++	constexpr auto onsetEnergyRatio = 2.5f;
++	constexpr auto broadbandOnsetRatio = 2.5;
++	constexpr int broadbandStartBin = 45; // ~500 Hz across all sample rates
++	constexpr auto maxDetune = 0.0046; // 8 cents for mid/high frequencies
++	constexpr auto maxBassDetune = 0.0185; // ~32 cents cap for sub-bass
++	constexpr auto bassGlideBins = 0.165; // ~1.8 Hz ERB floor so bass settles within a beat
 +
 +	const auto n = grain.validBinCount;
 +	const bool restore = grain.originalSpeed();
 +	Stretch::Frequency(grain.analysis.speed)(n, unspliced, grain.phase);
++
++	double upperNow = 0.0;
++	double upperPrev = 0.0;
++	const int upperEnd = std::min(n, previous.validBinCount);
++	const int kBroad = std::min(upperEnd, broadbandStartBin);
++	for (int k = kBroad; k < upperEnd; ++k)
++	{
++		upperNow += grain.energy[k];
++		upperPrev += previous.energy[k];
++	}
++	const bool broadbandOnset = upperEnd > kBroad && upperNow > broadbandOnsetRatio * (upperPrev + 1e-18);
 +
 +	int m = 0;
 +	for (const auto &partial : grain.partials)
@@ -254,11 +285,13 @@ index fd8b797..595b65c 100644
 +		const auto peak = partial.peak;
 +		const Phase::Type excess = grain.rotation[peak] - unspliced[peak];
 +		int target = excess;
-+		if (grain.energy[peak] > onsetEnergyRatio * previous.energy[peak])
++		if (grain.energy[peak] > onsetEnergyRatio * previous.energy[peak] ||
++			(broadbandOnset && peak >= broadbandStartBin))
 +			target = 0;
 +		else if (restore)
 +		{
-+			const double step = maxDetune * peak * (1 << 16 >> (grain.log2TransformLength - log2SynthesisHop));
++			const double detunedBins = std::max(maxDetune * peak, std::min(bassGlideBins, maxBassDetune * peak));
++			const int step = static_cast<int>(detunedBins * (1 << 16 >> (grain.log2TransformLength - log2SynthesisHop)));
 +			target = excess > step ? excess - step : excess < -step ? excess + step : 0;
 +		}
 +
@@ -274,7 +307,7 @@ index fd8b797..595b65c 100644
  void Synthesis::synthesise(int log2SynthesisHop, Grain &grain, Grain &previous)
  {
  	Stretch::Frequency(grain.analysis.speed)(grain.validBinCount, grain.rotation, grain.phase);
-@@ -71,6 +147,9 @@ void Synthesis::synthesise(int log2SynthesisHop, Grain &grain, Grain &previous)
+@@ -71,6 +180,9 @@ void Synthesis::synthesise(int log2SynthesisHop, Grain &grain, Grain &previous)
 
  	const auto mNyquist = Fourier::binCount(grain.log2TransformLength) - 1;
  	grain.rotation[mNyquist] = grain.rotation[mNyquist - 1];
