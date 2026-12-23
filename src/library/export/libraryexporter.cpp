@@ -65,7 +65,7 @@ void LibraryExporter::beginRekordboxExport(const RekordboxExportRequest& request
                    this,
                    m_pTrackCollectionManager,
                    request),
-            tr("Exporting to Rekordbox device..."));
+            tr("Exporting to Rekordbox..."));
 }
 
 void LibraryExporter::runJob(LibraryExportJob* pJob, const QString& progressText) {

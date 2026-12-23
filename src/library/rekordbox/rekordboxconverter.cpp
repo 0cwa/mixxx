@@ -265,6 +265,31 @@ std::vector<GridBeat> convertBeats(const ::Track& track, double timingOffsetMill
     return result;
 }
 
+std::vector<TempoMarker> toTempoMarkers(const std::vector<GridBeat>& beats) {
+    // Not audible, but large enough to tolerate the rounding of the tempo
+    constexpr double kMaxDeviationMillis = 5;
+    std::vector<TempoMarker> markers;
+    int beatsSinceMarker = 0;
+    for (const GridBeat& beat : beats) {
+        if (!markers.empty()) {
+            const TempoMarker& marker = markers.back();
+            const double expected = marker.startMillis +
+                    ++beatsSinceMarker * 60000 / marker.bpm;
+            if (std::abs(expected - beat.millis) <= kMaxDeviationMillis) {
+                continue;
+            }
+        }
+        // The files store two decimals
+        const double bpm = std::round(beat.bpm * 100) / 100;
+        if (bpm <= 0) {
+            break;
+        }
+        markers.push_back({beat.millis, bpm, beat.numberInBar});
+        beatsSinceMarker = 0;
+    }
+    return markers;
+}
+
 std::vector<WaveformColumn> convertWaveform(const Waveform& waveform,
         double sampleRate,
         double durationSeconds,

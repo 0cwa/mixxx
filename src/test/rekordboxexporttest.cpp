@@ -10,6 +10,7 @@
 #include "library/rekordbox/rekordboxdevicewriter.h"
 #include "library/rekordbox/rekordboximporter.h"
 #include "library/rekordbox/rekordboxpdbreader.h"
+#include "library/rekordbox/rekordboxxmlreader.h"
 #include "test/librarytest.h"
 #include "track/beats.h"
 #include "track/cue.h"
@@ -147,6 +148,32 @@ TEST(RekordboxConverterTest, CuesAndBeats) {
     EXPECT_EQ(1, beats[5].numberInBar);
 }
 
+TEST(RekordboxConverterTest, TempoMarkers) {
+    std::vector<rekordbox::GridBeat> beats;
+    // Rounding 128.004 BPM to two decimals deviates by 5 ms after 341 beats
+    for (int i = 0; i < 300; ++i) {
+        beats.push_back({100 + i * 60000 / 128.004, i % 4 + 1, 128.004});
+    }
+    auto markers = rekordbox::toTempoMarkers(beats);
+    ASSERT_EQ(1u, markers.size());
+    EXPECT_EQ(100, markers[0].startMillis);
+    EXPECT_EQ(128, markers[0].bpm);
+    EXPECT_EQ(1, markers[0].numberInBar);
+
+    // The interval after the last beat of the old tempo is already different
+    const double start = beats.back().millis;
+    beats.back().bpm = 60;
+    for (int i = 1; i <= 10; ++i) {
+        beats.push_back({start + i * 1000, (299 + i) % 4 + 1, 60});
+    }
+    markers = rekordbox::toTempoMarkers(beats);
+    ASSERT_EQ(2u, markers.size());
+    EXPECT_EQ(start + 1000, markers[1].startMillis);
+    EXPECT_EQ(60, markers[1].bpm);
+    EXPECT_EQ(1, markers[1].numberInBar);
+    EXPECT_TRUE(rekordbox::toTempoMarkers({}).empty());
+}
+
 TEST(RekordboxConverterTest, Waveform) {
     // 441 frames per second for 2 seconds
     const Waveform waveform(44100, 2 * 44100, 441, -1, 0);
@@ -275,7 +302,35 @@ TEST_F(RekordboxDeviceWriterTest, OldLibraryRemainsUntilFinished) {
     EXPECT_EQ(before, readFile(devicePath(kPdbPath)));
 }
 
-class RekordboxExportJobTest : public LibraryTest {};
+class RekordboxExportJobTest : public LibraryTest {
+  protected:
+    /// Expects that one track is exported
+    void runJob(const RekordboxExportRequest& request) {
+        RekordboxExportJob job(nullptr, trackCollectionManager(), request);
+        int numTracks = -1;
+        int numSkipped = -1;
+        QString error;
+        QObject::connect(&job,
+                &LibraryExportJob::completed,
+                trackCollectionManager(),
+                [&](int tracks, int, int, int skipped) {
+                    numTracks = tracks;
+                    numSkipped = skipped;
+                });
+        QObject::connect(&job,
+                &LibraryExportJob::failed,
+                trackCollectionManager(),
+                [&](const QString& message) { error = message; });
+        QEventLoop loop;
+        QObject::connect(&job, &QThread::finished, &loop, &QEventLoop::quit);
+        job.start();
+        loop.exec();
+        ASSERT_TRUE(job.wait());
+        EXPECT_EQ(QString(), error);
+        EXPECT_EQ(1, numTracks);
+        EXPECT_EQ(0, numSkipped);
+    }
+};
 
 TEST_F(RekordboxExportJobTest, ExportPlaylistAndCrate) {
     const QTemporaryDir device;
@@ -295,7 +350,7 @@ TEST_F(RekordboxExportJobTest, ExportPlaylistAndCrate) {
     trackCollectionManager()->saveTrack(pTrack);
 
     RekordboxExportRequest request;
-    request.devicePath = device.path();
+    request.path = device.path();
     const int playlistId = internalCollection()->getPlaylistDAO().createPlaylist(
             QStringLiteral("My Set"));
     internalCollection()->getPlaylistDAO().appendTrackToPlaylist(pTrack->getId(), playlistId);
@@ -307,29 +362,7 @@ TEST_F(RekordboxExportJobTest, ExportPlaylistAndCrate) {
     ASSERT_TRUE(internalCollection()->addCrateTracks(crateId, {pTrack->getId()}));
     request.crateIdsToExport.insert(crateId);
 
-    RekordboxExportJob job(nullptr, trackCollectionManager(), request);
-    int numTracks = -1;
-    int numSkipped = -1;
-    QString error;
-    QObject::connect(&job,
-            &LibraryExportJob::completed,
-            trackCollectionManager(),
-            [&](int tracks, int, int, int skipped) {
-                numTracks = tracks;
-                numSkipped = skipped;
-            });
-    QObject::connect(&job,
-            &LibraryExportJob::failed,
-            trackCollectionManager(),
-            [&](const QString& message) { error = message; });
-    QEventLoop loop;
-    QObject::connect(&job, &QThread::finished, &loop, &QEventLoop::quit);
-    job.start();
-    loop.exec();
-    ASSERT_TRUE(job.wait());
-    EXPECT_EQ(QString(), error);
-    EXPECT_EQ(1, numTracks);
-    EXPECT_EQ(0, numSkipped);
+    runJob(request);
 
     const auto library = rekordbox::readPdb(
             readFile(device.filePath(kPdbPath)), device.path());
@@ -356,6 +389,41 @@ TEST_F(RekordboxExportJobTest, ExportPlaylistAndCrate) {
     ASSERT_FALSE(analysis.cues.empty());
     EXPECT_EQ(2, analysis.cues[0].hotCueIndex);
     EXPECT_NEAR(44100 * 1000.0 / pTrack->getSampleRate(), analysis.cues[0].startMillis, 1);
+}
+
+TEST_F(RekordboxExportJobTest, ExportXml) {
+    const QTemporaryDir directory;
+    const auto pTrack = getOrAddTrackByLocation(
+            getTestDir().filePath(QStringLiteral("sine-30.wav")));
+    ASSERT_TRUE(pTrack);
+    pTrack->setMainCuePosition(audio::FramePos(44100));
+    ASSERT_TRUE(pTrack->trySetBeats(Beats::fromConstTempo(
+            pTrack->getSampleRate(), audio::FramePos(0), Bpm(120))));
+    trackCollectionManager()->saveTrack(pTrack);
+
+    RekordboxExportRequest request;
+    request.format = RekordboxExportRequest::Format::Xml;
+    request.path = directory.filePath(QStringLiteral("rekordbox.xml"));
+    const int playlistId = internalCollection()->getPlaylistDAO().createPlaylist(
+            QStringLiteral("My Set"));
+    internalCollection()->getPlaylistDAO().appendTrackToPlaylist(pTrack->getId(), playlistId);
+    request.playlistIdsToExport.insert(playlistId);
+    runJob(request);
+
+    QFile file(request.path);
+    ASSERT_TRUE(file.open(QIODevice::ReadOnly));
+    const auto library = rekordbox::readXml(&file);
+    ASSERT_EQ(1u, library.tracks.size());
+    const auto& track = library.tracks[0];
+    EXPECT_EQ(pTrack->getLocation(), track.location);
+    ASSERT_TRUE(track.analysis);
+    ASSERT_EQ(1u, track.analysis->tempoMarkers.size());
+    EXPECT_EQ(120, track.analysis->tempoMarkers[0].bpm);
+    ASSERT_EQ(1u, track.analysis->cues.size());
+    EXPECT_EQ(1000, track.analysis->cues[0].startMillis);
+    ASSERT_EQ(1u, library.playlists.size());
+    EXPECT_EQ(QStringLiteral("My Set"), library.playlists[0].name);
+    EXPECT_EQ(std::vector<qint64>{track.id}, library.playlists[0].trackIds);
 }
 
 } // namespace
