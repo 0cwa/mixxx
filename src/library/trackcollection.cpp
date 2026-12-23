@@ -613,6 +613,8 @@ TrackId TrackCollection::addTrack(
 
     m_trackDao.addTracksPrepare();
     const auto trackId = m_trackDao.addTracksAddTrack(pTrack, unremove);
-    m_trackDao.addTracksFinish(!trackId.isValid());
+    if (!m_trackDao.addTracksFinish(!trackId.isValid())) {
+        return {};
+    }
     return trackId;
 }

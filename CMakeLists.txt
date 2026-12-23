@@ -3138,6 +3138,7 @@ if(BUILD_TESTING)
     src/test/librarytest.cpp
     src/test/trackstructuredaotest.cpp
     src/test/trackstructuremigrationtest.cpp
+    src/test/tracktransactiontest.cpp
     src/test/looping_control_test.cpp
     src/test/main.cpp
     src/test/mathutiltest.cpp

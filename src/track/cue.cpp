@@ -124,17 +124,6 @@ DbId Cue::getId() const {
     return m_dbId;
 }
 
-void Cue::setId(DbId cueId) {
-    const auto lock = QMutexLocker(&m_mutex);
-    m_dbId = cueId;
-    // Neither mark as dirty nor do emit the updated() signal.
-    // This function is only called after adding the Cue object
-    // to the database. The id is not visible for anyone else.
-    // Unintended side effects with the LibraryScanner occur
-    // when adding new tracks that have their cue points stored
-    // in Serato marker tags!!
-}
-
 mixxx::CueType Cue::getType() const {
     const auto lock = QMutexLocker(&m_mutex);
     return m_type;
@@ -146,9 +135,7 @@ void Cue::setType(mixxx::CueType type) {
         return;
     }
     m_type = type;
-    m_bDirty = true;
-    lock.unlock();
-    emit updated();
+    markDirtyAndUnlock(&lock);
 }
 
 mixxx::audio::FramePos Cue::getPosition() const {
@@ -162,9 +149,7 @@ void Cue::setStartPosition(mixxx::audio::FramePos position) {
         return;
     }
     m_startPosition = position;
-    m_bDirty = true;
-    lock.unlock();
-    emit updated();
+    markDirtyAndUnlock(&lock);
 }
 
 void Cue::setEndPosition(mixxx::audio::FramePos position) {
@@ -173,9 +158,7 @@ void Cue::setEndPosition(mixxx::audio::FramePos position) {
         return;
     }
     m_endPosition = position;
-    m_bDirty = true;
-    lock.unlock();
-    emit updated();
+    markDirtyAndUnlock(&lock);
 }
 
 void Cue::setStartAndEndPosition(
@@ -188,9 +171,7 @@ void Cue::setStartAndEndPosition(
     }
     m_startPosition = startPosition;
     m_endPosition = endPosition;
-    m_bDirty = true;
-    lock.unlock();
-    emit updated();
+    markDirtyAndUnlock(&lock);
 }
 
 Cue::StartAndEndPositions Cue::getStartAndEndPosition() const {
@@ -206,13 +187,15 @@ void Cue::shiftPositionFrames(mixxx::audio::FrameDiff_t frameOffset) {
     if (m_endPosition.isValid()) {
         m_endPosition += frameOffset;
     }
-    m_bDirty = true;
-    lock.unlock();
-    emit updated();
+    markDirtyAndUnlock(&lock);
 }
 
 mixxx::audio::FrameDiff_t Cue::getLengthFrames() const {
     const auto lock = QMutexLocker(&m_mutex);
+    return lengthFramesWhileLocked();
+}
+
+mixxx::audio::FrameDiff_t Cue::lengthFramesWhileLocked() const {
     if (!m_endPosition.isValid()) {
         return 0;
     }
@@ -231,6 +214,7 @@ void Cue::setHotCue(int n) {
         return;
     }
     m_iHotCue = n;
+    ++m_editRevision;
     m_bDirty = true;
 }
 
@@ -250,9 +234,7 @@ void Cue::setLabel(const QString& label) {
         return;
     }
     m_label = label;
-    m_bDirty = true;
-    lock.unlock();
-    emit updated();
+    markDirtyAndUnlock(&lock);
 }
 
 mixxx::RgbColor Cue::getColor() const {
@@ -266,9 +248,7 @@ void Cue::setColor(mixxx::RgbColor color) {
         return;
     }
     m_color = color;
-    m_bDirty = true;
-    lock.unlock();
-    emit updated();
+    markDirtyAndUnlock(&lock);
 }
 
 bool Cue::isDirty() const {
@@ -276,9 +256,11 @@ bool Cue::isDirty() const {
     return m_bDirty;
 }
 
-void Cue::setDirty(bool dirty) {
-    const auto lock = QMutexLocker(&m_mutex);
-    m_bDirty = dirty;
+void Cue::markDirtyAndUnlock(QMutexLocker<QMutex>* pLock) {
+    ++m_editRevision;
+    m_bDirty = true;
+    pLock->unlock();
+    emit updated();
 }
 
 mixxx::audio::FramePos Cue::getEndPosition() const {

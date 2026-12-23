@@ -364,16 +364,25 @@ bool TrackDAO::saveTrack(Track* pTrack) const {
     kLogger.debug() << "Saving track"
                     << trackId
                     << pTrack->getLocation();
+    QMutexLocker lock(&pTrack->m_qMutex);
+    const auto revision = pTrack->m_dirtyRevision;
+    lock.unlock();
     if (!updateTrack(*pTrack)) {
         return false;
+    }
+    lock.relock();
+    if (revision != pTrack->m_dirtyRevision) {
+        return true;
     }
 
     // BaseTrackCache must be informed separately, because the
     // track has already been disconnected and TrackDAO does
     // not receive any signals that are usually forwarded to
     // BaseTrackCache.
-    pTrack->markClean();
-    emit mixxx::thisAsNonConst(this)->trackClean(trackId);
+    pTrack->setDirtyAndUnlock(&lock, false);
+    if (!pTrack->isDirty()) {
+        emit mixxx::thisAsNonConst(this)->trackClean(trackId);
+    }
 
     return true;
 }
@@ -419,6 +428,7 @@ void TrackDAO::addTracksPrepare() {
     }
     // Start the transaction
     m_pTransaction = std::make_unique<SqlTransaction>(m_database);
+    m_addFailed = !*m_pTransaction;
 
     m_pQueryTrackLocationInsert = std::make_unique<QSqlQuery>(m_database);
     m_pQueryTrackLocationSelect = std::make_unique<QSqlQuery>(m_database);
@@ -544,15 +554,19 @@ void TrackDAO::addTracksPrepare() {
             "WHERE location=:location");
 }
 
-void TrackDAO::addTracksFinish(bool rollback) {
-    if (m_pTransaction) {
-        if (rollback) {
-            m_pTransaction->rollback();
-            m_tracksAddedSet.clear();
-        } else {
-            m_pTransaction->commit();
+bool TrackDAO::addTracksFinish(bool rollback) {
+    const bool saved = !rollback && !m_addFailed && m_pTransaction &&
+            *m_pTransaction && m_pTransaction->commit();
+    if (saved) {
+        m_addedCues.acknowledgeCommit();
+    } else {
+        m_addedCues = {};
+        for (const auto& id : std::as_const(m_tracksAddedSet)) {
+            GlobalTrackCacheLocker().purgeTrackId(id);
         }
+        m_tracksAddedSet.clear();
     }
+    m_addFailed = false;
     m_pQueryTrackLocationInsert.reset();
     m_pQueryTrackLocationSelect.reset();
     m_pQueryLibraryInsert.reset();
@@ -561,6 +575,7 @@ void TrackDAO::addTracksFinish(bool rollback) {
 
     emit tracksAdded(m_tracksAddedSet);
     m_tracksAddedSet.clear();
+    return saved;
 }
 
 namespace {
@@ -729,6 +744,9 @@ bool insertTrackLibrary(
 
 TrackId TrackDAO::addTracksAddTrack(const TrackPointer& pTrack, bool unremove) {
     DEBUG_ASSERT(pTrack);
+    if (m_addFailed) {
+        return {};
+    }
     const mixxx::FileInfo fileInfo = pTrack->getFileInfo();
 
     if (!(m_pQueryLibraryInsert || m_pQueryTrackLocationInsert ||
@@ -848,6 +866,10 @@ TrackId TrackDAO::addTracksAddTrack(const TrackPointer& pTrack, bool unremove) {
         VERIFY_OR_DEBUG_ASSERT(trackId.isValid()) {
             return TrackId();
         }
+        if (!m_cueDao.saveTrackCues(trackId, pTrack->getCuePoints(), &m_addedCues)) {
+            m_addFailed = true;
+            return {};
+        }
         pTrack->initId(trackId);
         pTrack->setDateAdded(trackDateAdded);
 
@@ -855,9 +877,6 @@ TrackId TrackDAO::addTracksAddTrack(const TrackPointer& pTrack, bool unremove) {
                 trackId,
                 pTrack->getWaveform(),
                 pTrack->getWaveformSummary());
-        m_cueDao.saveTrackCues(
-                trackId,
-                pTrack->getCuePoints());
 
         DEBUG_ASSERT(!m_tracksAddedSet.contains(trackId));
         m_tracksAddedSet.insert(trackId);
@@ -1672,8 +1691,9 @@ bool TrackDAO::updateTrack(const Track& track) const {
                     << track.getLocation();
 
     SqlTransaction transaction(m_database);
-    // PerformanceTimer time;
-    // time.start();
+    if (!transaction) {
+        return false;
+    }
 
     QSqlQuery query(m_database);
 
@@ -1737,7 +1757,6 @@ bool TrackDAO::updateTrack(const Track& track) const {
 
     if (!query.exec()) {
         LOG_FAILED_QUERY(query);
-        DEBUG_ASSERT(!"Failed query");
         return false;
     }
 
@@ -1753,12 +1772,12 @@ bool TrackDAO::updateTrack(const Track& track) const {
             trackId,
             track.getWaveform(),
             track.getWaveformSummary());
-    m_cueDao.saveTrackCues(
-            trackId, track.getCuePoints());
-    transaction.commit();
-
-    // kLogger.debug() << "Update track in database took: " <<
-    // time.elapsed().formatMillisWithUnit(); time.start();
+    CueDAO::PendingSaves pending;
+    if (!m_cueDao.saveTrackCues(trackId, track.getCuePoints(), &pending) ||
+            !transaction.commit()) {
+        return false;
+    }
+    pending.acknowledgeCommit();
     return true;
 }
 
@@ -2278,10 +2297,8 @@ TrackPointer TrackDAO::getOrAddTrack(
     addTracksPrepare();
     bool unremove = true;
     const TrackPointer pAddedTrack = addTracksAddFile(trackRef.getLocation(), unremove);
-    bool rollback = !pAddedTrack;
-    addTracksFinish(rollback);
-    if (!pAddedTrack) {
-        return pAddedTrack;
+    if (!addTracksFinish(!pAddedTrack)) {
+        return {};
     }
     if (pAlreadyInLibrary) {
         *pAlreadyInLibrary = false;

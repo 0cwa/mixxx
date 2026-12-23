@@ -301,8 +301,6 @@ TrackCollectionManager::SaveTrackResult TrackCollectionManager::saveTrack(
         DEBUG_ASSERT(pTrack->isDirty());
         return SaveTrackResult::Failed;
     }
-    // The dirty flag is reset after the track has been saved successfully
-    DEBUG_ASSERT(!pTrack->isDirty());
 
     if (!m_externalCollections.isEmpty()) {
         // Track still exists in the internal collection/database

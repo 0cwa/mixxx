@@ -610,6 +610,7 @@ class Track : public QObject {
     // Flag that indicates whether or not the TIO has changed. This is used by
     // TrackDAO to determine whether or not to write the Track back.
     bool m_bDirty;
+    quint64 m_dirtyRevision{0};
 
     // Flag indicating that the user has explicitly requested to save
     // the metadata.

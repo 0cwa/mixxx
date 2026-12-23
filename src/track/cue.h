@@ -94,13 +94,13 @@ class Cue : public QObject {
     void updated();
 
   private:
-    void setDirty(bool dirty);
-
-    void setId(DbId dbId);
+    void markDirtyAndUnlock(QMutexLocker<QMutex>* pLock);
+    mixxx::audio::FrameDiff_t lengthFramesWhileLocked() const;
 
     mutable QMutex m_mutex;
 
     bool m_bDirty;
+    quint64 m_editRevision{0};
     DbId m_dbId;
     mixxx::CueType m_type;
     mixxx::audio::FramePos m_startPosition;

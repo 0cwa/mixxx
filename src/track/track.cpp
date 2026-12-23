@@ -1525,6 +1525,9 @@ void Track::markClean() {
 void Track::setDirtyAndUnlock(QMutexLocker<QRecursiveMutex>* pLock, bool bDirty) {
     const bool dirtyChanged = m_bDirty != bDirty;
     m_bDirty = bDirty;
+    if (bDirty) {
+        ++m_dirtyRevision;
+    }
 
     const auto trackId = m_record.getId();
 

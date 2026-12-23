@@ -9,6 +9,7 @@
 #include <QtSql/QSqlQuery>
 #include <memory>
 
+#include "library/dao/cuedao.h"
 #include "library/dao/dao.h"
 #include "library/relocatedtrack.h"
 #include "preferences/usersettings.h"
@@ -18,7 +19,6 @@
 class SqlTransaction;
 class PlaylistDAO;
 class AnalysisDao;
-class CueDAO;
 class LibraryHashDAO;
 
 namespace mixxx {
@@ -169,7 +169,7 @@ class TrackDAO : public QObject, public virtual DAO, public virtual GlobalTrackC
     TrackPointer addTracksAddFile(
             const QString& filePath,
             bool unremove);
-    void addTracksFinish(bool rollback = false);
+    bool addTracksFinish(bool rollback = false);
 
     bool updateTrack(const Track& track) const;
 
@@ -222,6 +222,8 @@ class TrackDAO : public QObject, public virtual DAO, public virtual GlobalTrackC
     int m_queryLibraryMixxxDeletedColumn;
 
     QSet<TrackId> m_tracksAddedSet;
+    CueDAO::PendingSaves m_addedCues;
+    bool m_addFailed{false};
 
     DISALLOW_COPY_AND_ASSIGN(TrackDAO);
     mutable QSqlQuery m_lastAddedToHistoryQuery;
