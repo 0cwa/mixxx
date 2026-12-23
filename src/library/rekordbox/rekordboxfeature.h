@@ -26,9 +26,9 @@
 
 #include <QFuture>
 #include <QFutureWatcher>
+#include <QPersistentModelIndex>
 #include <QStringListModel>
 #include <QtConcurrentRun>
-#include <fstream>
 
 #include "library/baseexternallibraryfeature.h"
 #include "library/baseexternalplaylistmodel.h"
@@ -88,6 +88,8 @@ class RekordboxFeature : public BaseExternalLibraryFeature {
     QFuture<QList<TreeItem*>> m_devicesFuture;
     QFutureWatcher<QString> m_tracksFutureWatcher;
     QFuture<QString> m_tracksFuture;
+    /// The device that m_tracksFuture belongs to
+    QPersistentModelIndex m_loadingIndex;
     QString m_title;
 
     QSharedPointer<BaseTrackCache> m_trackSource;
