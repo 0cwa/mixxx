@@ -12,6 +12,43 @@
 #include "util/sample.h"
 #include "util/timer.h"
 
+namespace {
+
+template<typename T>
+concept HasSpliceGrain = requires(T* pStretcher, const float* pData) {
+    pStretcher->spliceGrain(pData, std::ptrdiff_t{}, 0, 0);
+};
+
+template<typename T>
+void spliceGrain([[maybe_unused]] T* pStretcher,
+        [[maybe_unused]] const float* pData,
+        [[maybe_unused]] SINT stride,
+        [[maybe_unused]] int muteHead,
+        [[maybe_unused]] int muteTail) {
+    if constexpr (HasSpliceGrain<T>) {
+        pStretcher->spliceGrain(pData, stride, muteHead, muteTail);
+    }
+}
+
+constexpr bool kJoinJumps = HasSpliceGrain<Bungee::Stretcher<Bungee::Basic>>;
+
+// Audio that is kept in the cache on both sides of a jump and its target, in
+// grains. A grain needs half its length, plus the distance of two grains, plus
+// the distance of a jump found by LoopJumpSearch.
+constexpr SINT kJumpContextGrains = 2;
+
+// Candidates of LoopJumpSearch per grain. There are up to 35 for a track with
+// 44.1 kHz, so the search takes about 0.2 s.
+constexpr int kSearchStepsPerGrain = 2;
+
+// The largest distance between a loop end and the jump
+constexpr double kMaxJumpOffsetSeconds = 0.05;
+
+// Length of the fade to silence where the audio next to a segment is missing
+constexpr SINT kMissingFadeFrames = 256;
+
+} // namespace
+
 EngineBufferScaleBungee::EngineBufferScaleBungee(ReadAheadManager* pReadAheadManager)
         : m_pReadAheadManager(pReadAheadManager),
           m_pStretcher(nullptr),
@@ -29,6 +66,10 @@ EngineBufferScaleBungee::EngineBufferScaleBungee(ReadAheadManager* pReadAheadMan
           m_outputChunkConsumed(0),
           m_lastReadFramesProcessed(0.0),
           m_outputSourceRate(0.0),
+          m_segments{},
+          m_segmentCount(0),
+          m_previousSegment(-1),
+          m_previousCentre(0.0),
           m_inputBufferFrames(0) {
     m_request.position = std::numeric_limits<double>::quiet_NaN();
     m_request.speed = 1.0;
@@ -57,6 +98,7 @@ void EngineBufferScaleBungee::onSignalChanged() {
     // Signal changes are prepared off-callback (constructor or worker). This is
     // the only path that replaces the configured stretcher.
     m_pStretcher.reset();
+    m_pJumpSearch.reset();
     m_channelStride = 0;
     m_grainPending = false;
 
@@ -66,6 +108,8 @@ void EngineBufferScaleBungee::onSignalChanged() {
             m_contiguousChannelBuffer =
                     mixxx::SampleBuffer(m_inputBufferFrames * channelCount);
             m_analysisBuffer =
+                    mixxx::SampleBuffer(m_inputBufferFrames * channelCount);
+            m_continuedBuffer =
                     mixxx::SampleBuffer(m_inputBufferFrames * channelCount);
             SampleUtil::clear(m_contiguousChannelBuffer.data(),
                     m_inputBufferFrames * channelCount);
@@ -90,6 +134,9 @@ void EngineBufferScaleBungee::onSignalChanged() {
 
     m_pStretcher = std::make_unique<Bungee::Stretcher<Bungee::Basic>>(
             sampleRates, channelCount, 0);
+    if (kJoinJumps) {
+        m_pJumpSearch = std::make_unique<LoopJumpSearch>();
+    }
 
     // Keep enough room for the largest grain plus an additional read-ahead chunk.
     m_inputBufferFrames = std::max<SINT>(
@@ -99,6 +146,7 @@ void EngineBufferScaleBungee::onSignalChanged() {
     m_channelStride = m_inputBufferFrames;
     m_contiguousChannelBuffer = mixxx::SampleBuffer(m_inputBufferFrames * channelCount);
     m_analysisBuffer = mixxx::SampleBuffer(m_inputBufferFrames * channelCount);
+    m_continuedBuffer = mixxx::SampleBuffer(m_inputBufferFrames * channelCount);
     SampleUtil::clear(m_contiguousChannelBuffer.data(),
             m_inputBufferFrames * channelCount);
     SampleUtil::clear(m_analysisBuffer.data(),
@@ -187,6 +235,203 @@ void EngineBufferScaleBungee::deinterleaveInput(
     }
 }
 
+// static
+bool EngineBufferScaleBungee::joinsJumps() {
+    return kJoinJumps;
+}
+
+SINT EngineBufferScaleBungee::readInput(
+        double signedEffectiveRate,
+        SINT numFrames,
+        SINT framePosition) {
+    const auto channelCount = getOutputSignal().getChannelCount();
+    const SINT numSamples = getOutputSignal().frames2samples(numFrames);
+    if (!kJoinJumps) {
+        return getOutputSignal().samples2frames(
+                m_pReadAheadManager->getNextSamples(signedEffectiveRate,
+                        m_interleavedReadBuffer.data(),
+                        numSamples,
+                        channelCount));
+    }
+
+    const SINT grainFrames = m_currentInputChunk.end - m_currentInputChunk.begin;
+    ReadAheadManager::UnfadedRead read;
+    const SINT framesRead = getOutputSignal().samples2frames(
+            m_pReadAheadManager->getNextSamplesUnfaded(signedEffectiveRate,
+                    m_interleavedReadBuffer.data(),
+                    numSamples,
+                    channelCount,
+                    grainFrames,
+                    kJumpContextGrains *
+                            std::max(grainFrames, LoopJumpSearch::kGrainFrames),
+                    &read));
+    // This jump is still from the previous loop
+    if (framesRead > 0) {
+        updateSegments(read, framePosition);
+    }
+    if (read.inLoop && read.loopEndFrame - read.loopStartFrame >= grainFrames) {
+        // In frames of the track, which can have another sample rate. The
+        // input up to the jump has to fit into the buffer together with half a
+        // grain, see ensureInputForCurrentChunk().
+        const SINT maxOffsetFrames = static_cast<SINT>(std::min(
+                kMaxJumpOffsetSeconds * m_dBaseRate *
+                        getOutputSignal().getSampleRate().toDouble(),
+                m_inputBufferFrames / 2.0));
+        m_pJumpSearch->setLoop(read.loopStartFrame,
+                read.loopEndFrame,
+                read.trackEndFrame,
+                maxOffsetFrames);
+    } else {
+        m_pJumpSearch->clear();
+    }
+    return framesRead;
+}
+
+void EngineBufferScaleBungee::updateSegments(
+        const ReadAheadManager::UnfadedRead& read, SINT framePosition) {
+    SINT lead = 0;
+    if (m_segmentCount > 0) {
+        Segment& last = m_segments[m_segmentCount - 1];
+        const SINT distance = framePosition - last.lastFrame;
+        const SINT expectedFrame =
+                last.lastTrackFrame + (m_bBackwards ? -distance : distance);
+        if (read.startFrame == expectedFrame) {
+            return; // no jump
+        }
+        if (read.crossFaded) {
+            last.lastFrame = framePosition;
+            last.lastTrackFrame = read.startFrame;
+            return;
+        }
+        lead = jumpLead(expectedFrame, read.startFrame, framePosition);
+        if (m_segmentCount == static_cast<int>(m_segments.size())) {
+            // This many jumps within a grain are not from a loop. Continue
+            // with the last one only.
+            --m_segmentCount;
+        }
+    }
+    m_segments[m_segmentCount++] = Segment{framePosition - lead,
+            framePosition,
+            read.startFrame,
+            framePosition,
+            read.startFrame};
+}
+
+SINT EngineBufferScaleBungee::jumpLead(
+        SINT fromTrackFrame, SINT toTrackFrame, SINT framePosition) const {
+    const auto offset = m_pJumpSearch->offsetFrames();
+    if (!offset || !m_pJumpSearch->isLoopJump(fromTrackFrame, toTrackFrame, m_bBackwards)) {
+        return 0;
+    }
+    const SINT lead = m_bBackwards ? -*offset : *offset;
+    // If a grain has already been past the best point, any other point is no
+    // better than the loop end
+    return framePosition - lead > m_previousCentre ? lead : 0;
+}
+
+int EngineBufferScaleBungee::segmentAt(double position) const {
+    int index = m_segmentCount - 1;
+    while (index > 0 && position < m_segments[index].firstCentre) {
+        --index;
+    }
+    return index;
+}
+
+void EngineBufferScaleBungee::discardSegmentsBefore(int index) {
+    if (index > 0) {
+        std::copy(m_segments.begin() + index,
+                m_segments.begin() + m_segmentCount,
+                m_segments.begin());
+        m_segmentCount -= index;
+        m_previousSegment -= index;
+    }
+}
+
+bool EngineBufferScaleBungee::needsAssembly(int segmentIndex) const {
+    if (segmentIndex < 0) {
+        return false;
+    }
+    // The first segment after a reset begins at 0. The frames before it are
+    // silent, like at the start of a track.
+    const SINT beginFrame = m_segments[segmentIndex].beginFrame;
+    return (beginFrame > 0 && beginFrame > m_currentInputChunk.begin) ||
+            (segmentIndex + 1 < m_segmentCount &&
+                    m_segments[segmentIndex + 1].beginFrame < m_currentInputChunk.end);
+}
+
+void EngineBufferScaleBungee::assembleGrain(int segmentIndex, CSAMPLE* pDest) {
+    const int channelCount = static_cast<int>(getOutputSignal().getChannelCount());
+    const Segment& segment = m_segments[segmentIndex];
+    const SINT begin = m_currentInputChunk.begin;
+    const SINT end = m_currentInputChunk.end;
+
+    // The part of the segment that is buffered
+    const SINT segmentEnd = segmentIndex + 1 < m_segmentCount
+            ? m_segments[segmentIndex + 1].beginFrame
+            : m_bufferedInputEndFrame;
+    const SINT bufferedBegin = std::clamp(
+            std::max(segment.beginFrame, m_bufferedInputBeginFrame), begin, end);
+    const SINT bufferedEnd = std::clamp(
+            std::min(segmentEnd, m_bufferedInputEndFrame), bufferedBegin, end);
+    for (int ch = 0; ch < channelCount; ++ch) {
+        std::copy_n(m_channelBufferPtrs[ch] + bufferedBegin - m_bufferedInputBeginFrame,
+                bufferedEnd - bufferedBegin,
+                pDest + ch * m_channelStride + bufferedBegin - begin);
+    }
+
+    // The parts before and behind it are read from the track
+    const auto readPart = [&](SINT partBegin, SINT partEnd, SINT frame, SINT trackFrame) {
+        bool missing = false;
+        for (SINT position = partBegin; position < partEnd;) {
+            const SINT frames = std::min(partEnd - position, kMaxGrainFrames);
+            const SINT distance = position - frame;
+            missing |= m_pReadAheadManager->readTrackFrames(
+                               trackFrame + (m_bBackwards ? -distance : distance),
+                               frames,
+                               m_bBackwards,
+                               m_interleavedReadBuffer.data(),
+                               getOutputSignal().getChannelCount()) ==
+                    CachingReader::ReadResult::UNAVAILABLE;
+            for (int ch = 0; ch < channelCount; ++ch) {
+                const CSAMPLE* pIn = m_interleavedReadBuffer.data() + ch;
+                CSAMPLE* pOut = pDest + ch * m_channelStride + position - begin;
+                for (SINT i = 0; i < frames; ++i) {
+                    pOut[i] = pIn[i * channelCount];
+                }
+            }
+            position += frames;
+        }
+        return missing;
+    };
+    bool missingBefore = false;
+    if (segment.beginFrame > 0) {
+        missingBefore = readPart(
+                begin, bufferedBegin, segment.beginFrame, segment.beginTrackFrame);
+    } else {
+        for (int ch = 0; ch < channelCount; ++ch) {
+            SampleUtil::clear(pDest + ch * m_channelStride, bufferedBegin - begin);
+        }
+    }
+    const bool missingBehind = readPart(
+            bufferedEnd, end, segment.lastFrame, segment.lastTrackFrame);
+
+    // Avoid a click from a step to silence
+    const SINT fadeFrames = std::min(bufferedEnd - bufferedBegin, kMissingFadeFrames);
+    for (int ch = 0; ch < channelCount; ++ch) {
+        CSAMPLE* pFirst = pDest + ch * m_channelStride + bufferedBegin - begin;
+        CSAMPLE* pLast = pDest + ch * m_channelStride + bufferedEnd - begin - 1;
+        for (SINT i = 0; i < fadeFrames; ++i) {
+            const CSAMPLE_GAIN gain = static_cast<CSAMPLE_GAIN>(i) / fadeFrames;
+            if (missingBefore) {
+                pFirst[i] *= gain;
+            }
+            if (missingBehind) {
+                pLast[-i] *= gain;
+            }
+        }
+    }
+}
+
 SINT EngineBufferScaleBungee::consumeReadAheadGap(
         double signedEffectiveRate,
         SINT framesToConsume) {
@@ -203,14 +448,10 @@ SINT EngineBufferScaleBungee::consumeReadAheadGap(
         const SINT framesRequested = std::min<SINT>(
                 framesToConsume - consumedFrames,
                 kMaxGrainFrames);
-        const SINT samplesRequested = getOutputSignal().frames2samples(framesRequested);
         ++m_readAttempts;
-        const SINT availableSamples = m_pReadAheadManager->getNextSamples(
-                signedEffectiveRate,
-                m_interleavedReadBuffer.data(),
-                samplesRequested,
-                getOutputSignal().getChannelCount());
-        const SINT availableFrames = getOutputSignal().samples2frames(availableSamples);
+        const SINT availableFrames = readInput(signedEffectiveRate,
+                framesRequested,
+                m_bufferedInputEndFrame + consumedFrames);
         if (availableFrames <= 0) {
             if (++m_zeroReadAttempts >= kZeroReadAttemptBudget) {
                 m_readUnavailable = true;
@@ -289,14 +530,9 @@ SINT EngineBufferScaleBungee::appendInputFrames(
         return 0;
     }
 
-    const SINT samplesRequested = getOutputSignal().frames2samples(framesRequested);
     ++m_readAttempts;
-    const SINT availableSamples = m_pReadAheadManager->getNextSamples(
-            signedEffectiveRate,
-            m_interleavedReadBuffer.data(),
-            samplesRequested,
-            getOutputSignal().getChannelCount());
-    const SINT availableFrames = getOutputSignal().samples2frames(availableSamples);
+    const SINT availableFrames = readInput(
+            signedEffectiveRate, framesRequested, m_bufferedInputEndFrame);
     if (availableFrames <= 0) {
         if (++m_zeroReadAttempts >= kZeroReadAttemptBudget) {
             m_readUnavailable = true;
@@ -318,8 +554,16 @@ SINT EngineBufferScaleBungee::ensureInputForCurrentChunk(double signedEffectiveR
         discardBufferedInputBefore(m_currentInputChunk.begin, signedEffectiveRate);
     }
 
-    while (m_bufferedInputEndFrame < m_currentInputChunk.end) {
-        const SINT missingFrames = m_currentInputChunk.end - m_bufferedInputEndFrame;
+    SINT endFrame = m_currentInputChunk.end;
+    if (m_pJumpSearch) {
+        // Read far enough to know about a jump that is made before the loop end
+        const SINT offset = m_pJumpSearch->offsetFrames().value_or(0);
+        endFrame = std::max(endFrame,
+                static_cast<SINT>(std::ceil(m_request.position)) + 1 +
+                        (m_bBackwards ? -offset : offset));
+    }
+    while (m_bufferedInputEndFrame < endFrame) {
+        const SINT missingFrames = endFrame - m_bufferedInputEndFrame;
         appendInputFrames(signedEffectiveRate, missingFrames);
         if (m_readUnavailable) {
             break;
@@ -442,6 +686,9 @@ SINT EngineBufferScaleBungee::processGrain(CSAMPLE* pOutputBuffer, SINT maxFrame
             m_currentInputChunk.end = 0;
             m_bufferedInputBeginFrame = 0;
             m_bufferedInputEndFrame = 0;
+            m_segmentCount = 0;
+            m_previousSegment = -1;
+            m_previousCentre = 0.0;
         } else {
             m_request.reset = false;
             if (util_isnan(m_request.position)) {
@@ -478,8 +725,8 @@ SINT EngineBufferScaleBungee::processGrain(CSAMPLE* pOutputBuffer, SINT maxFrame
     const SINT availableEnd = std::max(availableBegin,
             std::min(m_bufferedInputEndFrame,
                     static_cast<SINT>(m_currentInputChunk.end)));
-    const int muteHead = static_cast<int>(availableBegin - m_currentInputChunk.begin);
-    const int muteTail = static_cast<int>(m_currentInputChunk.end - availableEnd);
+    int muteHead = static_cast<int>(availableBegin - m_currentInputChunk.begin);
+    int muteTail = static_cast<int>(m_currentInputChunk.end - availableEnd);
     const SINT dataOffset = std::max<SINT>(0, availableBegin - m_bufferedInputBeginFrame);
 
     // Safety guard: dataOffset + grainSize must fit inside the per-channel
@@ -518,9 +765,37 @@ SINT EngineBufferScaleBungee::processGrain(CSAMPLE* pOutputBuffer, SINT maxFrame
         pAnalysisData = m_analysisBuffer.data();
     }
 
-    m_pStretcher->analyseGrain(pAnalysisData, m_channelStride, muteHead, muteTail);
+    const int segment = segmentAt(m_request.position);
+    const bool joinJump = m_previousSegment >= 0 && segment > m_previousSegment;
+    if (joinJump) {
+        assembleGrain(m_previousSegment, m_continuedBuffer.data());
+        m_pStretcher->analyseGrain(m_continuedBuffer.data(), m_channelStride);
+    }
+    if (needsAssembly(segment)) {
+        assembleGrain(segment, m_analysisBuffer.data());
+        pAnalysisData = m_analysisBuffer.data();
+        muteHead = 0;
+        muteTail = 0;
+    }
+    if (joinJump) {
+        spliceGrain(m_pStretcher.get(), pAnalysisData, m_channelStride, muteHead, muteTail);
+    } else {
+        m_pStretcher->analyseGrain(pAnalysisData, m_channelStride, muteHead, muteTail);
+    }
+    m_previousSegment = segment;
+    m_previousCentre = m_request.position;
+    discardSegmentsBefore(segment);
+
     m_pStretcher->synthesiseGrain(m_outputChunk);
     m_pStretcher->next(m_request);
+    if (m_pJumpSearch && !joinJump) {
+        for (int i = 0; i < kSearchStepsPerGrain; ++i) {
+            m_pJumpSearch->searchStep(m_pReadAheadManager,
+                    m_interleavedReadBuffer.data(),
+                    kMaxGrainFrames,
+                    getOutputSignal().getChannelCount());
+        }
+    }
     m_grainPending = false;
     m_request.speed = m_dBaseRate * m_dTempoRatio;
     const double pitchScale = fabs(m_dBaseRate * m_dPitchRatio);
@@ -696,6 +971,13 @@ void EngineBufferScaleBungee::clear() {
     m_currentInputChunk.end = 0;
     m_bufferedInputBeginFrame = 0;
     m_bufferedInputEndFrame = 0;
+    m_segmentCount = 0;
+    m_previousSegment = -1;
+    m_previousCentre = 0.0;
+    if (m_pJumpSearch) {
+        // The next samples may be from another track
+        m_pJumpSearch->clear();
+    }
 
     m_effectiveRate = m_dBaseRate * m_dTempoRatio;
 

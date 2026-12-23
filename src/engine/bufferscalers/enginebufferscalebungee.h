@@ -2,14 +2,16 @@
 
 #include <bungee/Bungee.h>
 
+#include <array>
 #include <memory>
 #include <vector>
 
 #include "engine/bufferscalers/enginebufferscale.h"
+#include "engine/bufferscalers/loopjumpsearch.h"
+#include "engine/readaheadmanager.h"
 #include "util/samplebuffer.h"
 
 class EngineBufferScaleBungeeBufferWindowTest;
-class ReadAheadManager;
 
 // Uses Bungee's low-level grain API to perform time-stretching and pitch-shifting.
 //
@@ -45,6 +47,29 @@ class ReadAheadManager;
 //        analyseGrain() always receives a valid buffer aligned to
 //        inputChunk.begin without out-of-bounds pointer arithmetic.
 //
+// ## Loops and jumps
+//
+//   With tools/scaler_quality/bungee-splice-grain.patch, Bungee has a function
+//   spliceGrain() that joins the audio before and after a jump. Without it,
+//   ReadAheadManager crossfades both sides, as for all other scalers.
+//
+//   Request positions keep increasing across a jump. m_segments holds the
+//   parts of the input between two jumps. A grain gets the audio of the segment
+//   its centre is in, and nothing else: assembleGrain() replaces the buffered
+//   frames of other segments with those that are next to the segment in the
+//   track. The first grain of a segment is passed to Bungee twice, continued
+//   from the previous segment and from the new one.
+//
+//   Loops shorter than a grain are still crossfaded by ReadAheadManager. Bungee
+//   needs a few grains to get back to the original sound after a jump.
+//   So are jumps at the start or end of the track, where one side is missing.
+//
+//   In a loop, LoopJumpSearch looks for the point near its end where the jump
+//   is heard the least. The jump is made there, in both directions of playback,
+//   once the search is complete. ReadAheadManager still wraps at the loop end,
+//   so the play position and everything that depends on it does not change.
+//   Only the audio is up to 50 ms ahead of or behind the jump of the position.
+//
 // ## Thread safety & stretcher lifetime
 //
 //   Not thread-safe; intended for single-threaded engine use only. A valid
@@ -71,6 +96,10 @@ class EngineBufferScaleBungee final : public EngineBufferScale {
 
     void clear() override;
 
+    // True if Bungee joins both sides of a loop or jump, false if
+    // ReadAheadManager crossfades them.
+    static bool joinsJumps();
+
   private:
     void onSignalChanged() override;
 
@@ -87,8 +116,45 @@ class EngineBufferScaleBungee final : public EngineBufferScale {
     // Discard buffered input that is no longer needed by future overlapping grains.
     void discardBufferedInputBefore(SINT framePosition, double signedEffectiveRate);
 
+    // Read up to numFrames frames from ReadAheadManager into
+    // m_interleavedReadBuffer. framePosition is the position of the first one
+    // in the input of Bungee, to keep track of jumps in m_segments.
+    SINT readInput(double signedEffectiveRate, SINT numFrames, SINT framePosition);
+
+    void updateSegments(const ReadAheadManager::UnfadedRead& read, SINT framePosition);
+
+    // A part of the input without a jump, except for crossfaded ones. Maps
+    // frames in the input of Bungee to frames in the track, at the first frame
+    // and at the first one after the last crossfaded jump. Grains belong to the
+    // segment if their centre is at firstCentre or behind it.
+    struct Segment {
+        SINT firstCentre;
+        SINT beginFrame;
+        SINT beginTrackFrame;
+        SINT lastFrame;
+        SINT lastTrackFrame;
+    };
+
+    // Index of the segment that a grain with this centre position belongs to
+    int segmentAt(double position) const;
+
+    // Forget all segments before the one with this index
+    void discardSegmentsBefore(int index);
+
+    // Whether the buffered window has frames of another segment in the range of
+    // the current grain.
+    bool needsAssembly(int segmentIndex) const;
+
+    // Write the audio of the current grain to pDest, as if the segment was
+    // never left. Audio that is missing in the cache is replaced with silence.
+    void assembleGrain(int segmentIndex, CSAMPLE* pDest);
+
     // Consume skipped source frames from ReadAheadManager without storing them.
     SINT consumeReadAheadGap(double signedEffectiveRate, SINT framesToConsume);
+
+    // By how many frames the audio jumps earlier (or later if negative) than the
+    // position, for a jump that is read at framePosition.
+    SINT jumpLead(SINT fromTrackFrame, SINT toTrackFrame, SINT framePosition) const;
 
     // Read more input from ReadAheadManager into the buffered planar window.
     SINT appendInputFrames(double signedEffectiveRate, SINT framesToRead);
@@ -119,8 +185,12 @@ class EngineBufferScaleBungee final : public EngineBufferScale {
     // Single contiguous buffer for all channels (Bungee's planar format).
     mixxx::SampleBuffer m_contiguousChannelBuffer;
 
-    // Preallocated planar staging buffer used when muteHead > 0.
+    // Preallocated planar staging buffer used when muteHead > 0 or when the
+    // grain is close to a jump.
     mixxx::SampleBuffer m_analysisBuffer;
+
+    // The same for the audio that would have followed without a jump.
+    mixxx::SampleBuffer m_continuedBuffer;
 
     // Interleaved read buffer from ReadAheadManager.
     mixxx::SampleBuffer m_interleavedReadBuffer;
@@ -156,6 +226,16 @@ class EngineBufferScaleBungee final : public EngineBufferScale {
     SINT m_outputChunkConsumed;
     double m_lastReadFramesProcessed;
     double m_outputSourceRate;
+
+    // The last segment is the one that is being read. m_previousSegment is the
+    // one of the previous grain, or -1.
+    std::array<Segment, 16> m_segments;
+    int m_segmentCount;
+    int m_previousSegment;
+    double m_previousCentre;
+
+    // Null if ReadAheadManager crossfades loops
+    std::unique_ptr<LoopJumpSearch> m_pJumpSearch;
 
     // Capacity of the buffered planar input window in frames.
     SINT m_inputBufferFrames;

@@ -1,5 +1,7 @@
 #include "engine/readaheadmanager.h"
 
+#include <algorithm>
+#include <cmath>
 #include <utility>
 
 #include "audio/frame.h"
@@ -18,6 +20,8 @@ ReadAheadManager::ReadAheadManager()
           m_pReader(nullptr),
           m_pCrossFadeBuffer(SampleUtil::alloc(MAX_BUFFER_LEN)),
           m_fadeOutSamples(0),
+          m_unfadedContextFrames(0),
+          m_jumpCrossFaded(false),
           m_cacheMissCount(0),
           m_cacheMissExpected(false) {
     // For testing only: ReadAheadManagerMock
@@ -33,6 +37,8 @@ ReadAheadManager::ReadAheadManager(CachingReader* pReader,
           m_pReader(pReader),
           m_pCrossFadeBuffer(SampleUtil::alloc(MAX_BUFFER_LEN)),
           m_fadeOutSamples(0),
+          m_unfadedContextFrames(0),
+          m_jumpCrossFaded(false),
           m_cacheMissCount(0),
           m_cacheMissExpected(false) {
     DEBUG_ASSERT(m_pLoopingControl != nullptr);
@@ -48,6 +54,77 @@ SINT ReadAheadManager::getNextSamples(double dRate,
         CSAMPLE* pOutput,
         SINT requested_samples,
         mixxx::audio::ChannelCount channelCount) {
+    m_unfadedContextFrames = 0;
+    return readNextSamples(dRate, pOutput, requested_samples, channelCount, 0);
+}
+
+SINT ReadAheadManager::getNextSamplesUnfaded(double dRate,
+        CSAMPLE* pOutput,
+        SINT requested_samples,
+        mixxx::audio::ChannelCount channelCount,
+        SINT grainFrames,
+        SINT contextFrames,
+        UnfadedRead* pRead) {
+    m_unfadedContextFrames = contextFrames;
+    pRead->crossFaded = m_jumpCrossFaded;
+    pRead->startFrame = SampleUtil::roundPlayPosToFrameStart(
+                                m_currentPosition, channelCount) /
+            channelCount;
+    const SINT samples = readNextSamples(dRate,
+            pOutput,
+            requested_samples,
+            channelCount,
+            math_max<SINT>(grainFrames, 1));
+
+    const auto loopStart = dRate < 0 ? m_nextTriggerPosition : m_nextTargetPosition;
+    const auto loopEnd = dRate < 0 ? m_nextTargetPosition : m_nextTriggerPosition;
+    pRead->inLoop = loopStart.isValid() && loopEnd.isValid() && loopStart < loopEnd;
+    if (pRead->inLoop) {
+        pRead->loopStartFrame = static_cast<SINT>(std::lround(loopStart.value()));
+        pRead->loopEndFrame = static_cast<SINT>(std::lround(loopEnd.value()));
+        const auto trackEnd = m_pLoopingControl->getTrackFrame();
+        if (trackEnd.isValid()) {
+            pRead->trackEndFrame = static_cast<SINT>(trackEnd.toLowerFrameBoundary().value());
+        }
+    }
+    return samples;
+}
+
+CachingReader::ReadResult ReadAheadManager::readTrackFrames(SINT startFrame,
+        SINT numFrames,
+        bool reverse,
+        CSAMPLE* pOutput,
+        mixxx::audio::ChannelCount channelCount) {
+    const SINT numSamples = numFrames * channelCount;
+    const auto result = m_pReader->read(
+            startFrame * channelCount, numSamples, reverse, pOutput, channelCount);
+    if (result == CachingReader::ReadResult::UNAVAILABLE) {
+        SampleUtil::clear(pOutput, numSamples);
+    }
+    return result;
+}
+
+bool ReadAheadManager::canJumpUnfaded(bool reverse, SINT grainFrames) const {
+    const double loopFrames = reverse
+            ? m_nextTargetPosition - m_nextTriggerPosition
+            : m_nextTriggerPosition - m_nextTargetPosition;
+    if (loopFrames > 0 && loopFrames < grainFrames) {
+        return false;
+    }
+    // Without audio on the other side of both ends, there is nothing to join
+    const auto firstPosition = std::min(m_nextTriggerPosition, m_nextTargetPosition);
+    const auto lastPosition = std::max(m_nextTriggerPosition, m_nextTargetPosition);
+    const auto trackEndPosition = m_pLoopingControl->getTrackFrame();
+    return firstPosition - mixxx::audio::kStartFramePos >= grainFrames / 2 &&
+            (!trackEndPosition.isValid() ||
+                    trackEndPosition - lastPosition >= grainFrames / 2);
+}
+
+SINT ReadAheadManager::readNextSamples(double dRate,
+        CSAMPLE* pOutput,
+        SINT requested_samples,
+        mixxx::audio::ChannelCount channelCount,
+        SINT unfadedGrainFrames) {
     // qDebug() << "getNextSamples:" << m_currentPosition << requested_samples;
 
     int modSamples = requested_samples % channelCount;
@@ -165,6 +242,7 @@ SINT ReadAheadManager::getNextSamples(double dRate,
         m_cacheMissExpected = false;
     }
 
+    m_nextTriggerPosition = triggerAhead ? triggerPosition : mixxx::audio::kInvalidFramePos;
     m_nextTargetPosition = triggerAhead ? targetPosition : mixxx::audio::kInvalidFramePos;
     double positionAfterSeek = target;
     if (triggerAhead && preseek_samples > 0) {
@@ -189,7 +267,10 @@ SINT ReadAheadManager::getNextSamples(double dRate,
     // target. This may take more than one read.
     const SINT fadeOffset = math_max<SINT>(
             preseek_samples - kCrossFadeFrames * channelCount, 0);
-    const SINT fadeInSamples = m_nextTargetPosition.isValid()
+    const bool crossFadeJump = m_nextTargetPosition.isValid() &&
+            !(unfadedGrainFrames > 0 &&
+                    canJumpUnfaded(in_reverse, unfadedGrainFrames));
+    const SINT fadeInSamples = crossFadeJump
             ? samples_from_reader - fadeOffset
             : 0;
     SINT fadeInStart = 0;
@@ -273,6 +354,8 @@ SINT ReadAheadManager::getNextSamples(double dRate,
         }
         // TODO probably also useful for hotcue_X_indicator in CueControl::updateIndicators()
 
+        m_jumpCrossFaded = fadeInSamples > 0;
+
         // Jump to other end of loop or track.
         m_currentPosition = positionAfterSeek;
 
@@ -331,6 +414,8 @@ void ReadAheadManager::notifySeek(double seekPosition) {
     m_cacheMissExpected = true;
     m_fadeIn = CrossFade{};
     m_fadeOutSamples = 0;
+    m_jumpCrossFaded = false;
+    m_nextTriggerPosition = mixxx::audio::kInvalidFramePos;
     m_nextTargetPosition = mixxx::audio::kInvalidFramePos;
     m_readAheadLog.clear();
 }
@@ -364,7 +449,16 @@ void ReadAheadManager::hintReader(double dRate,
         pHintList->append(current_position);
     }
 
-    if (m_nextTargetPosition.isValid()) {
+    if (m_nextTargetPosition.isValid() && m_unfadedContextFrames > 0) {
+        // The scaler reads on both sides of the trigger and of the target
+        for (const auto position : {m_nextTriggerPosition, m_nextTargetPosition}) {
+            const SINT frame = static_cast<SINT>(position.toLowerFrameBoundary().value());
+            pHintList->append(Hint{
+                    frame - m_unfadedContextFrames,
+                    2 * m_unfadedContextFrames,
+                    Hint::Type::LoopStartEnabled});
+        }
+    } else if (m_nextTargetPosition.isValid()) {
         // The samples for the crossfade are located before the target and may
         // be in a chunk that is not covered by the hints for the target itself.
         const SINT targetFrame = static_cast<SINT>(

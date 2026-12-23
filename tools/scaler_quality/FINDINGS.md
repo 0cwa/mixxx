@@ -90,3 +90,80 @@ and a 44.1 kHz engine, on loops that end 180 degrees out of phase:
 - Away from tempo 1.0 Rubber Band R3 smears the wrap itself. The clicks are
   gone there too, but opposite-phase dips last slightly longer than before
   (at tempo 1.4 the median is 5.3 instead of 4.0 ms).
+
+## Loops joined by Bungee
+
+With `bungee-splice-grain.patch`, Bungee joins the loop end and the loop start
+itself. 440 Hz sine, 44.1 kHz engine, callbacks of 1024 frames, loops of about
+250 ms that end 180 degrees out of phase. Median and worst of all wraps:
+
+| Tempo | dip (dB) | below -3 dB (ms) | click (dB) |
+| --- | --- | --- | --- |
+| 0.85 | -18.1/-20.2 -> 0.0/0.0 | 4.9/5.5 -> 0/0 | -41.8/-41.6 -> -76.3/-76.0 |
+| 1.0 | -19.9/-19.9 -> 0.0/0.0 | 3.8/3.8 -> 0/0 | -41.9/-41.8 -> -55.8/-55.8 |
+| 1.4 | -11.9/-15.2 -> -0.1/-0.1 | 7.1/9.5 -> 0/0 | -42.2/-42.1 -> -76.6/-76.3 |
+
+- The dips are the same at 48 and 96 kHz, and gone there as well.
+- Steady playback, transitions, and loops that are in phase or shorter than a
+  grain (93 ms) are bit-identical. So is everything in the other engines, and
+  in Bungee without the patch.
+- The play position is the same in all runs of `LoopChanges`.
+- A seek or a change of direction still has the crossfade of EngineBuffer. How
+  deep it dips depends on the phases, and can be deeper or less deep than
+  before.
+- At tempo 1.0, one-beat loops in three tracks match
+  `loop_jump_reference.cpp` with a difference below -130 dB.
+- The price at tempo 1.0: with the crossfade, Bungee returns the track as it
+  is, 5.8 ms before the wrap excepted. After a joined wrap the tones are
+  turned back to their original phases slowly, bass tones the slowest. The
+  waveform differs from the track by -8 to -15 dB in the first 50 ms. The
+  rest of the loop is at -17 to -32 dB, or -5 to -31 dB with the jump at the
+  point below.
+
+### Where to jump
+
+LoopJumpSearch moves the jump by up to 50 ms. A listener preferred that to a
+jump at the exact loop end. Level error within 40 ms of the jump, compared with
+the track, in 36 one-beat loops of three tracks (median/worst, dB):
+
+| Tempo | crossfade | exact loop end | chosen point | chosen steadier than exact |
+| --- | --- | --- | --- | --- |
+| 1.0 | 1.9/3.7 | 3.1/5.0 | 2.9/4.6 | 23 of 36 loops |
+| 0.92 | 3.7/4.7 | 3.6/4.8 | 3.6/5.2 | 16 of 36 loops |
+| 1.4 | 3.9/5.0 | 4.1/5.1 | 4.1/5.2 | 17 of 36 loops |
+
+- By this measure it helps a little at tempo 1.0 and not at other tempos. It
+  was only listened to at tempo 1.0.
+- The candidates were moved after these measurements, so that the loop end
+  itself is one of them. In 51 loops the chosen point changed by at most 107
+  frames (2.4 ms), less than the 128 frames between two candidates.
+- The level error does not explain why the crossfade is heard as worse. It
+  is short and close to the track everywhere else.
+- A step of the search takes 0.07 ms (99 % below 0.21 ms), a complete one 35
+  steps for loops longer than 200 ms.
+- A callback of 1024 frames takes 0.35 ms in the median, and 0.46 ms at a
+  wrap (worst 0.61 ms). The longest ones of all runs were 3 to 5 ms with and
+  without the patch, on a machine that was also busy with other work.
+
+### Preserving high-frequency transients and faster bass settling
+
+Two refinements in `bungee-splice-grain.patch` keep the same 23 ms overlap-add
+join and identical 440 Hz out-of-phase sine results while improving real music
+loops:
+
+- Above bin 180 (~2 kHz at Bungee's ~11 Hz bin spacing across all sample
+  rates), `Synthesis::splice()` only continues the phase of narrow tonal peaks
+  whose peak energy is at least 6x their edge valleys. Broadband drum and
+  cymbal transients keep `rotation = 0`.
+- `Synthesis::settle()` adds an ERB-scaled low-frequency glide floor (~1.8 Hz,
+  capped at ~32 cents for sub-bass) so bass phase returns within a single beat
+  instead of ~1.1 s at 100 Hz, and snaps upper-band rotations back to original
+  immediately on broadband onsets (energy jump > 2.5x above ~500 Hz).
+
+Measured on the 1-beat music loops at tempo 1.0 (before -> after):
+
+- Stasis (chosen jump point): loop body error -14.1 -> -20.2 dB.
+- The Chain (exact / chosen): loop body error -16.8 / -16.5 -> -20.5 / -20.1 dB;
+  high-frequency attack snap error (exact) -2.37 -> -1.64 dB.
+- Heartbeats (exact / chosen): loop body error -18.8 / -2.6 -> -21.1 / -6.1 dB;
+  high-frequency attack snap error (exact) -0.73 -> +0.04 dB.
