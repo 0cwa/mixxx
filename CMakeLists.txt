@@ -1494,6 +1494,7 @@ add_library(
   src/library/coverartutils.cpp
   src/library/dateformatbroadcaster.cpp
   src/library/dao/analysisdao.cpp
+  src/library/dao/trackstructuredao.cpp
   src/library/dao/autodjcratesdao.cpp
   src/library/dao/cuedao.cpp
   src/library/dao/directorydao.cpp
@@ -3135,6 +3136,8 @@ if(BUILD_TESTING)
     src/test/learningutilstest.cpp
     src/test/libraryscannertest.cpp
     src/test/librarytest.cpp
+    src/test/trackstructuredaotest.cpp
+    src/test/trackstructuremigrationtest.cpp
     src/test/looping_control_test.cpp
     src/test/main.cpp
     src/test/mathutiltest.cpp

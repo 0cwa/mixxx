@@ -1096,6 +1096,13 @@ bool TrackDAO::onPurgingTracks(
         }
     }
     {
+        FwdSqlQuery query(m_database, QString(
+                "DELETE FROM track_structure WHERE track_id in (%1)").arg(idListJoined));
+        if (query.hasError() || !query.execPrepared()) {
+            return false;
+        }
+    }
+    {
         // Remove Track from library table
         FwdSqlQuery query(m_database, QString(
                 "DELETE FROM library "
