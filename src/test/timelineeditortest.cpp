@@ -525,16 +525,82 @@ TEST_F(TimelineEditorTest, RemovingAnEdgeAtZeroProtectsOnlyItsOwnIntentAndInterv
     EXPECT_TRUE(editor.edit(4, restored));
 }
 
+TEST_F(TimelineEditorTest, SuggestionsStayPrivateAndReviewIsUndoableAcrossRescans) {
+    auto editor = open();
+    const auto original = editor.snapshot();
+    const auto rate = original->identity().rate.value();
+    auto edge = [](double at) {
+        return Timeline::Point{QUuid::createUuid(), FramePos(at), Timeline::Kind::SectionEdge, Timeline::Source::Generated, QStringLiteral("Breakdown")};
+    };
+    auto first = edge(2.0 * rate);
+    auto next = edge(3.0 * rate);
+    auto near = edge(2.1 * rate);
+    ASSERT_EQ(editor.preview({first, next})->points().size(), 2);
+    EXPECT_FALSE(editor.modified());
+    EXPECT_FALSE(editor.canUndo());
+    EXPECT_EQ(m_track->getMusicalTimeline(), original);
+    ASSERT_TRUE(editor.review(0, first, Editor::Decision::Accept));
+    EXPECT_FALSE(editor.review(0, next, Editor::Decision::Dismiss));
+    EXPECT_FALSE(editor.review(1, first, Editor::Decision::Dismiss));
+    EXPECT_FALSE(editor.review(1, near, Editor::Decision::Accept));
+    ASSERT_EQ(editor.snapshot()->points().size(), 1);
+    EXPECT_EQ(editor.snapshot()->points().front().source, Timeline::Source::Accepted);
+    ASSERT_TRUE(editor.review(1, next, Editor::Decision::Dismiss));
+    EXPECT_FALSE(editor.review(2, next, Editor::Decision::Accept));
+    EXPECT_EQ(editor.snapshot()->points().size(), 1);
+    EXPECT_EQ(editor.snapshot()->dismissals().size(), 1);
+    ASSERT_TRUE(editor.undo(2));
+    EXPECT_EQ(editor.preview({first, near, next})->points().size(), 2);
+    ASSERT_TRUE(editor.redo(3));
+    EXPECT_EQ(editor.preview({first, near, next})->points().size(), 1);
+    ASSERT_TRUE(editor.move(4, first.id, FramePos(1.0 * rate), QStringLiteral("New role")));
+    EXPECT_EQ(editor.preview({first, next})->points().size(), 1);
+    ASSERT_EQ(save(editor), Save::Saved);
+    reload();
+    auto fresh = open();
+    auto shifted = edge(3.1 * rate);
+    const auto repeated = fresh.preview({first, shifted, next});
+    ASSERT_TRUE(repeated);
+    ASSERT_EQ(repeated->points().size(), 1);
+    EXPECT_EQ(repeated->points().front().role, QStringLiteral("New role"));
+    EXPECT_EQ(repeated->points().front().source, Timeline::Source::Manual);
+    EXPECT_FALSE(fresh.modified());
+}
+
+TEST_F(TimelineEditorTest, SuggestionsCannotReplaceManualEdgesOrAlterPlayableCuts) {
+    auto editor = open();
+    auto cue = cut(10);
+    auto manual = cut(120);
+    manual.kind = Timeline::Kind::SectionEdge;
+    ASSERT_TRUE(editor.edit(0, cue));
+    ASSERT_TRUE(editor.edit(1, manual));
+    const auto before = editor.snapshot();
+    auto candidate = manual;
+    candidate.source = Timeline::Source::Generated;
+    candidate.frame = FramePos(500);
+    EXPECT_FALSE(editor.review(2, candidate, Editor::Decision::Accept));
+    candidate.id = QUuid::createUuid();
+    EXPECT_FALSE(editor.review(2, candidate, Editor::Decision::Dismiss));
+    EXPECT_FALSE(editor.review(2, cue, Editor::Decision::Accept));
+    EXPECT_FALSE(editor.review(2, manual, Editor::Decision::Accept));
+    EXPECT_EQ(editor.snapshot(), before);
+    ASSERT_EQ(editor.preview({candidate})->points().size(), 2);
+    EXPECT_EQ(editor.snapshot()->points().front(), cue);
+    EXPECT_EQ(editor.snapshot()->points().back(), manual);
+}
+
 TEST_F(TimelineEditorTest, SupersededAudioReadCannotPublishAndPeaksKeepTheSourceIdentity) {
     mixxx::TimelineReader reader;
     QEventLoop wait;
     bool stale = false;
     bool current = false;
-    reader.start(&wait, m_path, false, [&](auto) { stale = true; });
-    reader.start(&wait, m_path, true, [&](auto result) {
+    reader.start(&wait, m_path, mixxx::TimelineReader::Request::Phrases, [&](auto) { stale = true; });
+    reader.start(&wait, m_path, mixxx::TimelineReader::Request::Waveform, [&](auto result) {
         EXPECT_EQ(result.source, m_source);
         EXPECT_TRUE(result.source.isCurrent(m_path));
         EXPECT_FALSE(result.peaks.empty());
+        EXPECT_TRUE(result.boundaries.empty());
+        EXPECT_FALSE(result.meter);
         EXPECT_LE(result.peaks.size(), 16384u);
         EXPECT_TRUE(std::any_of(result.peaks.begin(),
                 result.peaks.end(),

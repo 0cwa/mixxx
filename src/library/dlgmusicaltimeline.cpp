@@ -344,7 +344,7 @@ void DlgMusicalTimeline::read(bool saving) {
     status(saving ? tr("Checking audio before saving…") : tr("Reading the waveform…"));
     m_reader.start(this,
             m_track->getLocation(),
-            !saving,
+            saving ? mixxx::TimelineReader::Request::Fingerprint : mixxx::TimelineReader::Request::Waveform,
             [this, saving](mixxx::TimelineReader::Result result) {
                 m_busy = false;
                 if (!m_manager) {

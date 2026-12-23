@@ -13,7 +13,7 @@ const PhraseModel& PhraseModel::embedded() {
         }
         const auto blob = file.readAll();
         if (QCryptographicHash::hash(blob, QCryptographicHash::Sha256).toHex() !=
-                QByteArrayLiteral("d58fa53f667453064d019edc25d51dbb698e7fe8d799b30ec2d5dbba52dd60d2")) {
+                QByteArrayLiteral("74ca6eed864cc5edf7eedaa313f35ffa4a3199aa79005bb0babd332b70b8db9c")) {
             return PhraseModel({});
         }
         return PhraseModel({reinterpret_cast<const unsigned char*>(blob.constData()),

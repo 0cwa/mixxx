@@ -5,6 +5,7 @@
 #include <optional>
 #include <vector>
 
+#include "analyzer/phrasemodel.h"
 #include "library/dao/trackstructuredao.h"
 
 class TrackDAO;
@@ -15,7 +16,8 @@ class TimelineSource final {
   public:
     static TimelineSource read(const QString& path,
             std::vector<float>* pPeaks = nullptr,
-            const std::atomic_bool* pCancel = nullptr);
+            const std::atomic_bool* pCancel = nullptr,
+            std::vector<PhraseModel::Output>* pScores = nullptr);
     bool isCurrent(const QString& path) const;
     bool operator==(const TimelineSource&) const = default;
     qint64 summaryStart() const {
@@ -63,6 +65,10 @@ class TimelineEditor final {
         return m_draft && m_source == source;
     }
 
+    enum class Decision { Accept,
+        Dismiss };
+    Snapshot preview(const std::vector<MusicalTimeline::Point>& points) const;
+    bool review(uint64_t revision, MusicalTimeline::Point proposal, Decision decision);
     bool edit(uint64_t revision, MusicalTimeline::Point point);
     bool dismiss(uint64_t revision, const MusicalTimeline::Dismissal& decision);
     bool setMeter(uint64_t revision, std::vector<MusicalTimeline::MeterSection> sections);

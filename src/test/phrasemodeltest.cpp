@@ -86,6 +86,12 @@ TEST(PhraseModelTest, BundledModelChecksFormatAndUsesBothSidesOfEachMoment) {
     inputs[80].fill(0.5f);
     const auto changed = model.predict(inputs);
     ASSERT_EQ(changed.size(), inputs.size());
+    constexpr PhraseModel::Output kReference{
+            -11.481105f, -8.276179f, 2.437791f, -2.094121f, -2.281091f,
+            -1.715455f, 3.928622f, -1.883350f, -2.357121f, 0.245862f};
+    for (size_t i = 0; i < kReference.size(); ++i) {
+        EXPECT_NEAR(changed[80][i], kReference[i], 0.0001f);
+    }
     EXPECT_EQ(initial[0], changed[0]);
     EXPECT_NE(initial[79], changed[79]);
     EXPECT_NE(initial[81], changed[81]);
