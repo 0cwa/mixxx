@@ -1,0 +1,44 @@
+#pragma once
+
+#include <QSqlDatabase>
+#include <QString>
+
+#include "library/rekordbox/rekordboxlibrary.h"
+#include "track/track_decl.h"
+
+class TreeItem;
+
+namespace mixxx {
+namespace rekordbox {
+
+const QString kLibraryTable = QStringLiteral("rekordbox_library");
+const QString kPlaylistsTable = QStringLiteral("rekordbox_playlists");
+const QString kPlaylistTracksTable = QStringLiteral("rekordbox_playlist_tracks");
+
+/// Drops and creates the temporary tables that back the track models.
+bool recreateTables(const QSqlDatabase& database);
+void dropTables(const QSqlDatabase& database);
+
+/// Stores the library in the temporary tables, together with a playlist named
+/// rootPath that contains all tracks. The folders and playlists are appended
+/// to pRootItem, each with the name of its playlist as the first element and
+/// playlistMarker as the second element of its data.
+bool importLibrary(const QSqlDatabase& database,
+        const Library& library,
+        const QString& rootPath,
+        const QString& playlistMarker,
+        TreeItem* pRootItem);
+
+/// Removes everything stored by importLibrary() with the same rootPath.
+void clearLibrary(const QSqlDatabase& database, const QString& rootPath);
+
+/// Applies the beat grid and the cues to a track. timingOffsetMillis accounts
+/// for the different decoder delays of rekordbox and Mixxx.
+///
+/// The first memory cue becomes the main cue. The others are stored in the
+/// hot cue slots after the last one used by rekordbox, because Mixxx doesn't
+/// have memory cues.
+void applyAnalysis(::Track* pTrack, const Analysis& analysis, double timingOffsetMillis);
+
+} // namespace rekordbox
+} // namespace mixxx
