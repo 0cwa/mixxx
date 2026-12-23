@@ -789,6 +789,32 @@ ControlPickerMenu::ControlPickerMenu(QWidget* pParent)
     addDeckControl("loop_double", tr("Loop Double"), tr("Double the loop length"), pLoopMenu);
 
     // Beat Jump / Loop Move
+    QMenu* pTimelineMenu = addSubmenu(tr("Musical Timeline"));
+    addDeckControl("phrase_select_prev",
+            tr("Select Previous Section"),
+            tr("Select the previous prepared section without moving playback."),
+            pTimelineMenu);
+    addDeckControl("phrase_select_next",
+            tr("Select Next Section"),
+            tr("Select the next prepared section without moving playback."),
+            pTimelineMenu);
+    addDeckControl("phrase_selected",
+            tr("Selected Section"),
+            tr("Number of the selected section, or zero when no section is selected."),
+            pTimelineMenu);
+    addDeckControl("phrase_valid",
+            tr("Sections Available"),
+            tr("A visible timeline contains prepared sections."),
+            pTimelineMenu);
+    addDeckControl("bar_phase_valid",
+            tr("Bar Position Known"),
+            tr("The playback position is within a numbered bar."),
+            pTimelineMenu);
+    addDeckControl("bar_number",
+            tr("Current Bar"),
+            tr("Number of the current bar, or zero for an unknown position or pickup."),
+            pTimelineMenu);
+
     QMenu* pBeatJumpMenu = addSubmenu(tr("Beat Jump / Loop Move"));
     QString beatJumpForwardTitle = tr("Jump / Move Loop Forward %1 Beats");
     QString beatJumpBackwardTitle = tr("Jump / Move Loop Backward %1 Beats");

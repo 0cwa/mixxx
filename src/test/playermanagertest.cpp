@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <QFile>
 #include <QSignalSpy>
 #include <QTest>
 #include <gsl/pointers>
@@ -12,6 +13,8 @@
 #include "engine/enginemixer.h"
 #include "library/coverartcache.h"
 #include "library/library.h"
+#include "library/timelineeditor.h"
+#include "library/trackcollection.h"
 #include "library/trackcollectionmanager.h"
 #include "mixer/basetrackplayer.h"
 #include "mixer/deck.h"
@@ -140,6 +143,176 @@ class PlayerManagerTest : public MixxxDbTest, SoundSourceProviderRegistration {
     std::shared_ptr<RecordingManager> m_pRecordingManager;
     std::shared_ptr<Library> m_pLibrary;
 };
+
+TEST_F(PlayerManagerTest, TimelineSelectionIsDeckLocalAndNeverSeeksOrPlays) {
+    using Frame = mixxx::audio::FramePos;
+    using Timeline = mixxx::MusicalTimeline;
+    auto* deck = m_pPlayerManager->getDeck(0);
+    auto* other = m_pPlayerManager->getDeck(1);
+    const auto path = getTestDataDir().filePath(QStringLiteral("prepared.wav"));
+    ASSERT_TRUE(QFile::copy(getTestDir().filePath(QStringLiteral("sine-30.wav")), path));
+    auto track = getOrAddTrackByLocation(path);
+    ASSERT_TRUE(track && track->getId().isValid());
+    ASSERT_TRUE(track->trySetBeats(mixxx::Beats::fromConstTempo(
+            track->getSampleRate(), Frame(0), mixxx::Bpm(120))));
+    track->setBpmLocked(true);
+    track->setMainCuePosition(Frame(0));
+    auto& dao = m_pTrackCollectionManager->internalCollection()->getTrackDAO();
+    auto source = mixxx::TimelineSource::read(path);
+    auto editor = dao.openTimeline(track.get(), source);
+    ASSERT_TRUE(editor.snapshot());
+    const auto end = editor.snapshot()->identity().end;
+    const auto first = QUuid::createUuid();
+    const auto second = QUuid::createUuid();
+    ASSERT_TRUE(editor.setMeter(0, {{Frame(0), 4, 4, {1, 1, 1, 1}}}));
+    ASSERT_TRUE(editor.edit(1, {first, end * 0.25, Timeline::Kind::SectionEdge,
+                                      Timeline::Source::Manual, "Groove"}));
+    ASSERT_TRUE(editor.edit(2, {second, end * 0.5, Timeline::Kind::SectionEdge,
+                                      Timeline::Source::Manual, "Groove"}));
+    ASSERT_TRUE(editor.edit(3, {QUuid::createUuid(), end * 0.375, Timeline::Kind::PlayableCut,
+                                      Timeline::Source::Manual, {}}));
+    ASSERT_EQ(m_pTrackCollectionManager->saveTrack(track, &editor),
+            TrackCollectionManager::SaveTrackResult::Saved);
+    const auto get = [deck](const QString& name) { return ControlObject::get(ConfigKey(deck->getGroup(), name)); };
+    const auto set = [deck](const QString& name, double value) {
+        ControlObject::set(ConfigKey(deck->getGroup(), name), value);
+    };
+    deck->slotLoadTrack(track,
+#ifdef __STEM__
+            mixxx::StemChannelSelection(),
+#endif
+            false);
+    m_pEngine->process(1024);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return deck->getEngineDeck()->getEngineBuffer()->isTrackLoaded(); }, 5000));
+    EXPECT_EQ(get("timeline_visible"), 0);
+    EXPECT_EQ(get("phrase_valid"), 0);
+    ASSERT_TRUE(dao.setTimelineVisible({track->getId()}, true));
+    ASSERT_TRUE(QTest::qWaitFor([&] { return get("timeline_visible") == 1; }, 5000));
+    EXPECT_EQ(get("timeline_track_id"), track->getId().toVariant().toDouble());
+    EXPECT_EQ(get("phrase_count"), 2);
+    EXPECT_EQ(get("phrase_valid"), 1);
+    EXPECT_EQ(get("phrase_selected"), 0);
+    for (int i = 0; i < 32; ++i) {
+        m_pEngine->process(1024);
+    }
+    EXPECT_NEAR(get("playposition"), 0.0, 0.00001);
+    EXPECT_EQ(get("bar_phase_valid"), 1);
+    EXPECT_EQ(get("bar_number"), 1);
+    set("playposition", 0.25);
+    for (int i = 0; i < 32; ++i) {
+        m_pEngine->process(1024);
+    }
+    EXPECT_NEAR(get("playposition"), 0.25, 0.00001);
+    EXPECT_EQ(get("bar_number"), 4);
+    EXPECT_EQ(ControlObject::get(ConfigKey(other->getGroup(), "timeline_visible")), 0);
+    const auto play = get("play");
+    const auto position = get("playposition");
+    auto* playControl = ControlObject::getControl(deck->getGroup(), "play");
+    auto* positionControl = ControlObject::getControl(deck->getGroup(), "playposition");
+    QSignalSpy played(playControl, &ControlObject::valueChanged);
+    QSignalSpy moved(positionControl, &ControlObject::valueChanged);
+    set("phrase_select_next", 1);
+    set("phrase_select_next", 0.5);
+    EXPECT_EQ(get("phrase_selected"), 1);
+    EXPECT_DOUBLE_EQ(get("phrase_selected_position"), 0.25);
+    set("phrase_select_next", 0);
+    set("phrase_select_next", 1);
+    set("phrase_select_next", 0);
+    EXPECT_EQ(get("phrase_selected"), 2);
+    EXPECT_DOUBLE_EQ(get("phrase_selected_position"), 0.5);
+    set("phrase_select_next", 1);
+    set("phrase_select_next", 0);
+    EXPECT_EQ(get("phrase_selected"), 2);
+    set("phrase_select_prev", 1);
+    set("phrase_select_prev", 0);
+    EXPECT_EQ(get("phrase_selected"), 1);
+    EXPECT_EQ(get("play"), play);
+    EXPECT_EQ(get("playposition"), position);
+    EXPECT_TRUE(played.isEmpty());
+    EXPECT_TRUE(moved.isEmpty());
+    EXPECT_EQ(track->getMainCuePosition(), Frame(0));
+
+    auto current = dao.openTimeline(track.get(), source);
+    ASSERT_TRUE(current.snapshot());
+    ASSERT_TRUE(current.move(4, first, end * 0.125, "Groove"));
+    ASSERT_EQ(m_pTrackCollectionManager->saveTrack(track, &current),
+            TrackCollectionManager::SaveTrackResult::Saved);
+    EXPECT_EQ(get("phrase_selected"), 1);
+    EXPECT_DOUBLE_EQ(get("phrase_selected_position"), 0.125);
+    ASSERT_TRUE(current.remove(5, first));
+    ASSERT_EQ(m_pTrackCollectionManager->saveTrack(track, &current),
+            TrackCollectionManager::SaveTrackResult::Saved);
+    EXPECT_EQ(get("phrase_count"), 1);
+    EXPECT_EQ(get("phrase_selected"), 0);
+    EXPECT_EQ(get("phrase_selected_position"), 0);
+    set("phrase_select_prev", 1);
+    set("phrase_select_prev", 0);
+    EXPECT_EQ(get("phrase_selected"), 1);
+    EXPECT_DOUBLE_EQ(get("phrase_selected_position"), 0.5);
+    set("phrase_selected", 20);
+    set("bar_number", 100);
+    EXPECT_EQ(get("phrase_selected"), 1);
+    EXPECT_EQ(get("bar_number"), 4);
+    EXPECT_TRUE(played.isEmpty());
+    EXPECT_TRUE(moved.isEmpty());
+    ASSERT_TRUE(dao.setTimelineVisible({track->getId()}, false));
+    EXPECT_EQ(get("timeline_visible"), 0);
+    EXPECT_EQ(get("timeline_track_id"), 0);
+    EXPECT_EQ(get("phrase_count"), 0);
+    EXPECT_EQ(get("phrase_selected"), 0);
+    EXPECT_EQ(get("phrase_selected_position"), 0);
+    EXPECT_EQ(get("bar_phase_valid"), 0);
+    EXPECT_EQ(get("bar_number"), 0);
+    ASSERT_TRUE(dao.setTimelineVisible({track->getId()}, true));
+    ASSERT_TRUE(dao.setTimelineVisible({track->getId()}, false));
+    QTest::qWait(100);
+    EXPECT_EQ(get("timeline_visible"), 0);
+    EXPECT_EQ(get("phrase_valid"), 0);
+}
+
+TEST_F(PlayerManagerTest, RapidReplacementAndEjectCannotPublishAnOldTimeline) {
+    auto* deck = m_pPlayerManager->getDeck(0);
+    auto& dao = m_pTrackCollectionManager->internalCollection()->getTrackDAO();
+    auto prepared = getOrAddTrackByLocation(getTestDir().filePath(QStringLiteral("sine-30.wav")));
+    auto other = getOrAddTrackByLocation(getTestDir().filePath(kTrackLocationTest1));
+    ASSERT_TRUE(prepared && other);
+    ASSERT_TRUE(dao.setTimelineVisible({prepared->getId()}, true));
+    const auto visible = [deck] {
+        return ControlObject::get(ConfigKey(deck->getGroup(), "timeline_visible")) > 0;
+    };
+    auto load = [&](const TrackPointer& track) {
+        QSignalSpy loaded(deck, &BaseTrackPlayer::newTrackLoaded);
+        deck->slotLoadTrack(track,
+#ifdef __STEM__
+                mixxx::StemChannelSelection(),
+#endif
+                false);
+        m_pEngine->process(1024);
+        ASSERT_TRUE(!loaded.isEmpty() || loaded.wait(5000));
+        for (int i = 0; i < 8; ++i) {
+            QTest::qWait(5);
+            m_pEngine->process(1024);
+        }
+    };
+    ASSERT_NO_FATAL_FAILURE(load(prepared));
+    ASSERT_TRUE(QTest::qWaitFor(visible, 5000));
+    ASSERT_NO_FATAL_FAILURE(load(other));
+    EXPECT_FALSE(visible());
+    ASSERT_TRUE(QTest::qWaitFor([&] { return deck->getLoadedTrack() == other; }, 5000));
+    EXPECT_FALSE(visible());
+    ASSERT_NO_FATAL_FAILURE(load(prepared));
+    ASSERT_TRUE(QTest::qWaitFor(visible, 5000));
+    QTest::qWait(kUnreplaceDelay + 1);
+    m_pEngine->process(1024);
+    deck->slotEjectTrack(1.0);
+    ASSERT_TRUE(QTest::qWaitFor([&] {
+        m_pEngine->process(1024);
+        return !deck->getLoadedTrack();
+    }, 5000));
+    EXPECT_FALSE(visible());
+    EXPECT_EQ(ControlObject::get(ConfigKey(deck->getGroup(), "phrase_selected")), 0);
+    EXPECT_EQ(ControlObject::get(ConfigKey(deck->getGroup(), "bar_phase_valid")), 0);
+}
 
 TEST_F(PlayerManagerTest, EjectAfterPrefetchDiscardsPendingChunks) {
     auto* deck = m_pPlayerManager->getDeck(0);

@@ -9,6 +9,7 @@
 #include "engine/channels/enginedeck.h"
 #include "engine/enginemixer.h"
 #include "library/library.h"
+#include "library/trackcollection.h"
 #include "library/trackcollectionmanager.h"
 #include "mixer/auxiliary.h"
 #include "mixer/deck.h"
@@ -16,6 +17,7 @@
 #include "mixer/previewdeck.h"
 #include "mixer/sampler.h"
 #include "mixer/samplerbank.h"
+#include "mixer/timelinedeck.h"
 #include "moc_playermanager.cpp"
 #include "preferences/dialog/dlgprefdeck.h"
 #include "soundio/soundmanager.h"
@@ -183,6 +185,7 @@ void PlayerManager::bindToLibrary(Library* pLibrary) {
     // analyzed.
     foreach(Deck* pDeck, m_decks) {
         connect(pDeck, &BaseTrackPlayer::newTrackLoaded, this, &PlayerManager::slotAnalyzeTrack);
+        new mixxx::TimelineDeck(pDeck, &pLibrary->trackCollectionManager()->internalCollection()->getTrackDAO());
     }
 
     // Connect the player to the analyzer queue so that loaded tracks are
@@ -358,6 +361,7 @@ void PlayerManager::addDeckInner() {
             &PlayerManager::slotSaveEjectedTrack);
 
     if (m_pTrackAnalysisScheduler) {
+        new mixxx::TimelineDeck(pDeck, &m_pLibrary->trackCollectionManager()->internalCollection()->getTrackDAO());
         connect(pDeck,
                 &BaseTrackPlayer::newTrackLoaded,
                 this,
