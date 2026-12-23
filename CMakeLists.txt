@@ -1261,6 +1261,9 @@ add_library(
   STATIC
   EXCLUDE_FROM_ALL
   src/analyzer/analyzerbeats.cpp
+  src/analyzer/phrasefeatures.cpp
+  src/analyzer/phrasemodel.cpp
+  src/analyzer/phrasesource.cpp
   src/analyzer/analyzerebur128.cpp
   src/analyzer/analyzergain.cpp
   src/analyzer/analyzerkey.cpp
@@ -3078,6 +3081,7 @@ if(BUILD_TESTING)
     src/test/analyserwaveformtest.cpp
     src/test/analyzerkey_test.cpp
     src/test/analyzersilence_test.cpp
+    src/test/phrasemodeltest.cpp
     src/test/audiotaperpot_test.cpp
     src/test/autodjprocessor_test.cpp
     src/test/basetrackcache_test.cpp
@@ -3335,6 +3339,14 @@ endif() # BUILD_TESTING
 # library. Doing this would require initialization using Q_INIT_RESOURCE()
 # calls that are not present at the moment. Further information can be found
 # at: https://doc.qt.io/qt5/resources.html#using-resources-in-a-library
+option(EMBED_PHRASE_MODEL "Bundle the offline phrase analysis model" ON)
+if(EMBED_PHRASE_MODEL)
+  target_sources(mixxx PRIVATE res/phrase.qrc)
+  if(BUILD_TESTING)
+    target_sources(mixxx-test PRIVATE res/phrase.qrc)
+    set_source_files_properties(src/test/phrasemodeltest.cpp PROPERTIES COMPILE_DEFINITIONS EMBED_PHRASE_MODEL)
+  endif()
+endif()
 target_sources(mixxx PRIVATE res/mixxx.qrc)
 set_target_properties(mixxx PROPERTIES AUTORCC ON)
 if(BUILD_TESTING)
