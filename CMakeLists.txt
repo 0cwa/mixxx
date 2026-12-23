@@ -1820,6 +1820,7 @@ add_library(
   src/waveform/visualplayposition.cpp
   src/waveform/visualsmanager.cpp
   src/waveform/vsyncthread.cpp
+  src/waveform/timelinelayout.cpp
   src/waveform/waveform.cpp
   src/waveform/waveformfactory.cpp
   src/waveform/waveformmarklabel.cpp
@@ -3141,6 +3142,7 @@ if(BUILD_TESTING)
     src/test/trackstructuremigrationtest.cpp
     src/test/tracktransactiontest.cpp
     src/test/timelineeditortest.cpp
+    src/test/timelinelayouttest.cpp
     src/test/looping_control_test.cpp
     src/test/main.cpp
     src/test/mathutiltest.cpp

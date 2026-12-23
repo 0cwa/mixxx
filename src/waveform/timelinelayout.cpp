@@ -1,0 +1,103 @@
+#include "waveform/timelinelayout.h"
+
+#include <QPainter>
+#include <algorithm>
+#include <utility>
+
+namespace mixxx {
+
+TimelineLayout::TimelineLayout(Snapshot snapshot, const BeatsPointer& grid)
+        : timeline(std::move(snapshot)) {
+    if (!timeline) {
+        return;
+    }
+    const auto& identity = timeline->identity();
+    if (grid && grid->getSampleRate() == identity.rate) {
+        constexpr size_t kMaxPulses = 1000000;
+        auto beat = grid->iteratorFrom(audio::kStartFramePos);
+        for (; beat != grid->cend() && beat->isValid() && *beat <= identity.end; ++beat) {
+            if (pulses.size() >= kMaxPulses || (!pulses.empty() && pulses.back() >= *beat)) {
+                pulses.clear();
+                break;
+            }
+            if (*beat >= audio::kStartFramePos) {
+                pulses.push_back(*beat);
+            }
+        }
+    }
+    bars = timeline->bars(pulses);
+}
+
+TimelineLayout::Frame TimelineLayout::snap(Frame position, Snap mode) const {
+    if (!timeline || !position.isValid() ||
+            position < audio::kStartFramePos || position >= timeline->identity().end) {
+        return {};
+    }
+    if (mode == Snap::Free) {
+        return position;
+    }
+    Frame closest;
+    auto consider = [&](Frame frame) {
+        if (frame < timeline->identity().end &&
+                (!closest.isValid() || std::abs(frame - position) < std::abs(closest - position))) {
+            closest = frame;
+        }
+    };
+    if (mode == Snap::Beat) {
+        const auto next = std::lower_bound(pulses.begin(), pulses.end(), position);
+        if (next != pulses.begin()) {
+            consider(*std::prev(next));
+        }
+        if (next != pulses.end()) {
+            consider(*next);
+        }
+    } else {
+        for (const auto& bar : bars) {
+            if (bar.number != 0) {
+                consider(bar.start);
+            }
+        }
+    }
+    return closest;
+}
+
+void TimelineLayout::paintOverview(QPainter* painter, QSizeF extent, Qt::Orientation orientation) const {
+    if (!timeline || extent.isEmpty()) {
+        return;
+    }
+    painter->save();
+    if (orientation == Qt::Vertical) {
+        painter->setTransform(QTransform(0, 1, 1, 0, 0, 0), true);
+        extent.transpose();
+    }
+    const auto last = std::max(0.0, extent.width() - 1);
+    const auto scale = last / timeline->identity().end.value();
+    const auto height = extent.height();
+    auto tick = [&](double x, double top, double bottom, QColor color, double width) {
+        x = std::clamp(x, 0.0, std::max(0.0, extent.width() - width));
+        painter->fillRect(QRectF(x, top, width, bottom - top), color);
+    };
+    double previous = -8;
+    for (const auto& bar : bars) {
+        if (!bar.number) {
+            continue;
+        }
+        const auto x = bar.start.value() * scale;
+        if (bar.number == 1 || x >= previous + 4) {
+            tick(x, height * 0.80, height, QColor(117, 219, 212, 210), bar.number == 1 ? 2 : 1);
+            previous = x;
+        }
+    }
+    for (const auto& point : timeline->points()) {
+        const auto x = point.frame.value() * scale;
+        const auto alpha = point.source == MusicalTimeline::Source::Generated ? 130 : 240;
+        if (point.kind == MusicalTimeline::Kind::SectionEdge) {
+            tick(x, height * 0.52, height, QColor(114, 198, 250, alpha), 2);
+        } else {
+            tick(x, 0, height * 0.34, QColor(255, 192, 84, alpha), 2);
+        }
+    }
+    painter->restore();
+}
+
+} // namespace mixxx
