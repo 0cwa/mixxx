@@ -20,7 +20,10 @@ struct TimelineLayout final {
     TimelineLayout() = default;
     TimelineLayout(Snapshot snapshot, const BeatsPointer& grid);
     Frame snap(Frame position, Snap mode) const;
-    void paintOverview(QPainter* painter, QSizeF extent, Qt::Orientation orientation) const;
+    void paintOverview(QPainter* painter,
+            QSizeF extent,
+            Qt::Orientation orientation,
+            int selected = 0) const;
 
     Snapshot timeline;
     std::vector<Frame> pulses;

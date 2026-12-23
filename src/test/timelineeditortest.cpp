@@ -1,5 +1,7 @@
 #include <QEventLoop>
 #include <QFile>
+#include <QImage>
+#include <QPainter>
 #include <QThread>
 #include <QTimer>
 #include <QJsonDocument>
@@ -18,6 +20,7 @@
 #include "library/timelinereader.h"
 #include "test/librarytest.h"
 #include "track/track.h"
+#include "waveform/timelineoverview.h"
 
 namespace {
 
@@ -541,6 +544,55 @@ TEST_F(TimelineEditorTest, SupersededAudioReadCannotPublishAndPeaksKeepTheSource
     std::vector<float> peaks;
     EXPECT_FALSE(Source::read(m_path, &peaks, &cancelled).isCurrent(m_path));
     EXPECT_TRUE(peaks.empty());
+}
+
+TEST_F(TimelineEditorTest, OverviewRejectsOtherDeckDataAndUpdatesOnPublication) {
+    const QString group("[TimelineTest]");
+    ControlObject visible(ConfigKey(group, "timeline_visible"));
+    ControlObject id(ConfigKey(group, "timeline_track_id"));
+    ControlObject selected(ConfigKey(group, "phrase_selected"));
+    auto editor = open();
+    const auto end = editor.snapshot()->identity().end;
+    const auto edge = QUuid::createUuid();
+    ASSERT_TRUE(editor.edit(0, {edge, end * 0.25, Timeline::Kind::SectionEdge,
+                                      Timeline::Source::Manual, "Drop"}));
+    ASSERT_EQ(save(editor), Save::Saved);
+    int paints = 0;
+    mixxx::TimelineOverview view;
+    view.setGroup(group, [&] { ++paints; });
+    view.setTrack(m_track);
+    auto render = [&view] {
+        QImage canvas(401, 64, QImage::Format_ARGB32);
+        canvas.fill(Qt::transparent);
+        QPainter painter(&canvas);
+        view.paint(&painter, canvas.size(), Qt::Horizontal);
+        painter.end();
+        return canvas;
+    };
+    EXPECT_EQ(render().pixelColor(100, 40).alpha(), 0);
+    visible.set(1);
+    EXPECT_EQ(render().pixelColor(100, 40).alpha(), 0);
+    id.set(m_track->getId().toVariant().toDouble());
+    EXPECT_GT(render().pixelColor(100, 40).blue(), 220);
+    selected.set(1);
+    EXPECT_EQ(render().pixelColor(100, 40), QColor(Qt::white));
+    ASSERT_TRUE(editor.move(1, edge, end * 0.5, "Drop"));
+    EXPECT_EQ(render().pixelColor(100, 40), QColor(Qt::white));
+    ASSERT_EQ(save(editor), Save::Saved);
+    EXPECT_EQ(render().pixelColor(100, 40).alpha(), 0);
+    EXPECT_EQ(render().pixelColor(200, 40), QColor(Qt::white));
+    id.set(0);
+    EXPECT_EQ(render().pixelColor(200, 40).alpha(), 0);
+    id.set(m_track->getId().toVariant().toDouble());
+    visible.set(0);
+    EXPECT_EQ(render().pixelColor(200, 40).alpha(), 0);
+    visible.set(1);
+    view.setTrack({});
+    EXPECT_EQ(render().pixelColor(200, 40).alpha(), 0);
+    const auto prior = paints;
+    selected.set(0);
+    EXPECT_EQ(paints, prior);
+    EXPECT_GE(paints, 7);
 }
 
 class TimelineRestartTest : public MixxxTest, SoundSourceProviderRegistration {

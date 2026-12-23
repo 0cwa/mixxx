@@ -20,7 +20,9 @@
 #include "library/library.h"
 #include "library/trackcollection.h"
 #include "library/trackcollectionmanager.h"
+#include "widget/woverview.h"
 #include "widget/wtrackmenu.h"
+#include "qml/qmlwaveformoverview.h"
 #include "qml/qmllibraryproxy.h"
 #include "qml/qmltrackproxy.h"
 #include "test/mixxxtest.h"
@@ -85,6 +87,10 @@ class QmlLibraryProxyTest : public MixxxTest {
         CmdlineArgs::Instance() = m_previousArgs;
     }
 
+    PlayerManager* playerManager() const {
+        return m_coreServices->getPlayerManager().get();
+    }
+
     void setDeckControl(const QString& key, double value) {
         const ConfigKey configKey(QStringLiteral("[Channel1]"), key);
         if (!ControlObject::exists(configKey)) {
@@ -102,6 +108,68 @@ class QmlLibraryProxyTest : public MixxxTest {
     std::shared_ptr<mixxx::CoreServices> m_coreServices;
     std::vector<std::unique_ptr<ControlObject>> m_testControls;
 };
+
+TEST_F(QmlLibraryProxyTest, LegacyAndQmlOverviewUseTheSameFrameAndRespectVisibility) {
+    using Timeline = mixxx::MusicalTimeline;
+    auto* manager = m_proxy->get()->trackCollectionManager();
+    const auto path = getTestDataDir().filePath(QStringLiteral("overview.wav"));
+    ASSERT_TRUE(QFile::copy(getTestDir().filePath(QStringLiteral("sine-30.wav")), path));
+    auto track = manager->getOrAddTrack(TrackRef::fromFilePath(path));
+    ASSERT_TRUE(track && track->getId().isValid());
+    auto& dao = manager->internalCollection()->getTrackDAO();
+    auto editor = dao.openTimeline(track.get(), mixxx::TimelineSource::read(path));
+    ASSERT_TRUE(editor.snapshot());
+    const auto end = editor.snapshot()->identity().end;
+    ASSERT_TRUE(editor.edit(0, {QUuid::createUuid(), end * 0.25, Timeline::Kind::SectionEdge,
+                                      Timeline::Source::Manual, "Break"}));
+    ASSERT_TRUE(editor.edit(1, {QUuid::createUuid(), end * 0.75, Timeline::Kind::PlayableCut,
+                                      Timeline::Source::Manual, {}}));
+    ASSERT_EQ(manager->saveTrack(track, &editor), TrackCollectionManager::SaveTrackResult::Saved);
+    const QString group("[Channel1]");
+    auto* visible = ControlObject::getControl(group, "timeline_visible");
+    auto* id = ControlObject::getControl(group, "timeline_track_id");
+    ASSERT_TRUE(visible && id);
+    mixxx::qml::QmlTrackProxy proxy(track);
+    WOverview legacy(group, playerManager(), config());
+    legacy.initWithTrack(track);
+    mixxx::qml::QmlWaveformOverview qml;
+    qml.setGroup(group);
+    qml.setTrack(&proxy);
+    id->setAndConfirm(track->getId().toVariant().toDouble());
+    for (const auto width : {801, 181, 801}) {
+        legacy.resize(width, 80);
+        qml.setWidth(width);
+        qml.setHeight(80);
+        const auto paint = [&](bool quick) {
+            QImage image(width, 80, QImage::Format_ARGB32_Premultiplied);
+            image.fill(Qt::transparent);
+            if (quick) {
+                QPainter painter(&image);
+                qml.paint(&painter);
+            } else {
+                legacy.render(&image);
+            }
+            return image;
+        };
+        for (const auto quick : {false, true}) {
+            visible->setAndConfirm(0);
+            const auto hidden = paint(quick);
+            visible->setAndConfirm(1);
+            const auto shown = paint(quick);
+            const auto section = (width - 1) / 4;
+            const auto cut = 3 * section;
+            EXPECT_GT(shown.pixelColor(section, 60).blue(), 210);
+            EXPECT_GT(shown.pixelColor(cut, 12).red(), 210);
+            EXPECT_NE(shown.pixel(section, 60), hidden.pixel(section, 60));
+            EXPECT_NE(shown.pixel(cut, 12), hidden.pixel(cut, 12));
+            EXPECT_EQ(shown.pixel(section, 35), hidden.pixel(section, 35));
+            EXPECT_EQ(shown.pixel(cut + 2, 12), hidden.pixel(cut + 2, 12));
+            visible->setAndConfirm(0);
+            EXPECT_EQ(paint(quick), hidden);
+        }
+    }
+    id->setAndConfirm(0);
+}
 
 TEST_F(QmlLibraryProxyTest, PrepareAndReopenFromBothLibrarySurfaces) {
     auto* library = m_proxy->get();

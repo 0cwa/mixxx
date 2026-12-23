@@ -78,6 +78,7 @@ WOverview::WOverview(
           m_playpositionControl(
                   m_group,
                   QStringLiteral("playposition")) {
+    m_timeline.setGroup(m_group, [this] { update(); });
     m_endOfTrackControl = make_parented<ControlProxy>(
             m_group, QStringLiteral("end_of_track"), this, ControlFlag::NoAssertIfMissing);
     m_endOfTrackControl->connectValueChanged(this, &WOverview::onEndOfTrackChange);
@@ -381,6 +382,7 @@ void WOverview::slotTrackLoaded([[maybe_unused]] TrackPointer pTrack) {
 void WOverview::slotLoadingTrack(TrackPointer pNewTrack, [[maybe_unused]] TrackPointer pOldTrack) {
     // qDebug() << this << "WOverview::slotLoadingTrack" << pNewTrack.get() << pOldTrack.get();
     DEBUG_ASSERT(m_pCurrentTrack == pOldTrack);
+    m_timeline.setTrack(pNewTrack);
     if (m_pCurrentTrack != nullptr) {
         disconnect(m_pCurrentTrack.get(),
                 &Track::waveformSummaryUpdated,
@@ -732,6 +734,7 @@ void WOverview::paintEvent(QPaintEvent*) {
         drawWaveformPixmap(&painter);
         drawPlayedOverlay(&painter);
         drawMinuteMarkers(&painter);
+        m_timeline.paint(&painter, size(), m_orientation);
         drawPlayPosition(&painter);
         drawEndOfTrackFrame(&painter);
         drawAnalyzerProgress(&painter);

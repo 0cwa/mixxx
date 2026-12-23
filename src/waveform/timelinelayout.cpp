@@ -61,7 +61,10 @@ TimelineLayout::Frame TimelineLayout::snap(Frame position, Snap mode) const {
     return closest;
 }
 
-void TimelineLayout::paintOverview(QPainter* painter, QSizeF extent, Qt::Orientation orientation) const {
+void TimelineLayout::paintOverview(QPainter* painter,
+        QSizeF extent,
+        Qt::Orientation orientation,
+        int selected) const {
     if (!timeline || extent.isEmpty()) {
         return;
     }
@@ -88,11 +91,16 @@ void TimelineLayout::paintOverview(QPainter* painter, QSizeF extent, Qt::Orienta
             previous = x;
         }
     }
+    int section = 0;
     for (const auto& point : timeline->points()) {
         const auto x = point.frame.value() * scale;
         const auto alpha = point.source == MusicalTimeline::Source::Generated ? 130 : 240;
         if (point.kind == MusicalTimeline::Kind::SectionEdge) {
-            tick(x, height * 0.52, height, QColor(114, 198, 250, alpha), 2);
+            const bool focus = point.source != MusicalTimeline::Source::Generated && ++section == selected;
+            tick(x, height * 0.52, height, focus ? QColor(Qt::white) : QColor(114, 198, 250, alpha), 2);
+            if (focus) {
+                tick(x - 2, height * 0.85, height, QColor(114, 198, 250), 6);
+            }
         } else {
             tick(x, 0, height * 0.34, QColor(255, 192, 84, alpha), 2);
         }

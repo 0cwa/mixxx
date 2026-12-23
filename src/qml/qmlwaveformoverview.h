@@ -10,6 +10,7 @@
 
 #include "control/controlproxy.h"
 #include "qmltrackproxy.h"
+#include "waveform/timelineoverview.h"
 #include "waveform/waveform.h"
 
 class ControlProxy;
@@ -123,6 +124,7 @@ class QmlWaveformOverview : public QQuickPaintedItem {
     QColor getRgbPenColor(qreal low, qreal mid, qreal high) const;
     QString m_group;
     QmlTrackProxy* m_pTrack;
+    TimelineOverview m_timeline;
     std::unique_ptr<ControlProxy> m_pReplayGain;
     std::unique_ptr<ControlProxy> m_pReplayGainEnabled;
     std::unique_ptr<ControlProxy> m_pReplayGainBoost;

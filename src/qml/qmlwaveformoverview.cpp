@@ -1,5 +1,6 @@
 #include "qml/qmlwaveformoverview.h"
 
+#include <QScopeGuard>
 #include <algorithm>
 
 #include "control/controlproxy.h"
@@ -51,6 +52,7 @@ void QmlWaveformOverview::setGroup(const QString& group) {
     }
 
     m_group = group;
+    m_timeline.setGroup(group, [this] { update(); });
     m_pReplayGain.reset();
     m_pReplayGainEnabled.reset();
     m_pReplayGainBoost.reset();
@@ -91,6 +93,7 @@ void QmlWaveformOverview::setTrack(QmlTrackProxy* pTrack) {
     }
 
     m_pTrack = pTrack;
+    m_timeline.setTrack(pTrack ? pTrack->internal() : TrackPointer());
 
     if (m_pTrack != nullptr && pTrack->internal() != nullptr) {
         connect(pTrack->internal().get(),
@@ -175,6 +178,9 @@ void QmlWaveformOverview::paint(QPainter* pPainter) {
         return;
     }
 
+    const auto overlay = qScopeGuard([this, pPainter] {
+        m_timeline.paint(pPainter, QSizeF(width(), height()), Qt::Horizontal);
+    });
     ConstWaveformPointer pWaveform = pTrack->getWaveformSummary();
     if (!pWaveform) {
         return;
