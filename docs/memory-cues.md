@@ -1,6 +1,7 @@
 # Memory cues: redesign and place in the rekordbox stack
 
-Status: proposal, nothing here is implemented yet.
+Status: step A and the export mapping are implemented. Memory cues are stored,
+imported and exported, but can't be seen or used on the decks before B and C.
 
 ## What memory cues are
 
@@ -87,11 +88,12 @@ also marked as a memory cue: that state can't exist.
 - A memory cue with an end is a memory loop. It is not a `Loop` without a pad.
 - Two memory cues can't have the same start and end. Loading a track drops exact
   copies, as already happens for duplicate hot cues, and the next save removes
-  them from the database. This repairs databases with repeated imports.
+  them from the database. This repairs databases with repeated imports. A copy
+  with another label or color is kept.
 - No limit in Mixxx. Limits belong to the export formats.
 - Label and color work as for hot cues. A cue without a color gets one fixed
   default color for memory cues, and export writes that color as "no color", so
-  a round trip keeps it.
+  a round trip keeps it. Black, which older builds stored, is read as that color.
 
 This needs no change to the database schema.
 
@@ -152,8 +154,8 @@ With the deck paused on its cue point both are the same.
 | Main cue | Memory cue, only if the track has none and it is not at the first sound |
 | Loop without a pad | Not exported |
 
-Export writes at most 10 memory cues per track, the earliest first, and reports
-how many were left out. Whether current players accept more has to be tested.
+Export writes at most 10 memory cues per track, the earliest first, and writes
+to the log how many were left out. Whether current players accept more has to be tested.
 
 Mixxx cues that came from memory cues under the old import can't be told apart
 from hot cues, so they are not converted automatically.
