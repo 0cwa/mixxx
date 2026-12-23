@@ -582,6 +582,32 @@ ControlPickerMenu::ControlPickerMenu(QWidget* pParent)
             tr("Sort hotcues by position (remove offsets)"),
             pHotcueMainMenu);
 
+    QMenu* pMemoryCueMenu = addSubmenu(tr("Memory Cues"));
+    addDeckAndSamplerControl("memory_cue_set",
+            tr("Set Memory Cue"),
+            tr("Save the play position or the active loop as memory cue"),
+            pMemoryCueMenu);
+    addDeckAndSamplerControl("memory_cue_goto_prev",
+            tr("Jump To Previous Memory Cue"),
+            tr("Jump to the previous memory cue and keep playing"),
+            pMemoryCueMenu);
+    addDeckAndSamplerControl("memory_cue_goto_next",
+            tr("Jump To Next Memory Cue"),
+            tr("Jump to the next memory cue and keep playing"),
+            pMemoryCueMenu);
+    addDeckAndSamplerControl("memory_cue_call_prev",
+            tr("Call Previous Memory Cue"),
+            tr("Jump to the previous memory cue, pause and set the main cue there"),
+            pMemoryCueMenu);
+    addDeckAndSamplerControl("memory_cue_call_next",
+            tr("Call Next Memory Cue"),
+            tr("Jump to the next memory cue, pause and set the main cue there"),
+            pMemoryCueMenu);
+    addDeckAndSamplerControl("memory_cue_delete",
+            tr("Delete Nearest Memory Cue"),
+            tr("Delete the nearest memory cue within a beat of the play position"),
+            pMemoryCueMenu);
+
     const QString hotcueActivateTitle = tr("Hotcue %1");
     const QString hotcueClearTitle = tr("Clear Hotcue %1");
     const QString hotcueSetTitle = tr("Set Hotcue %1");
