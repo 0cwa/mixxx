@@ -23,10 +23,18 @@ struct Cue {
     RgbColor::optional_t color;
 };
 
+/// Start of a section with constant tempo.
+struct TempoMarker {
+    double startMillis = 0;
+    double bpm = 0;
+};
+
 /// Performance data that rekordbox attaches to a track.
 struct Analysis {
     /// Position of every beat in ascending order.
     std::vector<double> beatMillis;
+    /// Describes the beats instead of beatMillis, in ascending order.
+    std::vector<TempoMarker> tempoMarkers;
     std::vector<Cue> cues;
 };
 
@@ -50,6 +58,8 @@ struct Track {
     QString location;
     /// Absolute path of the ANLZ .DAT file. Empty if there is none.
     QString analyzePath;
+    /// Replaces the file at analyzePath if set.
+    std::optional<Analysis> analysis;
 };
 
 struct Playlist {

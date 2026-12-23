@@ -1,6 +1,9 @@
 #include "library/rekordbox/rekordboximporter.h"
 
 #include <QHash>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QSet>
 #include <QSqlQuery>
 #include <QtDebug>
@@ -118,6 +121,91 @@ class PlaylistWriter {
     QSet<qint64> m_visitedPlaylists;
 };
 
+QByteArray toJson(const Analysis& analysis) {
+    QJsonArray beats;
+    for (const double millis : analysis.beatMillis) {
+        beats.append(millis);
+    }
+    QJsonArray tempoMarkers;
+    for (const TempoMarker& marker : analysis.tempoMarkers) {
+        tempoMarkers.append(QJsonArray{marker.startMillis, marker.bpm});
+    }
+    QJsonArray cues;
+    for (const Cue& cue : analysis.cues) {
+        QJsonObject object{
+                {QStringLiteral("start"), cue.startMillis},
+                {QStringLiteral("label"), cue.label}};
+        if (cue.hotCueIndex) {
+            object.insert(QStringLiteral("hotcue"), *cue.hotCueIndex);
+        }
+        if (cue.endMillis) {
+            object.insert(QStringLiteral("end"), *cue.endMillis);
+        }
+        if (cue.color) {
+            object.insert(QStringLiteral("color"), RgbColor::toQString(cue.color));
+        }
+        cues.append(object);
+    }
+    return QJsonDocument(QJsonObject{
+                                 {QStringLiteral("beats"), beats},
+                                 {QStringLiteral("tempo"), tempoMarkers},
+                                 {QStringLiteral("cues"), cues}})
+            .toJson(QJsonDocument::Compact);
+}
+
+Analysis fromJson(const QByteArray& json) {
+    const auto object = QJsonDocument::fromJson(json).object();
+    Analysis analysis;
+    const auto beats = object.value(QLatin1String("beats")).toArray();
+    for (const auto& millis : beats) {
+        analysis.beatMillis.push_back(millis.toDouble());
+    }
+    const auto tempoMarkers = object.value(QLatin1String("tempo")).toArray();
+    for (const auto& marker : tempoMarkers) {
+        const auto values = marker.toArray();
+        analysis.tempoMarkers.push_back({values.at(0).toDouble(), values.at(1).toDouble()});
+    }
+    const auto cues = object.value(QLatin1String("cues")).toArray();
+    for (const auto& value : cues) {
+        const auto cueObject = value.toObject();
+        Cue cue;
+        cue.startMillis = cueObject.value(QLatin1String("start")).toDouble();
+        cue.label = cueObject.value(QLatin1String("label")).toString();
+        if (cueObject.contains(QLatin1String("hotcue"))) {
+            cue.hotCueIndex = cueObject.value(QLatin1String("hotcue")).toInt();
+        }
+        if (cueObject.contains(QLatin1String("end"))) {
+            cue.endMillis = cueObject.value(QLatin1String("end")).toDouble();
+        }
+        cue.color = RgbColor::fromQString(cueObject.value(QLatin1String("color")).toString());
+        analysis.cues.push_back(std::move(cue));
+    }
+    return analysis;
+}
+
+/// Calculates the position of each beat until the end of the track.
+std::vector<double> expandBeats(
+        const std::vector<TempoMarker>& tempoMarkers, double durationMillis) {
+    std::vector<double> beats;
+    for (std::size_t i = 0; i < tempoMarkers.size(); ++i) {
+        const TempoMarker& marker = tempoMarkers[i];
+        const double beatLength = 60000 / marker.bpm;
+        const bool isLast = i + 1 == tempoMarkers.size();
+        // The next marker replaces a beat close to it
+        const double end = isLast
+                ? durationMillis
+                : std::min(durationMillis, tempoMarkers[i + 1].startMillis - beatLength / 2);
+        for (int beat = 0;; ++beat) {
+            const double position = marker.startMillis + beat * beatLength;
+            if (position >= end) {
+                break;
+            }
+            beats.push_back(position);
+        }
+    }
+    return beats;
+}
+
 void setHotCue(::Track* pTrack,
         int index,
         audio::FramePos startPosition,
@@ -179,6 +267,7 @@ bool recreateTables(const QSqlDatabase& database) {
                            "    key_id INTEGER,"
                            "    rating INTEGER,"
                            "    analyze_path TEXT,"
+                           "    analysis TEXT,"
                            "    device TEXT,"
                            "    color INTEGER"
                            ")")
@@ -208,10 +297,10 @@ bool importLibrary(const QSqlDatabase& database,
     query.prepare(QStringLiteral(
             "INSERT INTO %1 "
             "(rb_id,artist,title,album,year,genre,comment,tracknumber,bpm,bitrate,"
-            "duration,location,rating,key,key_id,analyze_path,device,color) VALUES "
+            "duration,location,rating,key,key_id,analyze_path,analysis,device,color) VALUES "
             "(:rb_id,:artist,:title,:album,:year,:genre,:comment,:tracknumber,:bpm,"
-            ":bitrate,:duration,:location,:rating,:key,:key_id,:analyze_path,:device,"
-            ":color)")
+            ":bitrate,:duration,:location,:rating,:key,:key_id,:analyze_path,:analysis,"
+            ":device,:color)")
                     .arg(kLibraryTable));
 
     PlaylistWriter playlists(database, playlistMarker);
@@ -238,6 +327,9 @@ bool importLibrary(const QSqlDatabase& database,
         query.bindValue(QStringLiteral(":bpm"), track.bpm);
         query.bindValue(QStringLiteral(":bitrate"), track.bitrate);
         query.bindValue(QStringLiteral(":analyze_path"), track.analyzePath);
+        query.bindValue(QStringLiteral(":analysis"),
+                track.analysis ? QVariant(QString::fromUtf8(toJson(*track.analysis)))
+                               : QVariant());
         query.bindValue(QStringLiteral(":device"), rootPath);
         query.bindValue(QStringLiteral(":color"), RgbColor::toQVariant(track.color));
         if (!query.exec()) {
@@ -297,6 +389,25 @@ void clearLibrary(const QSqlDatabase& database, const QString& rootPath) {
     }
 }
 
+ImportedTrack loadImportedTrack(const QSqlDatabase& database, const QVariant& rowId) {
+    ImportedTrack track;
+    QSqlQuery query(database);
+    query.prepare(QStringLiteral("SELECT device, analysis FROM %1 WHERE id=:id")
+                    .arg(kLibraryTable));
+    query.bindValue(QStringLiteral(":id"), rowId);
+    if (!query.exec()) {
+        LOG_FAILED_QUERY(query);
+        return track;
+    }
+    if (query.next()) {
+        track.rootPath = query.value(0).toString();
+        if (!query.value(1).isNull()) {
+            track.analysis = fromJson(query.value(1).toString().toUtf8());
+        }
+    }
+    return track;
+}
+
 void applyAnalysis(::Track* pTrack, const Analysis& analysis, double timingOffsetMillis) {
     const auto sampleRate = pTrack->getSampleRate();
     if (!sampleRate.isValid()) {
@@ -308,9 +419,20 @@ void applyAnalysis(::Track* pTrack, const Analysis& analysis, double timingOffse
                 sampleRate / 1000.0 * std::max(1.0, millis - timingOffsetMillis));
     };
 
+    const auto& tempoMarkers = analysis.tempoMarkers;
+    if (tempoMarkers.size() == 1) {
+        pTrack->trySetBeats(Beats::fromConstTempo(sampleRate,
+                toFramePos(tempoMarkers.front().startMillis).toNearestFrameBoundary(),
+                Bpm(tempoMarkers.front().bpm),
+                rekordboxconstants::beatsSubversion));
+    }
+
     QVector<audio::FramePos> beats;
-    beats.reserve(static_cast<int>(analysis.beatMillis.size()));
-    for (const double millis : analysis.beatMillis) {
+    const auto beatMillis = tempoMarkers.size() > 1
+            ? expandBeats(tempoMarkers, pTrack->getDuration() * 1000)
+            : analysis.beatMillis;
+    beats.reserve(static_cast<int>(beatMillis.size()));
+    for (const double millis : beatMillis) {
         const auto position = toFramePos(millis);
         // Several beats may end up at the start of the track
         if (beats.isEmpty() || position > beats.last()) {

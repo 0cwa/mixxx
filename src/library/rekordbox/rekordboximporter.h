@@ -2,6 +2,8 @@
 
 #include <QSqlDatabase>
 #include <QString>
+#include <QVariant>
+#include <optional>
 
 #include "library/rekordbox/rekordboxlibrary.h"
 #include "track/track_decl.h"
@@ -31,6 +33,17 @@ bool importLibrary(const QSqlDatabase& database,
 
 /// Removes everything stored by importLibrary() with the same rootPath.
 void clearLibrary(const QSqlDatabase& database, const QString& rootPath);
+
+struct ImportedTrack {
+    /// The rootPath given to importLibrary()
+    QString rootPath;
+    /// Not set if the analysis has to be read from a file.
+    std::optional<Analysis> analysis;
+};
+
+/// Loads what is not available from the track models. rowId is the id in
+/// kLibraryTable.
+ImportedTrack loadImportedTrack(const QSqlDatabase& database, const QVariant& rowId);
 
 /// Applies the beat grid and the cues to a track. timingOffsetMillis accounts
 /// for the different decoder delays of rekordbox and Mixxx.
