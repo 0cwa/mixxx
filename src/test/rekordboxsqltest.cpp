@@ -7,6 +7,7 @@
 #include <QTemporaryDir>
 #include <QtDebug>
 
+#include "library/rekordbox/rekordboxonelibrarywriter.h"
 #include "library/rekordbox/rekordboxsqlreader.h"
 #include "library/rekordbox/sqlcipher.h"
 #include "test/mixxxtest.h"
@@ -237,6 +238,64 @@ TEST(RekordboxSettingsTest, MasterDbDirectory) {
                     "</PROPERTIES>"));
     EXPECT_EQ(QString(), rekordbox::masterDbDirectoryFromSettings("<PROPERTIES/>"));
     EXPECT_EQ(QString(), rekordbox::masterDbDirectoryFromSettings("not XML"));
+}
+
+TEST_F(RekordboxSqlTest, WriteOneLibrary) {
+    rekordbox::Track track;
+    track.id = 5;
+    track.title = QString::fromUtf8("東京");
+    track.artist = QStringLiteral("Someone");
+    track.album = QStringLiteral("Album");
+    track.genre = QStringLiteral("House");
+    track.comment = QStringLiteral("Comment");
+    track.key = QStringLiteral("Am");
+    track.year = 2020;
+    track.trackNumber = 3;
+    track.durationSeconds = 200;
+    track.bitrate = 320;
+    track.rating = 5;
+    track.bpm = 123.45;
+    track.color = rekordbox::colorFromId(7);
+    track.location = QStringLiteral("/Contents/a.mp3");
+    track.analyzePath = QStringLiteral("/PIONEER/USBANLZ/P000/1/ANLZ0000.DAT");
+    rekordbox::Playlist folder;
+    folder.id = 1;
+    folder.isFolder = true;
+    folder.name = QStringLiteral("Folder");
+    rekordbox::Playlist playlist;
+    playlist.id = 2;
+    playlist.parentId = 1;
+    playlist.sortOrder = 4;
+    playlist.name = QStringLiteral("List");
+    playlist.trackIds = {5, 5};
+    rekordbox::writeOneLibrary({{track}, {folder, playlist}},
+            path("exportLibrary.db"),
+            QStringLiteral("STICK"));
+
+    const auto library = rekordbox::readOneLibrary(
+            path("exportLibrary.db"), QStringLiteral("/stick"));
+    ASSERT_EQ(1u, library.tracks.size());
+    const auto& read = library.tracks[0];
+    EXPECT_EQ(track.id, read.id);
+    EXPECT_EQ(track.title, read.title);
+    EXPECT_EQ(track.artist, read.artist);
+    EXPECT_EQ(track.album, read.album);
+    EXPECT_EQ(track.genre, read.genre);
+    EXPECT_EQ(track.comment, read.comment);
+    EXPECT_EQ(track.key, read.key);
+    EXPECT_EQ(track.year, read.year);
+    EXPECT_EQ(track.trackNumber, read.trackNumber);
+    EXPECT_EQ(track.durationSeconds, read.durationSeconds);
+    EXPECT_EQ(track.bitrate, read.bitrate);
+    EXPECT_EQ(track.rating, read.rating);
+    EXPECT_DOUBLE_EQ(track.bpm, read.bpm);
+    EXPECT_EQ(track.color, read.color);
+    EXPECT_EQ(QStringLiteral("/stick/Contents/a.mp3"), read.location);
+    EXPECT_EQ(QStringLiteral("/stick") + track.analyzePath, read.analyzePath);
+    ASSERT_EQ(2u, library.playlists.size());
+    EXPECT_TRUE(library.playlists[0].isFolder);
+    EXPECT_EQ(1, library.playlists[1].parentId);
+    EXPECT_EQ(playlist.trackIds, library.playlists[1].trackIds);
 }
 
 } // namespace

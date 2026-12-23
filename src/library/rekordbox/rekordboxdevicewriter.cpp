@@ -12,8 +12,10 @@
 #include <stdexcept>
 
 #include "library/rekordbox/rekordboxexport.h"
+#include "library/rekordbox/rekordboxonelibrarywriter.h"
 #include "library/rekordbox/rekordboxpdbreader.h"
 #include "library/rekordbox/rekordboxpdbwriter.h"
+#include "library/rekordbox/rekordboxsqlreader.h"
 
 namespace mixxx {
 namespace rekordbox {
@@ -22,6 +24,7 @@ namespace {
 
 const QString kDatabaseDir = QStringLiteral("PIONEER/rekordbox");
 const QString kPdbFile = QStringLiteral("export.pdb");
+const QString kOneLibraryFile = QStringLiteral("exportLibrary.db");
 const QString kManifestFile = QStringLiteral("mixxx-export.json");
 
 /// Everything in kDatabaseDir that describes the library of the device.
@@ -30,7 +33,7 @@ const QString kManifestFile = QStringLiteral("mixxx-export.json");
 const QStringList kDatabaseFiles = {
         kPdbFile,
         QStringLiteral("exportExt.pdb"),
-        QStringLiteral("exportLibrary.db"),
+        kOneLibraryFile,
         QStringLiteral("exportLibrary.db-wal"),
         QStringLiteral("exportLibrary.db-shm"),
         QStringLiteral("exportLibrary.db-journal"),
@@ -114,7 +117,7 @@ DeviceWriter::DeviceWriter(const QString& devicePath)
 bool DeviceWriter::hasForeignLibrary(const QString& devicePath) {
     const QDir databaseDir(QDir(devicePath).filePath(kDatabaseDir));
     const auto manifest = readManifest(databaseDir);
-    for (const auto& name : {kPdbFile, QStringLiteral("exportLibrary.db")}) {
+    for (const auto& name : {kPdbFile, kOneLibraryFile}) {
         if (databaseDir.exists(name) && !isOwnDatabase(databaseDir, manifest, name)) {
             return true;
         }
@@ -274,7 +277,14 @@ void DeviceWriter::finish() {
 
     const QString newSuffix = QStringLiteral(".new");
     writeFile(databaseDir.filePath(kPdbFile + newSuffix), pdb);
-    const QStringList newFiles = {kPdbFile};
+    const QString oneLibraryPath = databaseDir.filePath(kOneLibraryFile + newSuffix);
+    writeOneLibrary(m_library, oneLibraryPath, m_deviceDir.dirName());
+    const auto parsedOneLibrary = readOneLibrary(oneLibraryPath, QString());
+    if (parsedOneLibrary.tracks.size() != m_library.tracks.size() ||
+            parsedOneLibrary.playlists.size() != m_library.playlists.size()) {
+        throw std::runtime_error("the exported OneLibrary database is incomplete");
+    }
+    const QStringList newFiles = {kPdbFile, kOneLibraryFile};
 
     const bool isForeign = hasForeignLibrary(m_deviceDir.path());
     const QString backupSuffix = QStringLiteral(".") +
