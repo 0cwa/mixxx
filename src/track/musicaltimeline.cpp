@@ -1,6 +1,7 @@
 #include "track/musicaltimeline.h"
 
 #include <algorithm>
+#include <iterator>
 #include <limits>
 #include <utility>
 
@@ -80,6 +81,27 @@ MusicalTimeline::Snapshot MusicalTimeline::dismiss(uint64_t expectedRevision, Di
     auto next = std::unique_ptr<MusicalTimeline>(new MusicalTimeline(*this));
     next->m_dismissals.push_back(decision);
     std::erase_if(next->m_points, [&](const Point& point) { return point.id == decision.id; });
+    ++next->m_editRevision;
+    next->m_analysisPending = false;
+    return Snapshot(std::move(next));
+}
+
+MusicalTimeline::Snapshot MusicalTimeline::restoreEdits(
+        uint64_t expectedRevision, const MusicalTimeline& earlier) const {
+    if (expectedRevision != m_editRevision ||
+            m_editRevision == std::numeric_limits<uint64_t>::max() ||
+            earlier.m_editRevision >= m_editRevision ||
+            m_identity.track != earlier.m_identity.track ||
+            m_identity.audioFingerprint != earlier.m_identity.audioFingerprint ||
+            m_identity.rate != earlier.m_identity.rate ||
+            m_identity.end != earlier.m_identity.end) {
+        return {};
+    }
+    auto next = std::unique_ptr<MusicalTimeline>(new MusicalTimeline(*this));
+    next->m_points.clear();
+    std::copy_if(earlier.m_points.begin(), earlier.m_points.end(), std::back_inserter(next->m_points),
+            [](const Point& point) { return point.source != Source::Generated; });
+    next->m_dismissals = earlier.m_dismissals;
     ++next->m_editRevision;
     next->m_analysisPending = false;
     return Snapshot(std::move(next));

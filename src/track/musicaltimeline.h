@@ -64,6 +64,7 @@ class MusicalTimeline final {
     Job job() const;
     Snapshot edit(uint64_t expectedRevision, Point point) const;
     Snapshot dismiss(uint64_t expectedRevision, Dismissal decision) const;
+    Snapshot restoreEdits(uint64_t expectedRevision, const MusicalTimeline& earlier) const;
     Snapshot withGrid(QByteArray digest, uint64_t generation) const;
     Snapshot beginAnalysis(uint64_t generation) const;
     Snapshot publish(const Job& job, const std::vector<Point>& proposals) const;

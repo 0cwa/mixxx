@@ -135,5 +135,42 @@ TEST(MusicalTimelineTest, FutureAndMalformedDataAreDistinguishable) {
     EXPECT_EQ(Timeline::deserialize(missing).error, Timeline::DecodeError::Invalid);
 }
 
+TEST(MusicalTimelineTest, UndoAndRedoKeepCurrentGridAndInvalidatePendingResults) {
+    auto manual = point(200, Kind::PlayableCut, Source::Manual);
+    auto before = Timeline::create(identity())->edit(0, manual)->beginAnalysis(1);
+    auto withCandidate = before->publish(before->job(),
+            {point(400, Kind::SectionEdge, Source::Generated)});
+    ASSERT_TRUE(withCandidate);
+    auto moved = manual;
+    moved.frame = audio::FramePos(350);
+    auto changed = withCandidate->edit(1, moved)->withGrid("grid-b", 2)->beginAnalysis(2);
+    ASSERT_TRUE(changed);
+    EXPECT_FALSE(changed->restoreEdits(1, *before));
+    auto undone = changed->restoreEdits(2, *withCandidate);
+    ASSERT_TRUE(undone);
+    EXPECT_EQ(undone->editRevision(), 3);
+    EXPECT_EQ(undone->identity().gridDigest, QByteArray("grid-b"));
+    EXPECT_EQ(undone->points(), (std::vector<Timeline::Point>{manual}));
+    EXPECT_FALSE(undone->publish(changed->job(), {}));
+
+    auto redone = undone->restoreEdits(3, *changed);
+    ASSERT_TRUE(redone);
+    EXPECT_EQ(redone->editRevision(), 4);
+    EXPECT_EQ(redone->points(), (std::vector<Timeline::Point>{moved}));
+    const auto decoded = Timeline::deserialize(redone->serialize());
+    ASSERT_TRUE(decoded.snapshot);
+    EXPECT_EQ(decoded.snapshot->editRevision(), 4);
+    EXPECT_EQ(decoded.snapshot->points(), redone->points());
+}
+
+TEST(MusicalTimelineTest, UndoRejectsAudioReplacement) {
+    auto replacement = identity();
+    replacement.audioFingerprint = "different-audio";
+    auto original = Timeline::create(identity());
+    auto edited = Timeline::create(replacement)->edit(0, point(20, Kind::SectionEdge, Source::Manual));
+    ASSERT_TRUE(edited);
+    EXPECT_FALSE(edited->restoreEdits(1, *original));
+}
+
 } // namespace
 } // namespace mixxx
