@@ -1697,6 +1697,7 @@ WBpmEditor QDoubleSpinBox {
   background-color: #121213;
   }
   /* dim buttons in top-level containers */
+  #MemoryCueControls WPushButton[displayValue="0"],
   #LoopControls WPushButton[displayValue="0"],
   WPushButton#LoopAnchor[displayValue="1"],
   #BeatjumpControls WPushButton[displayValue="0"],
@@ -1794,6 +1795,7 @@ QPushButton#pushButtonAnalyze:checked {
 /* dim orange for momentary controls */
 #KeyControls WPushButton[pressed="true"],
 #SyncLeader[value="1"],
+#MemoryCueControls WPushButton[pressed="true"],
 WPushButton#LoopIn[pressed="true"],
 WPushButton#LoopOut[pressed="true"],
 WPushButton#LoopAnchor[pressed="true"],
@@ -2400,6 +2402,31 @@ WPushButton#PlayDeck[value="0"] {
   }
   #SpecialCueButton_outro_end WPushButton[displayValue="1"] {
     image: url(skins:LateNight/palemoon/buttons/btn__outro_end_active.svg) no-repeat center center;
+  }
+
+#MemoryCuePrev {
+  image: url(skins:LateNight/palemoon/buttons/btn__memory_cue_prev.svg) no-repeat center center;
+  }
+  #MemoryCuePrev[pressed="true"] {
+    image: url(skins:LateNight/palemoon/buttons/btn__memory_cue_prev_active.svg) no-repeat center center;
+  }
+#MemoryCueNext {
+  image: url(skins:LateNight/palemoon/buttons/btn__memory_cue_next.svg) no-repeat center center;
+  }
+  #MemoryCueNext[pressed="true"] {
+    image: url(skins:LateNight/palemoon/buttons/btn__memory_cue_next_active.svg) no-repeat center center;
+  }
+#MemoryCueSet {
+  image: url(skins:LateNight/palemoon/buttons/btn__memory_cue_set.svg) no-repeat center center;
+  }
+  #MemoryCueSet[pressed="true"] {
+    image: url(skins:LateNight/palemoon/buttons/btn__memory_cue_set_active.svg) no-repeat center center;
+  }
+#MemoryCueDelete {
+  image: url(skins:LateNight/palemoon/buttons/btn__memory_cue_delete.svg) no-repeat center center;
+  }
+  #MemoryCueDelete[pressed="true"] {
+    image: url(skins:LateNight/palemoon/buttons/btn__memory_cue_delete_active.svg) no-repeat center center;
   }
 
 #LoopActivate[displayValue="0"] {
