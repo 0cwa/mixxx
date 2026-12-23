@@ -10,6 +10,7 @@
 #include "track/beats.h"
 #include "track/cue.h"
 #include "track/track.h"
+#include "util/color/predefinedcolorpalettes.h"
 
 using namespace mixxx;
 
@@ -146,34 +147,102 @@ TEST(RekordboxAnlzReaderTest, MalformedDataThrows) {
     EXPECT_ANY_THROW(rekordbox::readAnlz(dat.chopped(3), {}));
 }
 
-TEST(RekordboxApplyAnalysisTest, MemoryCueWithoutColor) {
+rekordbox::Cue makeCue(double startMillis,
+        std::optional<double> endMillis = std::nullopt,
+        std::optional<int> hotCueIndex = std::nullopt) {
+    rekordbox::Cue cue;
+    cue.startMillis = startMillis;
+    cue.endMillis = endMillis;
+    cue.hotCueIndex = hotCueIndex;
+    return cue;
+}
+
+QList<CuePointer> findMemoryCues(const TrackPointer& pTrack) {
+    QList<CuePointer> memoryCues;
+    const auto cues = pTrack->getCuePoints();
+    for (const auto& pCue : cues) {
+        if (pCue->getType() == CueType::Memory) {
+            memoryCues.append(pCue);
+        }
+    }
+    return memoryCues;
+}
+
+audio::FramePos atMillis(double millis) {
+    return audio::FramePos(44.1 * millis);
+}
+
+TEST(RekordboxApplyAnalysisTest, MemoryCues) {
     rekordbox::Analysis analysis;
     analysis.beatMillis = {5, 10, 510, 1010};
-    rekordbox::Cue hotCue;
-    hotCue.hotCueIndex = 2;
-    hotCue.startMillis = 1000;
-    hotCue.endMillis = 2000;
-    rekordbox::Cue memoryCue;
-    memoryCue.startMillis = 500;
-    rekordbox::Cue secondMemoryCue;
-    secondMemoryCue.startMillis = 3000;
-    analysis.cues = {hotCue, memoryCue, secondMemoryCue};
+    analysis.cues = {makeCue(1000, 2000, 2), makeCue(300, 400), makeCue(3000), makeCue(500)};
+    analysis.cues[2].label = QStringLiteral("Drop");
+    analysis.cues[2].color = rekordbox::colorFromId(5);
 
     const auto pTrack = newTrack();
     rekordbox::applyAnalysis(pTrack.get(), analysis, 100);
 
-    EXPECT_EQ(pTrack->getMainCuePosition(), audio::FramePos(44.1 * 400));
+    // The first one that is not a loop
+    EXPECT_EQ(pTrack->getMainCuePosition(), atMillis(400));
     const auto pLoop = findHotCue(pTrack, 2);
     ASSERT_TRUE(pLoop);
     EXPECT_EQ(pLoop->getType(), CueType::Loop);
-    EXPECT_EQ(pLoop->getPosition(), audio::FramePos(44.1 * 900));
-    EXPECT_EQ(pLoop->getEndPosition(), audio::FramePos(44.1 * 1900));
-    const auto pCue = findHotCue(pTrack, 3);
-    ASSERT_TRUE(pCue);
-    EXPECT_EQ(pCue->getType(), CueType::HotCue);
-    EXPECT_EQ(pCue->getPosition(), audio::FramePos(44.1 * 2900));
+    EXPECT_EQ(pLoop->getPosition(), atMillis(900));
+    EXPECT_EQ(pLoop->getEndPosition(), atMillis(1900));
+    EXPECT_FALSE(findHotCue(pTrack, 3));
+
+    const auto memoryCues = findMemoryCues(pTrack);
+    ASSERT_EQ(memoryCues.size(), 3);
+    EXPECT_EQ(memoryCues[0]->getPosition(), atMillis(200));
+    EXPECT_EQ(memoryCues[0]->getEndPosition(), atMillis(300));
+    EXPECT_EQ(memoryCues[0]->getColor(), PredefinedColorPalettes::kDefaultMemoryCueColor);
+    EXPECT_EQ(memoryCues[1]->getPosition(), atMillis(2900));
+    EXPECT_FALSE(memoryCues[1]->getEndPosition().isValid());
+    EXPECT_EQ(memoryCues[1]->getLabel(), "Drop");
+    EXPECT_EQ(memoryCues[1]->getColor(), *rekordbox::colorFromId(5));
+    EXPECT_EQ(memoryCues[2]->getPosition(), atMillis(400));
     // The first two beats fall together at the start of the track
     ASSERT_TRUE(pTrack->getBeats());
+
+    // Removing the temporary loop must not affect memory loops
+    pTrack->removeTempLoopCue();
+    EXPECT_EQ(findMemoryCues(pTrack).size(), 3);
+}
+
+TEST(RekordboxApplyAnalysisTest, RepeatedImport) {
+    rekordbox::Analysis analysis;
+    analysis.cues = {makeCue(500), makeCue(500, 900), makeCue(3000)};
+    const auto pTrack = newTrack();
+    rekordbox::applyAnalysis(pTrack.get(), analysis, 0);
+    pTrack->setMainCuePosition(atMillis(700));
+
+    analysis.cues[2].label = QStringLiteral("Drop");
+    rekordbox::applyAnalysis(pTrack.get(), analysis, 0);
+    const auto memoryCues = findMemoryCues(pTrack);
+    ASSERT_EQ(memoryCues.size(), 3);
+    EXPECT_EQ(memoryCues[0]->getPosition(), atMillis(500));
+    EXPECT_EQ(memoryCues[2]->getLabel(), "Drop");
+    EXPECT_EQ(pTrack->getMainCuePosition(), atMillis(700));
+
+    // A source without memory cues keeps them
+    rekordbox::applyAnalysis(pTrack.get(), {}, 0);
+    EXPECT_EQ(findMemoryCues(pTrack).size(), 3);
+}
+
+TEST(RekordboxApplyAnalysisTest, MainCueAtFirstSound) {
+    rekordbox::Analysis analysis;
+    analysis.cues = {makeCue(500)};
+    const auto pTrack = newTrack();
+    pTrack->createAndAddCue(CueType::N60dBSound, Cue::kNoHotCue, atMillis(20), atMillis(5000));
+
+    // Moved to the start by the user
+    pTrack->setMainCuePosition(audio::kStartFramePos);
+    rekordbox::applyAnalysis(pTrack.get(), analysis, 0);
+    EXPECT_EQ(pTrack->getMainCuePosition(), audio::kStartFramePos);
+
+    pTrack->setMainCuePosition(atMillis(20));
+    rekordbox::applyAnalysis(pTrack.get(), analysis, 0);
+    EXPECT_EQ(pTrack->getMainCuePosition(), atMillis(500));
 }
 
 class RekordboxImporterTest : public MixxxDbTest {
