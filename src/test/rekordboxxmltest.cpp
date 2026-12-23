@@ -156,6 +156,11 @@ TEST_F(RekordboxXmlImportTest, ConstantTempo) {
     ASSERT_TRUE(pBeats);
     EXPECT_TRUE(pBeats->hasConstantTempo());
     EXPECT_EQ(atMillis(4500), pBeats->findNextBeat(atMillis(4100)));
+
+    // Between two samples
+    library.tracks[0].analysis->tempoMarkers[0].startMillis += 0.3;
+    const auto position = importFirstTrack(library)->getBeats()->findNextBeat(atMillis(4100));
+    EXPECT_NEAR(position.value(), 4500.3 * kSampleRate / 1000, 1);
 }
 
 } // namespace

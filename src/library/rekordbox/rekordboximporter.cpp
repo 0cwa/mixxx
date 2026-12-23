@@ -422,7 +422,7 @@ void applyAnalysis(::Track* pTrack, const Analysis& analysis, double timingOffse
     const auto& tempoMarkers = analysis.tempoMarkers;
     if (tempoMarkers.size() == 1) {
         pTrack->trySetBeats(Beats::fromConstTempo(sampleRate,
-                toFramePos(tempoMarkers.front().startMillis),
+                toFramePos(tempoMarkers.front().startMillis).toNearestFrameBoundary(),
                 Bpm(tempoMarkers.front().bpm),
                 rekordboxconstants::beatsSubversion));
     }
