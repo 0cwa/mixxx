@@ -2,14 +2,16 @@
 
 #include <utility>
 
+#include "mixer/playermanager.h"
 #include "track/track.h"
 
 namespace mixxx {
 
 void TimelineOverview::setGroup(const QString& group, std::function<void()> changed) {
     m_changed = std::move(changed);
+    const bool isDeck = PlayerManager::isDeckGroup(group);
     auto bind = [&](const QString& name) -> std::unique_ptr<ControlProxy> {
-        if (group.isEmpty()) {
+        if (!isDeck) {
             return {};
         }
         auto control = std::make_unique<ControlProxy>(

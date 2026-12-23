@@ -18,6 +18,7 @@
 #include "library/library_prefs.h"
 #include "library/timelineeditor.h"
 #include "library/timelinereader.h"
+#include "test/helpers/log_test.h"
 #include "test/librarytest.h"
 #include "track/track.h"
 #include "waveform/timelineoverview.h"
@@ -546,8 +547,53 @@ TEST_F(TimelineEditorTest, SupersededAudioReadCannotPublishAndPeaksKeepTheSource
     EXPECT_TRUE(peaks.empty());
 }
 
+TEST_F(TimelineEditorTest, OverviewDisconnectsOutsideDeckGroupsWithoutMissingControls) {
+    auto editor = open();
+    ASSERT_TRUE(editor.snapshot());
+    ASSERT_TRUE(editor.edit(0, cut(100)));
+    ASSERT_EQ(save(editor), Save::Saved);
+    const auto id = m_track->getId().toVariant().toDouble();
+    const QString deck = QStringLiteral("[Channel2]");
+    ControlObject visible(ConfigKey(deck, "timeline_visible"));
+    ControlObject track(ConfigKey(deck, "timeline_track_id"));
+    ControlObject focus(ConfigKey(deck, "phrase_selected"));
+    track.set(id);
+    visible.set(1);
+    int paints = 0;
+    mixxx::TimelineOverview view;
+    auto bind = [&](const QString& group) {
+        view.setGroup(group, [&] { ++paints; });
+    };
+    view.setTrack(m_track);
+    bind(deck);
+    EXPECT_EQ(paints, 1);
+    {
+        LogCaptureGuard logCapture;
+        bind(QStringLiteral("[PreviewDeck1]"));
+        bind(QStringLiteral("[Sampler16]"));
+        bind(QString());
+    }
+    EXPECT_EQ(paints, 2);
+    focus.set(1);
+    EXPECT_EQ(paints, 2);
+    const QString sampler = QStringLiteral("[Sampler1]");
+    ControlObject otherVisible(ConfigKey(sampler, "timeline_visible"));
+    ControlObject otherTrack(ConfigKey(sampler, "timeline_track_id"));
+    ControlObject otherFocus(ConfigKey(sampler, "phrase_selected"));
+    otherVisible.set(1);
+    otherTrack.set(id);
+    bind(sampler);
+    EXPECT_EQ(paints, 2);
+    bind(deck);
+    EXPECT_EQ(paints, 3);
+    otherFocus.set(2);
+    EXPECT_EQ(paints, 3);
+    focus.set(0);
+    EXPECT_EQ(paints, 4);
+}
+
 TEST_F(TimelineEditorTest, OverviewRejectsOtherDeckDataAndUpdatesOnPublication) {
-    const QString group("[TimelineTest]");
+    const QString group("[Channel1]");
     ControlObject visible(ConfigKey(group, "timeline_visible"));
     ControlObject id(ConfigKey(group, "timeline_track_id"));
     ControlObject selected(ConfigKey(group, "phrase_selected"));
