@@ -123,38 +123,6 @@ class PlaylistWriter {
     QSet<qint64> m_visitedPlaylists;
 };
 
-QByteArray toJson(const Analysis& analysis) {
-    QJsonArray beats;
-    for (const double millis : analysis.beatMillis) {
-        beats.append(millis);
-    }
-    QJsonArray tempoMarkers;
-    for (const TempoMarker& marker : analysis.tempoMarkers) {
-        tempoMarkers.append(QJsonArray{marker.startMillis, marker.bpm});
-    }
-    QJsonArray cues;
-    for (const Cue& cue : analysis.cues) {
-        QJsonObject object{
-                {QStringLiteral("start"), cue.startMillis},
-                {QStringLiteral("label"), cue.label}};
-        if (cue.hotCueIndex) {
-            object.insert(QStringLiteral("hotcue"), *cue.hotCueIndex);
-        }
-        if (cue.endMillis) {
-            object.insert(QStringLiteral("end"), *cue.endMillis);
-        }
-        if (cue.color) {
-            object.insert(QStringLiteral("color"), RgbColor::toQString(cue.color));
-        }
-        cues.append(object);
-    }
-    return QJsonDocument(QJsonObject{
-                                 {QStringLiteral("beats"), beats},
-                                 {QStringLiteral("tempo"), tempoMarkers},
-                                 {QStringLiteral("cues"), cues}})
-            .toJson(QJsonDocument::Compact);
-}
-
 Analysis fromJson(const QByteArray& json) {
     const auto object = QJsonDocument::fromJson(json).object();
     Analysis analysis;
@@ -273,6 +241,38 @@ void setMemoryCue(::Track* pTrack,
 }
 
 } // anonymous namespace
+
+QByteArray toJson(const Analysis& analysis) {
+    QJsonArray beats;
+    for (const double millis : analysis.beatMillis) {
+        beats.append(millis);
+    }
+    QJsonArray tempoMarkers;
+    for (const TempoMarker& marker : analysis.tempoMarkers) {
+        tempoMarkers.append(QJsonArray{marker.startMillis, marker.bpm});
+    }
+    QJsonArray cues;
+    for (const Cue& cue : analysis.cues) {
+        QJsonObject object{
+                {QStringLiteral("start"), cue.startMillis},
+                {QStringLiteral("label"), cue.label}};
+        if (cue.hotCueIndex) {
+            object.insert(QStringLiteral("hotcue"), *cue.hotCueIndex);
+        }
+        if (cue.endMillis) {
+            object.insert(QStringLiteral("end"), *cue.endMillis);
+        }
+        if (cue.color) {
+            object.insert(QStringLiteral("color"), RgbColor::toQString(cue.color));
+        }
+        cues.append(object);
+    }
+    return QJsonDocument(QJsonObject{
+                                 {QStringLiteral("beats"), beats},
+                                 {QStringLiteral("tempo"), tempoMarkers},
+                                 {QStringLiteral("cues"), cues}})
+            .toJson(QJsonDocument::Compact);
+}
 
 void dropTables(const QSqlDatabase& database) {
     for (const auto& table : {kPlaylistTracksTable, kPlaylistsTable, kLibraryTable}) {
@@ -453,6 +453,28 @@ bool isMainCueAtDefault(const ::Track& track) {
             (pSound && pSound->getPosition().isValid()
                             ? pSound->getPosition()
                             : audio::kStartFramePos);
+}
+
+void removeExistingData(Analysis* pAnalysis, const ::Track& track) {
+    const auto pBeats = track.getBeats();
+    // The beats that are derived from the BPM alone don't have a version
+    if (pBeats && !pBeats->getSubVersion().isEmpty()) {
+        pAnalysis->beatMillis.clear();
+        pAnalysis->tempoMarkers.clear();
+    }
+    const QList<CuePointer> cuePoints = track.getCuePoints();
+    const auto hasCue = [&](const auto& predicate) {
+        return std::any_of(cuePoints.cbegin(), cuePoints.cend(), predicate);
+    };
+    const bool hasHotCues = hasCue([](const CuePointer& pCue) {
+        return pCue->getHotCue() != ::Cue::kNoHotCue;
+    });
+    const bool hasMemoryCues = hasCue([](const CuePointer& pCue) {
+        return pCue->getType() == CueType::Memory;
+    });
+    std::erase_if(pAnalysis->cues, [&](const Cue& cue) {
+        return cue.hotCueIndex ? hasHotCues : hasMemoryCues;
+    });
 }
 
 void applyAnalysis(::Track* pTrack, const Analysis& analysis, double timingOffsetMillis) {

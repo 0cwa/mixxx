@@ -1557,6 +1557,7 @@ add_library(
   src/library/rekordbox/rekordboxexport.cpp
   src/library/rekordbox/rekordboxfeature.cpp
   src/library/rekordbox/rekordboximporter.cpp
+  src/library/rekordbox/rekordboximporthistory.cpp
   src/library/rekordbox/rekordboxlibrary.cpp
   src/library/rekordbox/rekordboxonelibrarywriter.cpp
   src/library/rekordbox/rekordboxpdbreader.cpp
@@ -3172,6 +3173,7 @@ if(BUILD_TESTING)
     src/test/rangelist_test.cpp
     src/test/readaheadmanager_test.cpp
     src/test/rekordboxexporttest.cpp
+    src/test/rekordboximporthistorytest.cpp
     src/test/rekordboximporttest.cpp
     src/test/rekordboxsqltest.cpp
     src/test/rekordboxwritertest.cpp

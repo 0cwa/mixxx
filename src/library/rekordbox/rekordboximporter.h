@@ -45,8 +45,14 @@ struct ImportedTrack {
 /// kLibraryTable.
 ImportedTrack loadImportedTrack(const QSqlDatabase& database, const QVariant& rowId);
 
+/// The stored form of an analysis. Equal analyses have equal texts.
+QByteArray toJson(const Analysis& analysis);
+
 /// Whether the main cue is still where Mixxx puts it by itself.
 bool isMainCueAtDefault(const ::Track& track);
+
+/// Removes the kinds of data from the analysis that the track already has.
+void removeExistingData(Analysis* pAnalysis, const ::Track& track);
 
 /// Applies the beat grid and the cues to a track. timingOffsetMillis accounts
 /// for the different decoder delays of rekordbox and Mixxx.
