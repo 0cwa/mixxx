@@ -153,7 +153,7 @@ Library readMasterDb(const QString& databasePath) {
     QHash<qint64, std::vector<Cue>> cuesByTrack;
     database.forEachRow(
             QStringLiteral("SELECT ContentID, Kind, InMsec, OutMsec, Color, "
-                           "ColorTableIndex, Comment "
+                           "ColorTableIndex, Comment, ActiveLoop "
                            "FROM djmdCue WHERE rb_local_deleted=0 ORDER BY InMsec"),
             [&](const QSqlQuery& query) {
                 Cue cue;
@@ -162,6 +162,8 @@ Library readMasterDb(const QString& databasePath) {
                 const double endMillis = query.value(3).toDouble();
                 if (endMillis > cue.startMillis) {
                     cue.endMillis = endMillis;
+                    cue.isActiveLoop = kind == kCueKindActiveLoop ||
+                            query.value(7).toInt() == 1;
                 }
                 if (kind == kCueKindMemory || kind == kCueKindActiveLoop) {
                     // -1 stands for no color
