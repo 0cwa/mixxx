@@ -2,8 +2,11 @@
 
 #include <gtest/gtest.h>
 
+#include <QSqlQuery>
+
 #include "test/mixxxdbtest.h"
 #include "track/cue.h"
+#include "util/color/predefinedcolorpalettes.h"
 
 using namespace mixxx;
 
@@ -43,6 +46,27 @@ TEST_F(CueDAOTest, MemoryCues) {
     EXPECT_EQ(cues[0]->getLabel(), "Drop");
     EXPECT_FALSE(cues[0]->getEndPosition().isValid());
     EXPECT_EQ(cues[1]->getEndPosition(), audio::FramePos(3000));
+}
+
+TEST_F(CueDAOTest, RepairMemoryCues) {
+    const auto pLabeled = newMemoryCue(1000, 0, RgbColor(0));
+    pLabeled->setLabel(QStringLiteral("Drop"));
+    m_cueDao.saveTrackCues(m_trackId,
+            {newMemoryCue(1000, 0, RgbColor(0)),
+                    newMemoryCue(1000, 0, RgbColor(0)),
+                    pLabeled,
+                    newMemoryCue(2000, 0, RgbColor(0))});
+
+    auto cues = m_cueDao.getCuesForTrack(m_trackId);
+    // A repeated cue is kept if it has been edited
+    ASSERT_EQ(cues.size(), 3);
+    EXPECT_EQ(cues[0]->getColor(), PredefinedColorPalettes::kDefaultMemoryCueColor);
+    EXPECT_EQ(cues[1]->getLabel(), "Drop");
+
+    m_cueDao.saveTrackCues(m_trackId, cues);
+    QSqlQuery query("SELECT COUNT(*) FROM cues", dbConnection());
+    ASSERT_TRUE(query.next());
+    EXPECT_EQ(query.value(0).toInt(), 3);
 }
 
 } // namespace

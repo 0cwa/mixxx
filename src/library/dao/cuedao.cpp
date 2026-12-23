@@ -3,10 +3,12 @@
 #include <QThread>
 #include <QVariant>
 #include <QtDebug>
+#include <algorithm>
 
 #include "engine/engine.h"
 #include "library/queryutil.h"
 #include "util/assert.h"
+#include "util/color/predefinedcolorpalettes.h"
 #include "util/color/rgbcolor.h"
 #include "util/db/fwdsqlquery.h"
 #include "util/logger.h"
@@ -62,6 +64,10 @@ CuePointer cueFromRow(const QSqlRecord& row) {
         qWarning() << "Discard black hot cue" << hotcue << "found in database at position 0";
         return CuePointer();
     }
+    if (type == mixxx::CueType::Memory && *color == mixxx::RgbColor(0)) {
+        // Earlier builds stored black if rekordbox had no color
+        color = mixxx::PredefinedColorPalettes::kDefaultMemoryCueColor;
+    }
     CuePointer pCue(new Cue(id,
             type,
             position,
@@ -70,6 +76,15 @@ CuePointer cueFromRow(const QSqlRecord& row) {
             label,
             *color));
     return pCue;
+}
+
+bool isEqualMemoryCue(const Cue& lhs, const Cue& rhs) {
+    return lhs.getType() == mixxx::CueType::Memory &&
+            rhs.getType() == mixxx::CueType::Memory &&
+            lhs.getPosition() == rhs.getPosition() &&
+            lhs.getLengthFrames() == rhs.getLengthFrames() &&
+            lhs.getLabel() == rhs.getLabel() &&
+            lhs.getColor() == rhs.getColor();
 }
 
 } // namespace
@@ -110,6 +125,14 @@ QList<CuePointer> CueDAO::getCuesForTrack(TrackId trackId) const {
                 cues.removeOne(pDuplicateCue);
             }
             hotCuesByNumber.insert(hotCueNumber, pCue);
+        }
+        // Earlier builds added all memory cues again with every import. The
+        // dropped ones are deleted when the track is saved.
+        if (std::any_of(cues.cbegin(), cues.cend(), [&](const CuePointer& pOther) {
+                return isEqualMemoryCue(*pCue, *pOther);
+            })) {
+            kLogger.debug() << "Dropping repeated memory cue" << pCue->getId();
+            continue;
         }
         cues.push_back(pCue);
     }
