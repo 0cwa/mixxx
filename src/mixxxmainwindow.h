@@ -27,9 +27,7 @@ namespace skin {
 class SkinLoader;
 }
 
-#ifdef __ENGINEPRIME__
 class LibraryExporter;
-#endif
 
 } // namespace mixxx
 
@@ -152,10 +150,8 @@ class MixxxMainWindow : public QMainWindow {
     DlgPreferences* m_pPrefDlg;
     parented_ptr<DlgKeywheel> m_pKeywheel;
 
-#ifdef __ENGINEPRIME__
     // Library exporter
     std::unique_ptr<mixxx::LibraryExporter> m_pLibraryExporter;
-#endif
 
     mixxx::preferences::Tooltips m_toolTipsCfg;
 

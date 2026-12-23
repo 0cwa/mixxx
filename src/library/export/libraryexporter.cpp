@@ -1,9 +1,13 @@
 #include "library/export/libraryexporter.h"
 
+#include <QMessageBox>
 #include <QProgressDialog>
 
+#ifdef __ENGINEPRIME__
 #include "library/export/engineprimeexportjob.h"
 #include "library/export/engineprimeexportrequest.h"
+#endif
+#include "library/export/rekordboxexportjob.h"
 #include "moc_libraryexporter.cpp"
 #include "util/parented_ptr.h"
 
@@ -23,10 +27,16 @@ void LibraryExporter::requestExportWithOptionalInitialSelection(
     if (!m_pDialog) {
         m_pDialog = make_parented<DlgLibraryExport>(
                 this, m_pConfig, m_pTrackCollectionManager);
+#ifdef __ENGINEPRIME__
         connect(m_pDialog.get(),
                 &DlgLibraryExport::startEnginePrimeExport,
                 this,
                 &LibraryExporter::beginEnginePrimeExport);
+#endif
+        connect(m_pDialog.get(),
+                &DlgLibraryExport::startRekordboxExport,
+                this,
+                &LibraryExporter::beginRekordboxExport);
     } else {
         m_pDialog->show();
         m_pDialog->raise();
@@ -39,31 +49,51 @@ void LibraryExporter::requestExportWithOptionalInitialSelection(
     m_pDialog->setInitialSelection(initialSelectedCrateId, initialSelectedPlaylistId);
 }
 
+#ifdef __ENGINEPRIME__
 void LibraryExporter::beginEnginePrimeExport(
         QSharedPointer<EnginePrimeExportRequest> pRequest) {
+    runJob(make_parented<EnginePrimeExportJob>(
+                   this,
+                   m_pTrackCollectionManager,
+                   pRequest),
+            tr("Exporting to Engine DJ..."));
+}
+#endif
+
+void LibraryExporter::beginRekordboxExport(const RekordboxExportRequest& request) {
+    runJob(make_parented<RekordboxExportJob>(
+                   this,
+                   m_pTrackCollectionManager,
+                   request),
+            tr("Exporting to Rekordbox device..."));
+}
+
+void LibraryExporter::runJob(LibraryExportJob* pJob, const QString& progressText) {
     // Note that the job will run in a background thread.
-    auto pJobThread = make_parented<EnginePrimeExportJob>(
-            this,
-            m_pTrackCollectionManager,
-            pRequest);
-    connect(pJobThread, &EnginePrimeExportJob::finished, pJobThread, &QObject::deleteLater);
+    connect(pJob, &LibraryExportJob::finished, pJob, &QObject::deleteLater);
 
     // TODO(XXX) The conclusion of the export (succeeded/failed) could be better
     //  presented as a user notification, rather than using a message box, if
     //  such functionality is added to Mixxx.
-    connect(pJobThread,
-            &EnginePrimeExportJob::completed,
+    connect(pJob,
+            &LibraryExportJob::completed,
             this,
-            [](int numTracks, int numCrates, int numPlaylists) {
-                QMessageBox::information(nullptr,
-                        tr("Export Completed"),
-                        QString{tr("Exported %1 track(s), %2 crate(s), and %3 playlist(s).")}
+            [](int numTracks, int numCrates, int numPlaylists, int numTracksSkipped) {
+                QString message =
+                        tr("Exported %1 track(s), %2 crate(s), and %3 playlist(s).")
                                 .arg(numTracks)
                                 .arg(numCrates)
-                                .arg(numPlaylists));
+                                .arg(numPlaylists);
+                if (numTracksSkipped > 0) {
+                    message += QStringLiteral("\n\n") +
+                            tr("%1 track(s) were skipped, because the file is "
+                               "missing or its format is not supported.")
+                                    .arg(numTracksSkipped);
+                }
+                QMessageBox::information(nullptr, tr("Export Completed"), message);
             });
-    connect(pJobThread,
-            &EnginePrimeExportJob::failed,
+    connect(pJob,
+            &LibraryExportJob::failed,
             this,
             [](const QString& message) {
                 QMessageBox::critical(nullptr, tr("Export Failed"), message);
@@ -71,23 +101,23 @@ void LibraryExporter::beginEnginePrimeExport(
 
     // Construct a dialog to monitor job progress and offer cancellation.
     auto pProgressDlg = make_parented<QProgressDialog>(this);
-    pProgressDlg->setLabelText(tr("Exporting to Engine DJ..."));
+    pProgressDlg->setLabelText(progressText);
     pProgressDlg->setMinimumDuration(0);
-    connect(pJobThread,
-            &EnginePrimeExportJob::jobMaximum,
+    connect(pJob,
+            &LibraryExportJob::jobMaximum,
             pProgressDlg,
             &QProgressDialog::setMaximum);
-    connect(pJobThread,
-            &EnginePrimeExportJob::jobProgress,
+    connect(pJob,
+            &LibraryExportJob::jobProgress,
             pProgressDlg,
             &QProgressDialog::setValue);
-    connect(pJobThread, &EnginePrimeExportJob::finished, pProgressDlg, &QObject::deleteLater);
+    connect(pJob, &LibraryExportJob::finished, pProgressDlg, &QObject::deleteLater);
     connect(pProgressDlg,
             &QProgressDialog::canceled,
-            pJobThread,
-            &EnginePrimeExportJob::slotCancel);
+            pJob,
+            &LibraryExportJob::slotCancel);
 
-    pJobThread->start();
+    pJob->start();
 }
 
 } // namespace mixxx

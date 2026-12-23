@@ -66,9 +66,7 @@ class WMainMenuBar : public QMenuBar {
     void loadTrackToDeck(int deck);
     void reloadSkin();
     void rescanLibrary();
-#ifdef __ENGINEPRIME__
     void exportLibrary();
-#endif
     void searchInCurrentView();
     void searchInAllTracks();
     void showAutoDJ();

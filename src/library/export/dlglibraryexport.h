@@ -18,13 +18,11 @@ class CrateId;
 namespace mixxx {
 
 struct EnginePrimeExportRequest;
+struct LibraryExportRequest;
+struct RekordboxExportRequest;
 
 /// The DlgLibraryExport class is a UI window that gathers information from
 /// the user about how they would like to export the Mixxx library.
-///
-/// Currently, the dialog only supports exporting to the Engine Library format,
-/// but in future it is expected that this dialog could be expanded to include
-/// other formats, and generate different export signals accordingly.
 class DlgLibraryExport : public QDialog {
     Q_OBJECT
 
@@ -48,12 +46,28 @@ class DlgLibraryExport : public QDialog {
     /// details of the request are provided as part of the signal.
     void startEnginePrimeExport(QSharedPointer<mixxx::EnginePrimeExportRequest>);
 
+    /// Likewise for a USB device or SD card in the format of rekordbox.
+    void startRekordboxExport(const mixxx::RekordboxExportRequest& request);
+
   private slots:
     void browseExportDirectory();
     void exportRequested();
+    void formatChanged();
 
   private:
+    enum class Format {
+        EngineDj,
+        RekordboxDevice,
+    };
+
+    Format selectedFormat() const;
+    void addSelection(LibraryExportRequest* pRequest) const;
     void checkExistingDatabase();
+#ifdef __ENGINEPRIME__
+    void requestEnginePrimeExport();
+    void checkExistingEnginePrimeDatabase();
+#endif
+    void checkExistingRekordboxDevice();
 
     UserSettingsPointer m_pConfig;
     TrackCollectionManager* m_pTrackCollectionManager;
@@ -63,6 +77,8 @@ class DlgLibraryExport : public QDialog {
     parented_ptr<QListWidget> m_pCratesList;
     parented_ptr<QListWidget> m_pPlaylistsList;
     parented_ptr<QLineEdit> m_pExportDirectoryTextField;
+    parented_ptr<QComboBox> m_pFormatCombo;
+    parented_ptr<QLabel> m_pVersionLabel;
     parented_ptr<QComboBox> m_pVersionCombo;
     parented_ptr<QLabel> m_pExistingDatabaseLabel;
 };

@@ -1,7 +1,5 @@
 #include "library/rekordbox/rekordboxfeature.h"
 
-#include <mp3guessenc.h>
-
 #include <QDir>
 #include <QFile>
 #include <QFileDialog>
@@ -18,6 +16,7 @@
 #include "library/library.h"
 #include "library/queryutil.h"
 #include "library/rekordbox/rekordboxanlzreader.h"
+#include "library/rekordbox/rekordboxconverter.h"
 #include "library/rekordbox/rekordboximporter.h"
 #include "library/rekordbox/rekordboxpdbreader.h"
 #include "library/rekordbox/rekordboxsqlreader.h"
@@ -381,54 +380,7 @@ TrackPointer RekordboxPlaylistModel::getTrack(const QModelIndex& index) const {
         return track;
     }
 
-    // The following code accounts for timing offsets required to
-    // correctly align timing information (cue points, loops, beatgrids)
-    // exported from Rekordbox. This is caused by different MP3
-    // decoders treating MP3s encoded in a variety of different cases
-    // differently. The mp3guessenc library is used to determine which
-    // case the MP3 is classified in. See the following PR for more
-    // detailed information:
-    // https://github.com/mixxxdj/mixxx/pull/2119
-
-    int timingOffset = 0;
-
-    if (location.endsWith(".mp3", Qt::CaseInsensitive)) {
-        int timingShiftCase = mp3guessenc_timing_shift_case(location.toStdString().c_str());
-
-        qDebug() << "Timing shift case:" << timingShiftCase << "for MP3 file:" << location;
-
-        switch (timingShiftCase) {
-#ifdef __COREAUDIO__
-        case EXIT_CODE_CASE_A:
-            timingOffset = 12;
-            break;
-        case EXIT_CODE_CASE_B:
-            timingOffset = 13;
-            break;
-        case EXIT_CODE_CASE_C:
-            timingOffset = 26;
-            break;
-        case EXIT_CODE_CASE_D:
-            timingOffset = 50;
-            break;
-#elif defined(__MAD__)
-        case EXIT_CODE_CASE_A:
-        case EXIT_CODE_CASE_D:
-            timingOffset = 26;
-            break;
-#elif defined(__FFMPEG__)
-        case EXIT_CODE_CASE_D:
-            timingOffset = 26;
-            break;
-#endif
-        }
-    }
-
-#ifdef __COREAUDIO__
-    if (location.toLower().endsWith(".m4a")) {
-        timingOffset = 48;
-    }
-#endif
+    const double timingOffset = mixxx::rekordbox::timingOffsetMillis(location);
 
     const auto importedTrack = mixxx::rekordbox::loadImportedTrack(m_database,
             getFieldVariant(index, ColumnCache::COLUMN_PLAYLISTTRACKSTABLE_TRACKID));

@@ -7,9 +7,7 @@
 
 #include "analyzer/trackanalysisscheduler.h"
 #include "library/library_decl.h"
-#ifdef __ENGINEPRIME__
 #include "library/trackset/crate/crateid.h"
-#endif
 #include "preferences/usersettings.h"
 #include "track/track_decl.h"
 #include "util/db/dbconnectionpool.h"
@@ -35,11 +33,9 @@ class WLibrarySidebar;
 class WLibrary;
 class QAbstractItemModel;
 
-#ifdef __ENGINEPRIME__
 namespace mixxx {
 class LibraryExporter;
 } // namespace mixxx
-#endif
 
 // A Library class is a container for all the model-side aspects of the library.
 // A library widget can be attached to the Library object by calling bindLibraryWidget.
@@ -114,9 +110,7 @@ class Library: public QObject {
     bool requestRemoveDir(const QString& directory, LibraryRemovalType removalType);
     bool requestRelocateDir(const QString& previousDirectory, const QString& newDirectory);
 
-#ifdef __ENGINEPRIME__
     std::unique_ptr<mixxx::LibraryExporter> makeLibraryExporter(QWidget* parent);
-#endif
 
   public slots:
     void slotShowTrackModel(QAbstractItemModel* model);
@@ -163,11 +157,9 @@ class Library: public QObject {
     void selectTrack(const TrackId&);
     void trackSelected(TrackPointer pTrack);
     void analyzeTracks(const QList<AnalyzerScheduledTrack>& tracks);
-#ifdef __ENGINEPRIME__
     void exportLibrary();
     void exportCrate(CrateId crateId);
     void exportPlaylist(int playlistId);
-#endif
     void saveModelState();
     void restoreModelState();
 
