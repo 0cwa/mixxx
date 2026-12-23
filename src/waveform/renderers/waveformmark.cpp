@@ -21,6 +21,9 @@ namespace {
 // would count as hovering over the WaveformMark.
 constexpr float lineHoverPadding = 5.0;
 
+constexpr qreal kMemoryCueTriangleHalfWidth = 5;
+constexpr qreal kMemoryCueTriangleHeight = 8;
+
 Qt::Alignment decodeAlignmentFlags(const QString& alignString, Qt::Alignment defaultFlags) {
     const QStringList stringFlags = alignString.toLower().split('|', Qt::SkipEmptyParts);
     Qt::Alignment hflags;
@@ -328,6 +331,36 @@ void WaveformMark::setBaseColor(QColor baseColor, int dimBrightThreshold) {
     setNeedsImageUpdate();
 }
 
+void WaveformMark::setMemoryCue(const CuePointer& pCue, int dimBrightThreshold) {
+    VERIFY_OR_DEBUG_ASSERT(pCue) {
+        return;
+    }
+    m_pMemoryCue = pCue;
+    m_showUntilNext = true;
+    const Cue::StartAndEndPositions position = pCue->getStartAndEndPosition();
+    m_memoryCuePosition = position.startPosition.toEngineSamplePosMaybeInvalid();
+    m_memoryCueEndPosition = position.startPosition.isValid() &&
+                    position.endPosition.isValid() &&
+                    position.startPosition < position.endPosition
+            ? position.endPosition.toEngineSamplePos()
+            : Cue::kNoPosition;
+    setText(pCue->getLabel());
+    setBaseColor(mixxx::RgbColor::toQColor(pCue->getColor()), dimBrightThreshold);
+}
+
+void WaveformMark::drawMemoryCueTriangle(
+        QPainter* pPainter, QPointF base, bool pointsUp) const {
+    const qreal height = pointsUp ? -kMemoryCueTriangleHeight : kMemoryCueTriangleHeight;
+    QPainterPath triangle;
+    triangle.moveTo(base.x() - kMemoryCueTriangleHalfWidth, base.y());
+    triangle.lineTo(base.x() + kMemoryCueTriangleHalfWidth, base.y());
+    triangle.lineTo(base.x(), base.y() + height);
+    triangle.closeSubpath();
+    pPainter->fillPath(triangle, fillColor());
+    pPainter->setPen(borderColor());
+    pPainter->drawPath(triangle);
+}
+
 bool WaveformMark::lineHovered(QPoint point, Qt::Orientation orientation) const {
     if (orientation == Qt::Vertical) {
         // Note that for vertical orientation, breadth is set to the width.
@@ -633,6 +666,73 @@ QImage WaveformMark::performImageGeneration(qreal devicePixelRatio,
     return image;
 }
 
+QImage WaveformMark::generateMemoryCueImage(qreal devicePixelRatio) {
+    if (m_breadth == 0.0f) {
+        return {};
+    }
+
+    // The triangle is centered on the line. It always stays at the edge, where
+    // it covers little of other labels at the same position. The label, if
+    // there is one, is next to it.
+    const MarkerGeometry geometry{m_text, false, m_align, m_breadth, m_level};
+    const qreal lineX = kMemoryCueTriangleHalfWidth + 0.5;
+    const qreal triangleRight = lineX + kMemoryCueTriangleHalfWidth + 1;
+    QRectF labelRect = geometry.labelRect();
+    labelRect.moveLeft(triangleRight + 0.5);
+    const bool alignBottom = (m_align & Qt::AlignVertical_Mask) == Qt::AlignBottom;
+    const qreal baseY = alignBottom ? m_breadth - 0.5 : 0.5;
+    QRectF area(lineX - kMemoryCueTriangleHalfWidth,
+            alignBottom ? baseY - kMemoryCueTriangleHeight : baseY,
+            2 * kMemoryCueTriangleHalfWidth,
+            kMemoryCueTriangleHeight);
+    qreal width = triangleRight;
+    if (!m_text.isEmpty()) {
+        area = area.united(labelRect);
+        width = std::ceil(labelRect.right() + 0.5);
+    }
+
+    m_label.setAreaRect(area);
+    m_linePosition = static_cast<float>(lineX);
+    m_offset = -(m_linePosition - 0.5f);
+
+    const QSize size(static_cast<int>(std::lround(width * devicePixelRatio)),
+            static_cast<int>(std::lround(m_breadth * devicePixelRatio)));
+    if (size.isEmpty()) {
+        return {};
+    }
+    QImage image{size, QImage::Format_ARGB32_Premultiplied};
+    VERIFY_OR_DEBUG_ASSERT(!image.isNull()) {
+        return image;
+    }
+    image.setDevicePixelRatio(devicePixelRatio);
+    image.fill(Qt::transparent);
+
+    QPainter painter(&image);
+    painter.setRenderHint(QPainter::TextAntialiasing);
+    painter.setRenderHint(QPainter::Antialiasing);
+
+    painter.setPen(fillColor());
+    painter.drawLine(QLineF(lineX, 0, lineX, m_breadth));
+    painter.setPen(borderColor());
+    painter.drawLine(QLineF(lineX - 1, 0, lineX - 1, m_breadth));
+    painter.drawLine(QLineF(lineX + 1, 0, lineX + 1, m_breadth));
+
+    drawMemoryCueTriangle(&painter, QPointF(lineX, baseY), alignBottom);
+
+    if (!m_text.isEmpty()) {
+        QPainterPath path;
+        path.addRoundedRect(labelRect, 2, 2);
+        painter.fillPath(path, fillColor());
+        painter.setPen(borderColor());
+        painter.drawPath(path);
+        painter.setPen(labelColor());
+        painter.setFont(geometry.font());
+        const QRectF contentRect = geometry.contentRect();
+        painter.drawText(labelRect.center() - contentRect.center(), m_text);
+    }
+    return image;
+}
+
 std::optional<WaveformMark::WaveformMarkConstructionError> WaveformMark::validate() const {
     auto checkPath = [](const auto& path) {
         return !std::get<QString>(path).isEmpty() && !QFileInfo(std::get<QString>(path)).exists();
@@ -676,6 +776,10 @@ std::optional<WaveformMark::WaveformMarkConstructionError> WaveformMark::validat
 
 QImage WaveformMark::generateImage(qreal devicePixelRatio) {
     DEBUG_ASSERT(needsImageUpdate());
+
+    if (m_pMemoryCue) {
+        return generateMemoryCueImage(devicePixelRatio);
+    }
 
     QString label = m_text;
 

@@ -5,6 +5,7 @@
 
 #include "control/controlproxy.h"
 #include "moc_wwaveformviewer.cpp"
+#include "track/track.h"
 #include "util/dnd.h"
 #include "util/math.h"
 #include "waveform/waveformwidgetfactory.h"
@@ -331,6 +332,13 @@ void WWaveformViewer::setWaveformWidget(WaveformWidgetAbstract* pWaveformWidget)
 
 CuePointer WWaveformViewer::getCuePointerFromCueMark(WaveformMarkPointer pMark) const {
     if (m_pWaveformWidget && pMark) {
+        if (const CuePointer& pMemoryCue = pMark->getMemoryCue()) {
+            // It may have been deleted while the mark is hovered
+            const TrackPointer pTrack = m_pWaveformWidget->getTrackInfo();
+            return pTrack && pTrack->getCuePoints().contains(pMemoryCue)
+                    ? pMemoryCue
+                    : CuePointer();
+        }
         return m_pWaveformWidget->getCuePointerFromIndex(pMark->getHotCue());
     }
     return {};
