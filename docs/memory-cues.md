@@ -1,7 +1,9 @@
 # Memory cues: redesign and place in the rekordbox stack
 
-Status: step A and the export mapping are implemented. Memory cues are stored,
-imported and exported, but can't be seen or used on the decks before B and C.
+Status: implemented as draft PRs. A is #118, B #119, C #120, D #122 and E #121.
+The export of active loops is #123, and its base branch `rekordbox/all-features`
+contains everything else. Still open: buttons in skins other than LateNight, the
+QML interface, and tests with a real player and real rekordbox data.
 
 ## What memory cues are
 
@@ -176,13 +178,17 @@ from hot cues, so they are not converted automatically.
              └ B  memory cue controls                     NEW
                 └ C  markers, buttons and menus           NEW
                    └ E  active loops                      NEW
+
+D and E are merged in rekordbox/all-features
+ └ export of active loops                                 NEW
 ```
 
 A goes before the writers so that no step of the stack exports memory cues as
 hot cues. It stays above #112 so that the four import PRs don't have to wait for
 an agreement about the new type. Its first commit contains no rekordbox code and
-can be proposed to upstream on its own. Only #113 to #116 need rebasing. B, C
-and E don't touch rekordbox files, so they can be reviewed at the same time.
+can be proposed to upstream on its own. Only #113 to #116 need rebasing. B and C
+don't touch rekordbox files, so they can be reviewed at the same time. The last
+commit of E reads the setting from rekordbox.
 
 ### The features from the closed PRs
 
@@ -195,7 +201,7 @@ and E don't touch rekordbox files, so they can be reviewed at the same time.
 | Safe database reading (#102) | Mostly in #111 already: it reads without locking, checks whether the files changed meanwhile and tries again. No new PR. |
 | Saved downbeats (#103) | Not in this stack. Upstream is designing downbeats (#16491), and they belong to all beat grids. Until then, export places the downbeat on the main cue. |
 
-D, permanent import: a command that adds the selected tracks or playlists to the
+D, permanent import: a command that adds a library, folder or playlist to the
 Mixxx library, with their beat grid and cues, and creates the playlists. Doing
 it again updates only tracks whose cues were not edited in Mixxx since. A track
 whose files moved is handled by Mixxx's own relocation. The separate source
