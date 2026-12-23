@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <QSignalSpy>
 #include <QTest>
 #include <gsl/pointers>
 
@@ -139,6 +140,30 @@ class PlayerManagerTest : public MixxxDbTest, SoundSourceProviderRegistration {
     std::shared_ptr<RecordingManager> m_pRecordingManager;
     std::shared_ptr<Library> m_pLibrary;
 };
+
+TEST_F(PlayerManagerTest, EjectAfterPrefetchDiscardsPendingChunks) {
+    auto* deck = m_pPlayerManager->getDeck(0);
+    auto track = getOrAddTrackByLocation(getTestDir().filePath(QStringLiteral("sine-30.wav")));
+    ASSERT_TRUE(track);
+    auto* buffer = deck->getEngineDeck()->getEngineBuffer();
+    QSignalSpy loaded(deck, &BaseTrackPlayer::newTrackLoaded);
+    deck->slotLoadTrack(track,
+#ifdef __STEM__
+            mixxx::StemChannelSelection(),
+#endif
+            false);
+    m_pEngine->process(1024);
+    ASSERT_TRUE(!loaded.isEmpty() || loaded.wait(5000));
+    m_pEngine->process(1024);
+    QTest::qWait(50);
+    buffer->ejectTrack();
+    ASSERT_TRUE(QTest::qWaitFor([&] {
+        m_pEngine->process(1024);
+        return !deck->getLoadedTrack();
+    }, 5000));
+    EXPECT_FALSE(buffer->isTrackLoaded());
+    EXPECT_EQ(ControlObject::get(ConfigKey(deck->getGroup(), "play")), 0);
+}
 
 TEST_F(PlayerManagerTest, UnEjectTest) {
     // Ejecting an empty deck with no previously-recorded ejected track has no effect.

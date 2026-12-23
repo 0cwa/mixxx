@@ -236,19 +236,20 @@ void CachingReader::process() {
         auto* pChunk = update.takeFromWorker();
         if (pChunk) {
             // Result of a read request (with a chunk)
-            DEBUG_ASSERT(m_state.loadRelaxed() != STATE_IDLE);
+            const auto state = m_state.loadAcquire();
+            DEBUG_ASSERT(state != STATE_IDLE);
             DEBUG_ASSERT(
                     update.status == CHUNK_READ_SUCCESS ||
                     update.status == CHUNK_READ_EOF ||
                     update.status == CHUNK_READ_INVALID ||
                     update.status == CHUNK_READ_DISCARDED);
-            if (m_state.loadAcquire() == STATE_TRACK_LOADING) {
+            if (state == STATE_TRACK_LOADING || state == STATE_TRACK_UNLOADING) {
                 // Discard all results from pending read requests for the
                 // previous track before the next track has been loaded.
                 freeChunk(pChunk);
                 continue;
             }
-            DEBUG_ASSERT(m_state.loadRelaxed() == STATE_TRACK_LOADED);
+            DEBUG_ASSERT(state == STATE_TRACK_LOADED);
             if (update.status == CHUNK_READ_SUCCESS) {
                 // Insert or freshen the chunk in the MRU/LRU list after
                 // obtaining ownership from the worker.
