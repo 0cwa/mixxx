@@ -1,4 +1,7 @@
+#include <QEventLoop>
 #include <QFile>
+#include <QThread>
+#include <QTimer>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QProcess>
@@ -12,6 +15,7 @@
 #include "library/dateformatbroadcaster.h"
 #include "library/library_prefs.h"
 #include "library/timelineeditor.h"
+#include "library/timelinereader.h"
 #include "test/librarytest.h"
 #include "track/track.h"
 
@@ -454,6 +458,89 @@ TEST_F(TimelineEditorTest, BulkVisibilityIsIndependentIdempotentAndAtomic) {
     EXPECT_FALSE(m_track->isDirty());
     EXPECT_EQ(scalar("SELECT payload FROM track_structure").toByteArray(), payload);
     EXPECT_EQ(scalar("SELECT revision FROM track_structure").toInt(), 1);
+}
+
+TEST_F(TimelineEditorTest, SameRoleEdgesCanMoveFreelyWithoutCrossingOrMovingCuts) {
+    auto editor = open();
+    const auto a = QUuid::createUuid();
+    const auto b = QUuid::createUuid();
+    const auto c = QUuid::createUuid();
+    const auto edge = Timeline::Kind::SectionEdge;
+    const auto manual = Timeline::Source::Manual;
+    ASSERT_TRUE(editor.edit(0, {a, FramePos(100), edge, manual, "Groove"}));
+    ASSERT_TRUE(editor.edit(1, {b, FramePos(300), edge, manual, "Groove"}));
+    ASSERT_TRUE(editor.edit(2, {c, FramePos(200), Timeline::Kind::PlayableCut, manual, {}}));
+    EXPECT_FALSE(editor.move(2, a, FramePos(201), "Groove"));
+    EXPECT_FALSE(editor.move(3, a, FramePos(300), "Groove"));
+    EXPECT_FALSE(editor.move(3, b, FramePos(50), "Build"));
+    EXPECT_FALSE(editor.move(3, a, FramePos(301), "Groove"));
+    ASSERT_TRUE(editor.move(3, a, FramePos(251.25), "Groove"));
+    ASSERT_EQ(editor.snapshot()->points().size(), 3u);
+    EXPECT_EQ(editor.snapshot()->points()[0].id, c);
+    EXPECT_EQ(editor.snapshot()->points()[0].frame, FramePos(200));
+    EXPECT_EQ(editor.snapshot()->points()[1].id, a);
+    EXPECT_EQ(editor.snapshot()->points()[1].frame, FramePos(251.25));
+    EXPECT_EQ(editor.snapshot()->points()[2].id, b);
+    ASSERT_TRUE(editor.remove(4, b));
+    ASSERT_EQ(editor.snapshot()->points().size(), 2u);
+    ASSERT_EQ(editor.snapshot()->dismissals().size(), 1u);
+    EXPECT_GT(editor.snapshot()->dismissals().front().start, FramePos(251.25));
+    ASSERT_TRUE(editor.undo(5));
+    EXPECT_TRUE(editor.snapshot()->dismissals().empty());
+    ASSERT_EQ(save(editor), Save::Saved);
+    ASSERT_NO_FATAL_FAILURE(reload());
+    EXPECT_EQ(open().snapshot()->points(), editor.snapshot()->points());
+}
+
+TEST_F(TimelineEditorTest, RemovingAnEdgeAtZeroProtectsOnlyItsOwnIntentAndInterval) {
+    auto editor = open();
+    auto first = cut(0);
+    auto second = cut(8);
+    auto other = cut(0);
+    other.kind = Timeline::Kind::SectionEdge;
+    ASSERT_TRUE(editor.edit(0, first));
+    ASSERT_TRUE(editor.edit(1, second));
+    ASSERT_TRUE(editor.edit(2, other));
+    ASSERT_TRUE(editor.remove(3, first.id));
+    const auto state = editor.snapshot();
+    ASSERT_EQ(state->dismissals().size(), 1u);
+    EXPECT_EQ(state->dismissals().front().start, FramePos(0));
+    EXPECT_EQ(state->dismissals().front().end, FramePos(4));
+    EXPECT_EQ(state->points().front(), other);
+    EXPECT_EQ(state->points().back(), second);
+    EXPECT_FALSE(editor.remove(4, first.id));
+    auto restored = cut(3.9);
+    restored.source = Timeline::Source::Imported;
+    EXPECT_FALSE(editor.edit(4, restored));
+    restored.frame = FramePos(4);
+    EXPECT_TRUE(editor.edit(4, restored));
+}
+
+TEST_F(TimelineEditorTest, SupersededAudioReadCannotPublishAndPeaksKeepTheSourceIdentity) {
+    mixxx::TimelineReader reader;
+    QEventLoop wait;
+    bool stale = false;
+    bool current = false;
+    reader.start(&wait, m_path, false, [&](auto) { stale = true; });
+    reader.start(&wait, m_path, true, [&](auto result) {
+        EXPECT_EQ(result.source, m_source);
+        EXPECT_TRUE(result.source.isCurrent(m_path));
+        EXPECT_FALSE(result.peaks.empty());
+        EXPECT_LE(result.peaks.size(), 16384u);
+        EXPECT_TRUE(std::any_of(result.peaks.begin(), result.peaks.end(),
+                [](float value) { return value > 0.1f; }));
+        EXPECT_EQ(QThread::currentThread(), wait.thread());
+        current = true;
+        wait.quit();
+    });
+    QTimer::singleShot(5000, &wait, &QEventLoop::quit);
+    wait.exec();
+    EXPECT_FALSE(stale);
+    EXPECT_TRUE(current);
+    std::atomic_bool cancelled{true};
+    std::vector<float> peaks;
+    EXPECT_FALSE(Source::read(m_path, &peaks, &cancelled).isCurrent(m_path));
+    EXPECT_TRUE(peaks.empty());
 }
 
 class TimelineRestartTest : public MixxxTest, SoundSourceProviderRegistration {

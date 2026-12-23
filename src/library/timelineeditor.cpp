@@ -4,6 +4,7 @@
 #include <QFileInfo>
 #include <QScopeGuard>
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 #include "sources/soundsourceproxy.h"
@@ -12,7 +13,15 @@
 
 namespace mixxx {
 
-TimelineSource TimelineSource::read(const QString& path) {
+TimelineSource TimelineSource::read(const QString& path,
+        std::vector<float>* pPeaks,
+        const std::atomic_bool* pCancel) {
+    if (pPeaks) {
+        pPeaks->clear();
+    }
+    if (pCancel && pCancel->load()) {
+        return {};
+    }
     const QFileInfo file(path);
     if (!file.isFile()) {
         return {};
@@ -42,7 +51,13 @@ TimelineSource TimelineSource::read(const QString& path) {
     SampleBuffer buffer(kChunkFrames * channels);
     QCryptographicHash hash(QCryptographicHash::Sha256);
     hash.addData(QByteArray::number(channels));
+    const auto total = remaining.length();
+    const auto binCount = static_cast<size_t>(std::min<SINT>(total, 16384));
+    std::vector<float> peaks(pPeaks ? binCount : 0);
     while (!remaining.empty()) {
+        if (pCancel && pCancel->load()) {
+            return {};
+        }
         const auto range = remaining.splitAndShrinkFront(
                 std::min(remaining.length(), kChunkFrames));
         const auto expected = intersect(range, readable);
@@ -59,11 +74,26 @@ TimelineSource TimelineSource::read(const QString& path) {
             }
         }
         const auto samples = buffer.span().first(range.length() * channels);
+        if (pPeaks) {
+            const auto* sample = samples.data();
+            for (auto frame = range.start(); frame < range.end(); ++frame) {
+                const auto bin = static_cast<size_t>(frame) * binCount / total;
+                for (int channel = 0; channel < channels; ++channel, ++sample) {
+                    peaks[bin] = std::max(peaks[bin], std::abs(*sample));
+                }
+            }
+        }
         hash.addData(QByteArrayView(reinterpret_cast<const char*>(samples.data()),
                 static_cast<qsizetype>(samples.size_bytes())));
     }
     result.m_fingerprint = hash.result();
-    return result.isCurrent(path) ? result : TimelineSource{};
+    if (!result.isCurrent(path) || (pCancel && pCancel->load())) {
+        return {};
+    }
+    if (pPeaks) {
+        *pPeaks = std::move(peaks);
+    }
+    return result;
 }
 
 bool TimelineSource::isCurrent(const QString& path) const {
@@ -113,6 +143,56 @@ bool TimelineEditor::restore(
 bool TimelineEditor::setMeter(uint64_t revision,
         std::vector<MusicalTimeline::MeterSection> sections) {
     return m_draft && stage(m_draft->setMeter(revision, std::move(sections)));
+}
+
+bool TimelineEditor::move(uint64_t revision, const QUuid& id, audio::FramePos frame, QString role) {
+    if (!m_draft || !frame.isValid()) {
+        return false;
+    }
+    const auto& points = m_draft->points();
+    const auto selected = std::find_if(points.begin(), points.end(),
+            [&id](const auto& point) { return point.id == id; });
+    if (selected == points.end() || (selected->frame == frame && selected->role == role &&
+            selected->source == MusicalTimeline::Source::Manual)) {
+        return false;
+    }
+    for (const auto& point : points) {
+        if (point.kind != selected->kind || point.id == id) {
+            continue;
+        }
+        if (point.frame < selected->frame ? frame <= point.frame : frame >= point.frame) {
+            return false;
+        }
+    }
+    return edit(revision, {id, frame, selected->kind, MusicalTimeline::Source::Manual, std::move(role)});
+}
+
+bool TimelineEditor::remove(uint64_t revision, const QUuid& id) {
+    if (!m_draft) {
+        return false;
+    }
+    const auto& points = m_draft->points();
+    const auto selected = std::find_if(points.begin(), points.end(),
+            [&id](const auto& point) { return point.id == id; });
+    if (selected == points.end()) {
+        return false;
+    }
+    const auto frame = selected->frame;
+    const auto radius = m_draft->identity().rate.value() * 0.02;
+    auto first = std::max(audio::kStartFramePos, frame - radius);
+    auto last = std::min(m_draft->identity().end, frame + radius);
+    for (const auto& point : points) {
+        if (point.kind != selected->kind || point.id == id) {
+            continue;
+        }
+        const auto middle = frame + (point.frame - frame) * 0.5;
+        if (point.frame < frame) {
+            first = std::max(first, middle > point.frame ? middle : frame);
+        } else {
+            last = std::min(last, middle > frame ? middle : point.frame);
+        }
+    }
+    return dismiss(revision, {id, selected->kind, first, last});
 }
 
 bool TimelineEditor::undo(uint64_t revision) {

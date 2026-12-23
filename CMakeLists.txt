@@ -1496,6 +1496,7 @@ add_library(
   src/library/dao/analysisdao.cpp
   src/library/dao/trackstructuredao.cpp
   src/library/timelineeditor.cpp
+  src/library/timelinereader.cpp
   src/library/dao/autodjcratesdao.cpp
   src/library/dao/cuedao.cpp
   src/library/dao/directorydao.cpp
