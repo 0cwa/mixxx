@@ -15,6 +15,8 @@
 namespace mixxx {
 
 class MusicalTimeline final {
+    struct AnalysisRequest {};
+
   public:
     enum class Kind { PlayableCut, SectionEdge };
     enum class Source { Manual, Accepted, Imported, Generated };
@@ -49,6 +51,7 @@ class MusicalTimeline final {
         Identity identity;
         uint64_t editRevision;
         uint64_t analysisGeneration;
+        std::shared_ptr<const AnalysisRequest> request;
     };
 
     using Snapshot = std::shared_ptr<const MusicalTimeline>;
@@ -85,12 +88,13 @@ class MusicalTimeline final {
   private:
     explicit MusicalTimeline(Identity identity);
     bool validPoint(const Point& point) const;
+    bool suppressed(const Point& point) const;
     void put(Point point);
 
     Identity m_identity;
     uint64_t m_editRevision{0};
     uint64_t m_analysisGeneration{0};
-    bool m_analysisPending{false};
+    std::shared_ptr<const AnalysisRequest> m_pendingRequest;
     std::vector<Point> m_points;
     std::vector<Dismissal> m_dismissals;
 };

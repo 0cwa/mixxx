@@ -172,5 +172,46 @@ TEST(MusicalTimelineTest, UndoRejectsAudioReplacement) {
     EXPECT_FALSE(edited->restoreEdits(1, *original));
 }
 
+TEST(MusicalTimelineTest, ReopenAndParallelRequestsRejectReusedGeneration) {
+    auto root = Timeline::deserialize(Timeline::create(identity())->serialize()).snapshot;
+    ASSERT_TRUE(root);
+    const auto old = root->beginAnalysis(1)->job();
+    const auto other = root->beginAnalysis(1);
+    const auto reopened = Timeline::deserialize(root->serialize()).snapshot->beginAnalysis(1);
+    auto proposal = point(200, Kind::PlayableCut, Source::Generated);
+    EXPECT_FALSE(other->publish(old, {proposal}));
+    EXPECT_FALSE(reopened->publish(old, {proposal}));
+    auto valid = reopened->publish(reopened->job(), {proposal});
+    ASSERT_TRUE(valid);
+    EXPECT_EQ(valid->points(), (std::vector<Timeline::Point>{proposal}));
+    EXPECT_FALSE(valid->publish(reopened->job(), {}));
+}
+
+TEST(MusicalTimelineTest, ImportCannotRestoreADismissedIntent) {
+    auto cut = point(100, Kind::PlayableCut, Source::Imported);
+    auto deleted = Timeline::create(identity())->edit(0, cut)->dismiss(1,
+            {cut.id, cut.kind, audio::FramePos(99), audio::FramePos(101)});
+    ASSERT_TRUE(deleted);
+    EXPECT_FALSE(deleted->edit(2, cut));
+    EXPECT_FALSE(deleted->edit(2, point(99, cut.kind, Source::Imported)));
+    EXPECT_TRUE(deleted->edit(2, point(101, cut.kind, Source::Imported)));
+    EXPECT_TRUE(deleted->edit(2, point(100, Kind::SectionEdge, Source::Imported)));
+    auto edge = cut;
+    edge.kind = Kind::SectionEdge;
+    edge.source = Source::Manual;
+    EXPECT_FALSE(deleted->edit(2, edge));
+    edge.source = Source::Generated;
+    const auto job = deleted->beginAnalysis(1);
+    const auto rescanned = job->publish(job->job(), {edge});
+    ASSERT_TRUE(rescanned);
+    EXPECT_TRUE(rescanned->points().empty());
+    EXPECT_EQ(rescanned->dismissals().size(), 1);
+    cut.source = Source::Manual;
+    auto restored = rescanned->edit(2, cut);
+    ASSERT_TRUE(restored);
+    EXPECT_TRUE(restored->dismissals().empty());
+    EXPECT_EQ(restored->points(), (std::vector<Timeline::Point>{cut}));
+}
+
 } // namespace
 } // namespace mixxx
