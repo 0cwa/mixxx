@@ -47,6 +47,7 @@ WEffectName,
 QToolTip,
 WCueMenuPopup,
 WCueMenuPopup QLabel,
+WCueMenuPopup QCheckBox,
 WCueMenuPopup QLineEdit,
 WTrackTableViewHeader QMenu,
 WTrackTableViewHeader QMenu QCheckBox,
@@ -2350,6 +2351,7 @@ WCoverArtMenu,
 WCoverArtMenu::item,
 WCueMenuPopup,
 WCueMenuPopup QLabel,
+WCueMenuPopup QCheckBox,
 #TrackColorPopup,
 #SkinSettings,
 #SkinSettingsLabel,
@@ -2470,6 +2472,7 @@ QPlainTextEdit QMenu::item:disabled {
 WLibrarySidebar QMenu::indicator,
 WTrackTableViewHeader QMenu QCheckBox::indicator,
 WEffectChainPresetButton QMenu QCheckBox::indicator,
+WCueMenuPopup QCheckBox::indicator,
 WTrackMenu QMenu QCheckBox::indicator {
   background-color: #0f0f0f;
   border: 1px solid #333;
@@ -2478,6 +2481,7 @@ WTrackMenu QMenu QCheckBox::indicator {
   WLibrarySidebar QMenu::indicator:checked,
   WTrackTableViewHeader QMenu QCheckBox::indicator:checked,
   WEffectChainPresetButton QMenu QCheckBox::indicator:checked,
+  WCueMenuPopup QCheckBox::indicator:checked,
   WTrackMenu QMenu QCheckBox::indicator:checked {
     image: url(skin:/../Tango/buttons/btn_lib_checkmark.svg);
     border: 1px solid #111;

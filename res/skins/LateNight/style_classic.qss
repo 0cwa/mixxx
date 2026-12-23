@@ -1235,6 +1235,7 @@ WEffectChainPresetButton QMenu QCheckBox,
 WCoverArtMenu,
 WCueMenuPopup,
 WCueMenuPopup QLabel,
+WCueMenuPopup QCheckBox,
 #CueLabelEdit,
 #LatencyLabel, WTime {
   color: #f0bb2b;
@@ -2779,6 +2780,7 @@ WCoverArtMenu,
 WCoverArtMenu::item,
 WCueMenuPopup,
 WCueMenuPopup QLabel,
+WCueMenuPopup QCheckBox,
 #TrackColorPopup,
 WEffectSelector QAbstractScrollArea,
 WEffectSelector::item,
@@ -2887,6 +2889,7 @@ QPlainTextEdit QMenu::item:disabled {
 
   WLibrarySidebar QMenu::indicator:checked,
   WTrackTableViewHeader QMenu QCheckBox::indicator:checked,
+  WCueMenuPopup QCheckBox::indicator:checked,
   WTrackMenu QMenu QCheckBox::indicator:checked,
   WEffectSelector::indicator:checked,
   WEffectChainPresetSelector::indicator:checked,

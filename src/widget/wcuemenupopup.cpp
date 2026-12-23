@@ -110,6 +110,11 @@ WCueMenuPopup::WCueMenuPopup(UserSettingsPointer pConfig, QWidget* parent)
     m_pDeleteCue->setObjectName("CueDeleteButton");
     connect(m_pDeleteCue.get(), &QPushButton::clicked, this, &WCueMenuPopup::slotDeleteCue);
 
+    m_pActiveLoop = std::make_unique<QCheckBox>(tr("Start loop automatically"), this);
+    m_pActiveLoop->setToolTip(tr("Start looping when playback reaches this loop"));
+    m_pActiveLoop->setObjectName("CueActiveLoopCheckBox");
+    connect(m_pActiveLoop.get(), &QCheckBox::clicked, this, &WCueMenuPopup::slotActiveLoop);
+
     m_pCopyCue = std::make_unique<QPushButton>(this);
     m_pCopyCue->setObjectName("CueCopyButton");
     connect(m_pCopyCue.get(), &QPushButton::clicked, this, &WCueMenuPopup::slotCopyCue);
@@ -163,6 +168,7 @@ WCueMenuPopup::WCueMenuPopup(UserSettingsPointer pConfig, QWidget* parent)
     pLeftLayout->addLayout(pLabelLayout);
     pLeftLayout->addWidget(m_pEditLabel.get());
     pLeftLayout->addWidget(m_pColorPicker.get());
+    pLeftLayout->addWidget(m_pActiveLoop.get());
     pLeftLayout->addWidget(m_pCopyCue.get());
 
     QVBoxLayout* pRightLayout = new QVBoxLayout();
@@ -230,6 +236,9 @@ void WCueMenuPopup::slotUpdate() {
         m_pStandardCue->setHidden(isMemoryCue);
         m_pSavedLoopCue->setHidden(isMemoryCue);
         m_pSavedJumpCue->setHidden(isMemoryCue);
+        m_pActiveLoop->setHidden(!m_pCue->getEndPosition().isValid() ||
+                (!isMemoryCue && m_pCue->getType() != mixxx::CueType::Loop));
+        m_pActiveLoop->setChecked(m_pCue->isActiveLoop());
         m_pCopyCue->setText(isMemoryCue ? tr("Copy to free hotcue") : tr("Copy to memory cue"));
         m_pCopyCue->setHidden(m_pCue->getType() == mixxx::CueType::Jump);
         // The size is used to calculate the position of the popup
@@ -352,6 +361,13 @@ void WCueMenuPopup::slotDeleteCue() {
     }
     m_pTrack->removeCue(m_pCue);
     hide();
+}
+
+void WCueMenuPopup::slotActiveLoop(bool checked) {
+    VERIFY_OR_DEBUG_ASSERT(m_pCue) {
+        return;
+    }
+    m_pCue->setActiveLoop(checked);
 }
 
 void WCueMenuPopup::slotCopyCue() {

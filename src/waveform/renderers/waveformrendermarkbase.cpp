@@ -76,6 +76,7 @@ void WaveformRenderMarkBase::updateMarksFromCues() {
         QString newLabel = pCue->getLabel();
         QColor newColor = mixxx::RgbColor::toQColor(pCue->getColor());
         pMark->setText(newLabel);
+        pMark->setActiveLoop(pCue->getType() == mixxx::CueType::Loop && pCue->isActiveLoop());
         pMark->setBaseColor(newColor, dimBrightThreshold);
         if (pMark->isJump()) {
             pMark->setNeedsImageUpdate();

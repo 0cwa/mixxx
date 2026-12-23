@@ -39,6 +39,7 @@ QPlainTextEdit QMenu,
 WCueMenuPopup,
 WCueMenuPopup QMenu,
 WCueMenuPopup QLabel,
+WCueMenuPopup QCheckBox,
 WCueMenuPopup QLineEdit,
 WCoverArtMenu,
 WTrackMenu,
@@ -365,6 +366,7 @@ WEffectSelector QAbstractScrollArea,
   /* checkbox in Crate name context menu: "[ ] Auto DJ Track Source"  */
   WLibrarySidebar QMenu::indicator:checked,
   WTrackTableViewHeader QMenu QCheckBox::indicator:checked,
+  WCueMenuPopup QCheckBox::indicator:checked,
   WTrackMenu QMenu QCheckBox::indicator:checked,
   WEffectSelector::indicator:checked,
   #fadeModeCombobox::indicator:checked {
@@ -384,6 +386,7 @@ WEffectSelector QAbstractScrollArea,
   /* unchecked menu checkbox */
   WLibrarySidebar QMenu::indicator:unchecked,
   WTrackTableViewHeader QMenu::indicator:unchecked,
+  WCueMenuPopup QCheckBox::indicator:enabled:unchecked,
   WTrackMenu QMenu QCheckBox::indicator:enabled:unchecked {
     border-color: #1a2025;
     /* remove OS focus indicator */
@@ -418,6 +421,7 @@ WEffectSelector QAbstractScrollArea,
 
   WLibrarySidebar QMenu::indicator,
   WTrackTableViewHeader QMenu QCheckBox::indicator,
+  WCueMenuPopup QCheckBox::indicator,
   WTrackMenu QMenu QCheckBox::indicator {
     border-width: 1px;
     border-style: solid;
