@@ -1558,6 +1558,7 @@ add_library(
   src/library/rekordbox/rekordboxfeature.cpp
   src/library/rekordbox/rekordboximporter.cpp
   src/library/rekordbox/rekordboxlibrary.cpp
+  src/library/rekordbox/rekordboxonelibrarywriter.cpp
   src/library/rekordbox/rekordboxpdbreader.cpp
   src/library/rekordbox/rekordboxpdbwriter.cpp
   src/library/rekordbox/rekordboxsqlreader.cpp

@@ -222,7 +222,9 @@ TEST_F(RekordboxDeviceWriterTest, SameNamesAndRepeatedExport) {
     EXPECT_EQ(devicePath(QStringLiteral("Contents/AC_DC/UnknownAlbum/a.mp3")),
             library.tracks[0].location);
     EXPECT_EQ("changed", readFile(library.tracks[0].location));
-    EXPECT_EQ((QStringList{QStringLiteral("export.pdb"), QStringLiteral("mixxx-export.json")}),
+    EXPECT_EQ((QStringList{QStringLiteral("export.pdb"),
+                      QStringLiteral("exportLibrary.db"),
+                      QStringLiteral("mixxx-export.json")}),
             databaseFiles());
 }
 
