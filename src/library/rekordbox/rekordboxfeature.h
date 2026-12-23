@@ -33,6 +33,7 @@
 #include "library/baseexternallibraryfeature.h"
 #include "library/baseexternalplaylistmodel.h"
 #include "library/baseexternaltrackmodel.h"
+#include "library/rekordbox/rekordboximporthistory.h"
 #include "library/treeitemmodel.h"
 #include "util/parented_ptr.h"
 
@@ -46,6 +47,12 @@ class RekordboxPlaylistModel : public BaseExternalPlaylistModel {
             TrackCollectionManager* pTrackCollectionManager,
             QSharedPointer<BaseTrackCache> trackSource);
     TrackPointer getTrack(const QModelIndex& index) const override;
+    /// Identifies the track in all playlists
+    QVariant getRowId(const QModelIndex& index) const;
+    /// With a history, pResult is set and edits made in Mixxx are preserved.
+    TrackPointer loadTrack(const QModelIndex& index,
+            const mixxx::rekordbox::ImportHistory* pHistory,
+            mixxx::rekordbox::ImportHistory::Result* pResult) const;
     bool isColumnHiddenByDefault(int column) override;
     bool isColumnInternal(int column) override;
 
@@ -76,14 +83,19 @@ class RekordboxFeature : public BaseExternalLibraryFeature {
   private slots:
     void htmlLinkClicked(const QUrl& link);
     void chooseLibraryFile();
+    /// Adds the tracks and playlists of the clicked library, folder or
+    /// playlist to the Mixxx library
+    void slotImportIntoLibrary();
 
   private:
     QString formatRootViewHtml() const;
     void removeSource(int row);
     std::unique_ptr<BaseSqlTableModel> createPlaylistModelForPlaylist(
             const QVariant& data) override;
+    void addContextMenuActions(QMenu* pMenu, const QModelIndex& index) override;
 
     parented_ptr<TreeItemModel> m_pSidebarModel;
+    parented_ptr<QAction> m_pImportIntoLibraryAction;
     parented_ptr<RekordboxPlaylistModel> m_pRekordboxPlaylistModel;
 
     QFutureWatcher<QList<TreeItem*>> m_devicesFutureWatcher;

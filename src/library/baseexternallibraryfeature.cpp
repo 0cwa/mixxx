@@ -76,6 +76,7 @@ void BaseExternalLibraryFeature::onRightClickChild(
     menu.addSeparator();
     menu.addAction(m_pImportAsMixxxPlaylistAction);
     menu.addAction(m_pImportAsMixxxCrateAction);
+    addContextMenuActions(&menu, index);
     menu.exec(globalPos);
 }
 
@@ -215,6 +216,9 @@ void BaseExternalLibraryFeature::appendTrackIdsFromRightClickIndex(
         }
         trackIds->append(trackId);
     }
+}
+
+void BaseExternalLibraryFeature::addContextMenuActions(QMenu*, const QModelIndex&) {
 }
 
 std::unique_ptr<BaseSqlTableModel>

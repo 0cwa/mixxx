@@ -3,12 +3,15 @@
 #include <QDir>
 #include <QFile>
 #include <QFileDialog>
+#include <QMenu>
 #include <QMessageBox>
+#include <QProgressDialog>
 #include <QSettings>
 #include <QString>
 #include <QStringList>
 #include <QtDebug>
 #include <algorithm>
+#include <functional>
 #include <stdexcept>
 
 #include "library/dao/settingsdao.h"
@@ -369,12 +372,24 @@ void RekordboxPlaylistModel::initSortColumnMapping() {
 }
 
 TrackPointer RekordboxPlaylistModel::getTrack(const QModelIndex& index) const {
-    qDebug() << "RekordboxTrackModel::getTrack";
+    return loadTrack(index, nullptr, nullptr);
+}
 
-    TrackPointer track = BaseExternalPlaylistModel::getTrack(index);
-    QString location = getFieldVariant(
+QVariant RekordboxPlaylistModel::getRowId(const QModelIndex& index) const {
+    return getFieldVariant(index, ColumnCache::COLUMN_PLAYLISTTRACKSTABLE_TRACKID);
+}
+
+TrackPointer RekordboxPlaylistModel::loadTrack(const QModelIndex& index,
+        const mixxx::rekordbox::ImportHistory* pHistory,
+        mixxx::rekordbox::ImportHistory::Result* pResult) const {
+    const QString location = getFieldVariant(
             index, ColumnCache::COLUMN_TRACKLOCATIONSTABLE_LOCATION)
-                               .toString();
+                                     .toString();
+    if (pHistory && !QFile(location).exists()) {
+        // Don't add missing files to the library
+        return {};
+    }
+    TrackPointer track = BaseExternalPlaylistModel::getTrack(index);
 
     if (!track || !QFile(location).exists()) {
         return track;
@@ -383,7 +398,7 @@ TrackPointer RekordboxPlaylistModel::getTrack(const QModelIndex& index) const {
     const double timingOffset = mixxx::rekordbox::timingOffsetMillis(location);
 
     const auto importedTrack = mixxx::rekordbox::loadImportedTrack(m_database,
-            getFieldVariant(index, ColumnCache::COLUMN_PLAYLISTTRACKSTABLE_TRACKID));
+            getRowId(index));
     // The path is empty if there is no file
     auto analysis = mixxx::rekordbox::readAnlzFiles(
             getFieldVariant(index, ColumnCache::COLUMN_REKORDBOX_ANALYZE_PATH)
@@ -400,29 +415,15 @@ TrackPointer RekordboxPlaylistModel::getTrack(const QModelIndex& index) const {
     // Libraries on this computer often contain tracks that are also used in
     // Mixxx. Only fill in what is missing there, instead of discarding what
     // has been edited in Mixxx.
-    const bool onlyMissing = isLocalLibrary(importedTrack.rootPath);
-    if (onlyMissing) {
-        const auto pBeats = track->getBeats();
-        // The beats that are derived from the BPM alone don't have a version
-        if (pBeats && !pBeats->getSubVersion().isEmpty()) {
-            analysis.beatMillis.clear();
-            analysis.tempoMarkers.clear();
+    const bool onlyMissing = pHistory || isLocalLibrary(importedTrack.rootPath);
+    if (pHistory) {
+        *pResult = pHistory->importTrack(track.get(), analysis, timingOffset);
+    } else {
+        if (onlyMissing) {
+            mixxx::rekordbox::removeExistingData(&analysis, *track);
         }
-        const QList<CuePointer> cuePoints = track->getCuePoints();
-        const auto hasCue = [&](const auto& predicate) {
-            return std::any_of(cuePoints.cbegin(), cuePoints.cend(), predicate);
-        };
-        const bool hasHotCues = hasCue([](const CuePointer& pCue) {
-            return pCue->getHotCue() != Cue::kNoHotCue;
-        });
-        const bool hasMemoryCues = hasCue([](const CuePointer& pCue) {
-            return pCue->getType() == mixxx::CueType::Memory;
-        });
-        std::erase_if(analysis.cues, [&](const mixxx::rekordbox::Cue& cue) {
-            return cue.hotCueIndex ? hasHotCues : hasMemoryCues;
-        });
+        mixxx::rekordbox::applyAnalysis(track.get(), analysis, timingOffset);
     }
-    mixxx::rekordbox::applyAnalysis(track.get(), analysis, timingOffset);
 
     // Assume that the key of the file the has been analyzed in Recordbox is correct
     // and prevent the AnalyzerKey from re-analyzing.
@@ -506,6 +507,13 @@ RekordboxFeature::RekordboxFeature(
             this, pLibrary->trackCollectionManager(), m_trackSource);
 
     m_title = tr("Rekordbox");
+
+    m_pImportIntoLibraryAction =
+            make_parented<QAction>(tr("Import into Mixxx Library"), this);
+    connect(m_pImportIntoLibraryAction,
+            &QAction::triggered,
+            this,
+            &RekordboxFeature::slotImportIntoLibrary);
 
     QSqlDatabase database = m_pTrackCollection->database();
     ScopedTransaction transaction(database);
@@ -604,6 +612,119 @@ RekordboxFeature::createPlaylistModelForPlaylist(const QVariant& data) {
             this, m_pLibrary->trackCollectionManager(), m_trackSource);
     pModel->setPlaylist(playlists.at(0).toString());
     return pModel;
+}
+
+void RekordboxFeature::addContextMenuActions(QMenu* pMenu, const QModelIndex& index) {
+    const auto* pItem = static_cast<TreeItem*>(index.internalPointer());
+    // The tracks of a source are known after it has been opened
+    m_pImportIntoLibraryAction->setEnabled(pItem &&
+            pItem->getData().toList().value(1).toString() ==
+                    QLatin1String(IS_NOT_RECORDBOX_DEVICE) &&
+            !m_tracksFuture.isRunning());
+    pMenu->addAction(m_pImportIntoLibraryAction);
+}
+
+void RekordboxFeature::slotImportIntoLibrary() {
+    using Result = mixxx::rekordbox::ImportHistory::Result;
+    if (!lastRightClickedIndex().isValid()) {
+        return;
+    }
+    const auto* pSelected = static_cast<TreeItem*>(lastRightClickedIndex().internalPointer());
+
+    // Mixxx has no folders for playlists, so their names become part of the
+    // name of the playlist. The tree may change while the import is running.
+    const auto fullName = [](const TreeItem* pItem) {
+        QStringList names;
+        // Neither the invisible root item nor the library
+        for (; pItem->parent() && pItem->parent()->parent(); pItem = pItem->parent()) {
+            names.prepend(pItem->getLabel());
+        }
+        return names.join(QStringLiteral(" / "));
+    };
+    QList<std::pair<QString, QString>> playlists; // path and name
+    const std::function<void(const TreeItem*)> addPlaylists = [&](const TreeItem* pItem) {
+        playlists.append({pathOf(*pItem), fullName(pItem)});
+        for (int row = 0; row < pItem->childRows(); ++row) {
+            addPlaylists(pItem->child(row));
+        }
+    };
+    addPlaylists(pSelected);
+
+    RekordboxPlaylistModel model(this, m_pLibrary->trackCollectionManager(), m_trackSource);
+    const auto selectPlaylist = [&model](const QString& path) {
+        model.setPlaylist(path);
+        model.setSort(model.fieldIndex(ColumnCache::COLUMN_PLAYLISTTRACKSTABLE_POSITION),
+                Qt::AscendingOrder);
+        model.select();
+        return model.rowCount();
+    };
+    int total = 0;
+    for (const auto& [path, name] : std::as_const(playlists)) {
+        total += selectPlaylist(path);
+    }
+
+    const mixxx::rekordbox::ImportHistory history(m_pTrackCollection->database());
+    QProgressDialog progress(tr("Importing from Rekordbox..."), tr("Cancel"), 0, total);
+    progress.setWindowModality(Qt::ApplicationModal);
+    QHash<qint64, TrackId> trackIds;
+    QMap<Result, int> trackResults;
+    QMap<Result, int> playlistResults;
+    int missing = 0;
+    int done = 0;
+    for (const auto& [path, name] : std::as_const(playlists)) {
+        const int rows = selectPlaylist(path);
+        QList<TrackId> playlistTrackIds;
+        for (int row = 0; row < rows && !progress.wasCanceled(); ++row) {
+            const QModelIndex index = model.index(row, 0);
+            const qint64 rowId = model.getRowId(index).toLongLong();
+            auto it = trackIds.find(rowId);
+            if (it == trackIds.end()) {
+                Result result = Result::Unchanged;
+                const TrackPointer pTrack = model.loadTrack(index, &history, &result);
+                it = trackIds.insert(rowId, pTrack ? pTrack->getId() : TrackId());
+                if (pTrack) {
+                    ++trackResults[result];
+                } else {
+                    ++missing;
+                }
+            }
+            if (it->isValid()) {
+                playlistTrackIds.append(*it);
+            }
+            // Also processes events
+            progress.setValue(++done);
+        }
+        if (progress.wasCanceled()) {
+            // An incomplete playlist would look like a changed one
+            break;
+        }
+        if (!name.isEmpty()) {
+            ++playlistResults[history.importPlaylist(
+                    &m_pTrackCollection->getPlaylistDAO(), path, name, playlistTrackIds)];
+        }
+    }
+    progress.reset();
+
+    QStringList lines;
+    const auto addLine = [&lines](const QString& text, int count) {
+        if (count > 0) {
+            lines.append(text.arg(count));
+        }
+    };
+    addLine(tr("Imported tracks: %1"), trackResults.value(Result::Imported));
+    addLine(tr("Updated tracks: %1"), trackResults.value(Result::Updated));
+    addLine(tr("Unchanged tracks: %1"), trackResults.value(Result::Unchanged));
+    addLine(tr("Tracks not updated because their cues were edited in Mixxx: %1"),
+            trackResults.value(Result::KeptEdited));
+    addLine(tr("Tracks without a file: %1"), missing);
+    addLine(tr("Imported playlists: %1"), playlistResults.value(Result::Imported));
+    addLine(tr("Updated playlists: %1"), playlistResults.value(Result::Updated));
+    addLine(tr("Playlists not updated because they were edited in Mixxx: %1"),
+            playlistResults.value(Result::KeptEdited));
+    if (lines.isEmpty()) {
+        lines.append(tr("No tracks found."));
+    }
+    QMessageBox::information(nullptr, tr("Import from Rekordbox"), lines.join(QChar('\n')));
 }
 
 QVariant RekordboxFeature::title() {
