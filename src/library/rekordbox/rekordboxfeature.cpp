@@ -3,12 +3,14 @@
 #include <mp3guessenc.h>
 
 #include <QDir>
+#include <QFile>
 #include <QFileDialog>
 #include <QMessageBox>
 #include <QSettings>
 #include <QString>
 #include <QStringList>
 #include <QtDebug>
+#include <stdexcept>
 
 #include "library/dao/settingsdao.h"
 #include "library/dao/trackschema.h"
@@ -17,6 +19,7 @@
 #include "library/rekordbox/rekordboxanlzreader.h"
 #include "library/rekordbox/rekordboximporter.h"
 #include "library/rekordbox/rekordboxpdbreader.h"
+#include "library/rekordbox/rekordboxsqlreader.h"
 #include "library/rekordbox/rekordboxxmlreader.h"
 #include "library/trackcollection.h"
 #include "library/trackcollectionmanager.h"
@@ -44,6 +47,12 @@ const QStringList kPdbPaths = {
         QStringLiteral("PIONEER/rekordbox/export.pdb"),  // FAT32/exFat
         QStringLiteral(".PIONEER/rekordbox/export.pdb"), // HFS+ media
 };
+// Written in addition by recent versions of rekordbox, or as the only
+// database for some players
+const QStringList kOneLibraryPaths = {
+        QStringLiteral("PIONEER/rekordbox/exportLibrary.db"),
+        QStringLiteral(".PIONEER/rekordbox/exportLibrary.db"),
+};
 
 const QString kLibraryPathKey = QStringLiteral("mixxx.rekordboxfeature.librarypath");
 
@@ -57,15 +66,21 @@ bool isLocalLibrary(const QString& path) {
     return path.endsWith(QLatin1String(".xml"), Qt::CaseInsensitive);
 }
 
-QString findRekordboxPdbPath(const QString& devicePath) {
+/// Returns the first of the paths that exists on the device
+QString findFile(const QString& devicePath, const QStringList& paths) {
     const QDir deviceDir(devicePath);
-    for (const auto& pdbPath : kPdbPaths) {
-        const QFileInfo pdbFileInfo(deviceDir.filePath(pdbPath));
-        if (pdbFileInfo.exists() && pdbFileInfo.isFile()) {
-            return pdbFileInfo.filePath();
+    for (const auto& path : paths) {
+        const QFileInfo fileInfo(deviceDir.filePath(path));
+        if (fileInfo.exists() && fileInfo.isFile()) {
+            return fileInfo.filePath();
         }
     }
     return {};
+}
+
+bool hasRekordboxLibrary(const QString& devicePath) {
+    return !findFile(devicePath, kPdbPaths).isEmpty() ||
+            !findFile(devicePath, kOneLibraryPaths).isEmpty();
 }
 
 // This function is executed in a separate thread other than the main thread
@@ -92,7 +107,7 @@ QList<TreeItem*> findRekordboxDevices() {
         // drive.filePath() doesn't make any access to the filesystem and consequently
         // shorten the delay
 
-        if (!findRekordboxPdbPath(drive.filePath()).isEmpty()) {
+        if (hasRekordboxLibrary(drive.filePath())) {
             QString displayPath = drive.filePath();
             if (displayPath.endsWith("/")) {
                 displayPath.chop(1);
@@ -125,7 +140,7 @@ QList<TreeItem*> findRekordboxDevices() {
             QDir::AllDirs | QDir::NoDotAndDotDot);
 
     foreach (QFileInfo device, devices) {
-        if (!findRekordboxPdbPath(device.filePath()).isEmpty()) {
+        if (hasRekordboxLibrary(device.filePath())) {
             auto* pFoundDevice = new TreeItem(
                     device.fileName(),
                     QVariant(QList<QString>{device.filePath(), IS_RECORDBOX_DEVICE}));
@@ -136,7 +151,7 @@ QList<TreeItem*> findRekordboxDevices() {
     QFileInfoList devices = QDir(QStringLiteral("/Volumes")).entryInfoList(QDir::AllDirs | QDir::NoDotAndDotDot);
 
     foreach (QFileInfo device, devices) {
-        if (!findRekordboxPdbPath(device.filePath()).isEmpty()) {
+        if (hasRekordboxLibrary(device.filePath())) {
             QList<QString> data;
             data << device.filePath();
             data << IS_RECORDBOX_DEVICE;
@@ -161,35 +176,53 @@ QList<TreeItem*> findLocalLibraries(const QString& chosenPath) {
     return libraries;
 }
 
+mixxx::rekordbox::Library readLibrary(const QString& devicePath) {
+    if (isLocalLibrary(devicePath)) {
+        QFile file(devicePath);
+        if (!file.open(QIODevice::ReadOnly)) {
+            throw std::runtime_error(file.errorString().toStdString());
+        }
+        return mixxx::rekordbox::readXml(&file);
+    }
+    const QString oneLibraryPath = findFile(devicePath, kOneLibraryPaths);
+    const QString pdbPath = findFile(devicePath, kPdbPaths);
+    if (!pdbPath.isEmpty()) {
+        try {
+            QFile file(pdbPath);
+            if (!file.open(QIODevice::ReadOnly)) {
+                throw std::runtime_error(file.errorString().toStdString());
+            }
+            return mixxx::rekordbox::readPdb(file.readAll(), devicePath);
+        } catch (const std::exception& e) {
+            if (oneLibraryPath.isEmpty()) {
+                throw;
+            }
+            qWarning() << "Failed to read" << pdbPath << e.what();
+        }
+    }
+    if (oneLibraryPath.isEmpty()) {
+        // The device has been removed in the meantime
+        return {};
+    }
+    return mixxx::rekordbox::readOneLibrary(oneLibraryPath, devicePath);
+}
+
 QString parseDeviceDB(mixxx::DbConnectionPoolPtr dbConnectionPool, TreeItem* deviceItem) {
     const QString devicePath = pathOf(*deviceItem);
-    const QString dbPath = isLocalLibrary(devicePath)
-            ? devicePath
-            : findRekordboxPdbPath(devicePath);
-    if (dbPath.isEmpty()) {
-        return devicePath;
-    }
 
-    //Give thread a low priority
+    // Give thread a low priority
     QThread* thisThread = QThread::currentThread();
     thisThread->setPriority(QThread::LowPriority);
 
     // Access to the device was requested on the main thread before this
     // worker started (see RekordboxFeature::activateChild()); no dialogs can
     // be shown here. Keep the security token open while the database is read.
-    mixxx::FileInfo fileInfo(dbPath);
+    mixxx::FileInfo fileInfo(devicePath);
     const auto securityToken = Sandbox::openSecurityToken(&fileInfo, true);
     if (!Sandbox::canAccess(&fileInfo)) {
         return QString();
     }
-    QFile file(dbPath);
-    if (!file.open(QIODevice::ReadOnly)) {
-        qWarning() << "Failed to open" << dbPath << file.errorString();
-        return QString();
-    }
-    const auto library = isLocalLibrary(devicePath)
-            ? mixxx::rekordbox::readXml(&file)
-            : mixxx::rekordbox::readPdb(file.readAll(), devicePath);
+    const auto library = readLibrary(devicePath);
     qDebug() << "Found" << library.tracks.size()
              << "audio files in Rekordbox library" << devicePath;
 

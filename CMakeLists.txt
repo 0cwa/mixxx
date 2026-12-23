@@ -1551,7 +1551,9 @@ add_library(
   src/library/rekordbox/rekordboximporter.cpp
   src/library/rekordbox/rekordboxlibrary.cpp
   src/library/rekordbox/rekordboxpdbreader.cpp
+  src/library/rekordbox/rekordboxsqlreader.cpp
   src/library/rekordbox/rekordboxxmlreader.cpp
+  src/library/rekordbox/sqlcipher.cpp
   src/library/rhythmbox/rhythmboxfeature.cpp
   src/library/scanner/importfilestask.cpp
   src/library/scanner/libraryscanner.cpp
@@ -3158,6 +3160,7 @@ if(BUILD_TESTING)
     src/test/rangelist_test.cpp
     src/test/readaheadmanager_test.cpp
     src/test/rekordboximporttest.cpp
+    src/test/rekordboxsqltest.cpp
     src/test/rekordboxxmltest.cpp
     src/test/replaygaintest.cpp
     src/test/rescalertest.cpp
