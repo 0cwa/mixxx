@@ -1563,6 +1563,7 @@ add_library(
   src/library/rekordbox/rekordboxpdbwriter.cpp
   src/library/rekordbox/rekordboxsqlreader.cpp
   src/library/rekordbox/rekordboxxmlreader.cpp
+  src/library/rekordbox/rekordboxxmlwriter.cpp
   src/library/rekordbox/sqlcipher.cpp
   src/library/rhythmbox/rhythmboxfeature.cpp
   src/library/scanner/importfilestask.cpp

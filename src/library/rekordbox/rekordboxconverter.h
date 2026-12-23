@@ -29,6 +29,9 @@ Track convertTrack(const ::Track& track, double timingOffsetMillis);
 /// the main cue is assumed to be one.
 std::vector<GridBeat> convertBeats(const ::Track& track, double timingOffsetMillis);
 
+/// Describes the beats with as few sections of constant tempo as possible.
+std::vector<TempoMarker> toTempoMarkers(const std::vector<GridBeat>& beats);
+
 std::vector<WaveformColumn> convertWaveform(const Waveform& waveform,
         double sampleRate,
         double durationSeconds,

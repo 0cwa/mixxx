@@ -46,7 +46,7 @@ class DlgLibraryExport : public QDialog {
     /// details of the request are provided as part of the signal.
     void startEnginePrimeExport(QSharedPointer<mixxx::EnginePrimeExportRequest>);
 
-    /// Likewise for a USB device or SD card in the format of rekordbox.
+    /// Likewise for the formats of rekordbox.
     void startRekordboxExport(const mixxx::RekordboxExportRequest& request);
 
   private slots:
@@ -58,6 +58,7 @@ class DlgLibraryExport : public QDialog {
     enum class Format {
         EngineDj,
         RekordboxDevice,
+        RekordboxXml,
     };
 
     Format selectedFormat() const;
@@ -68,6 +69,8 @@ class DlgLibraryExport : public QDialog {
     void checkExistingEnginePrimeDatabase();
 #endif
     void checkExistingRekordboxDevice();
+    void checkExistingRekordboxXml();
+    QString rekordboxXmlPath() const;
 
     UserSettingsPointer m_pConfig;
     TrackCollectionManager* m_pTrackCollectionManager;

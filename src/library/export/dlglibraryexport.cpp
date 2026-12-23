@@ -32,6 +32,7 @@ namespace {
 #ifdef __ENGINEPRIME__
 const QString kDefaultMixxxExportDirName = QStringLiteral("mixxx-export");
 #endif
+const QString kRekordboxXmlFileName = QStringLiteral("mixxx-rekordbox.xml");
 const QString kFormatConfigItemName = QStringLiteral("LastLibraryExportFormat");
 const QString kLastDirConfigItemName = QStringLiteral("LastLibraryExportDirectory");
 
@@ -105,6 +106,9 @@ DlgLibraryExport::DlgLibraryExport(
     //: "Rekordbox" must not be translated
     m_pFormatCombo->addItem(tr("Rekordbox USB device"),
             static_cast<int>(Format::RekordboxDevice));
+    //: "Rekordbox" must not be translated
+    m_pFormatCombo->addItem(tr("Rekordbox XML file"),
+            static_cast<int>(Format::RekordboxXml));
     m_pFormatCombo->setCurrentIndex(std::max(0,
             m_pFormatCombo->findData(m_pConfig->getValue(
                     ConfigKey("[Library]", kFormatConfigItemName), 0))));
@@ -286,7 +290,15 @@ void DlgLibraryExport::exportRequested() {
         break;
     case Format::RekordboxDevice: {
         RekordboxExportRequest request;
-        request.devicePath = m_pExportDirectoryTextField->text();
+        request.path = m_pExportDirectoryTextField->text();
+        addSelection(&request);
+        emit startRekordboxExport(request);
+        break;
+    }
+    case Format::RekordboxXml: {
+        RekordboxExportRequest request;
+        request.format = RekordboxExportRequest::Format::Xml;
+        request.path = rekordboxXmlPath();
         addSelection(&request);
         emit startRekordboxExport(request);
         break;
@@ -335,7 +347,28 @@ void DlgLibraryExport::checkExistingDatabase() {
     case Format::RekordboxDevice:
         checkExistingRekordboxDevice();
         break;
+    case Format::RekordboxXml:
+        checkExistingRekordboxXml();
+        break;
     }
+}
+
+QString DlgLibraryExport::rekordboxXmlPath() const {
+    return QDir(m_pExportDirectoryTextField->text()).filePath(kRekordboxXmlFileName);
+}
+
+void DlgLibraryExport::checkExistingRekordboxXml() {
+    //: %1 is the name of a file
+    QString text = tr(
+            "Creates the file %1, which refers to the music files at "
+            "their current location. Select it in Rekordbox under "
+            "Preferences > Advanced > Database > rekordbox xml.")
+                           .arg(kRekordboxXmlFileName);
+    if (QFile::exists(rekordboxXmlPath())) {
+        text += QStringLiteral("\n\n") +
+                tr("The existing file in the chosen directory will be replaced.");
+    }
+    m_pExistingDatabaseLabel->setText(text);
 }
 
 void DlgLibraryExport::checkExistingRekordboxDevice() {

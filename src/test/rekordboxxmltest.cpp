@@ -4,6 +4,7 @@
 
 #include "library/rekordbox/rekordboximporter.h"
 #include "library/rekordbox/rekordboxxmlreader.h"
+#include "library/rekordbox/rekordboxxmlwriter.h"
 #include "library/treeitem.h"
 #include "test/mixxxdbtest.h"
 #include "track/beats.h"
@@ -164,6 +165,60 @@ TEST_F(RekordboxXmlImportTest, ConstantTempo) {
     library.tracks[0].analysis->tempoMarkers[0].startMillis += 0.3;
     const auto position = importFirstTrack(library)->getBeats()->findNextBeat(atMillis(4100));
     EXPECT_NEAR(position.value(), 4500.3 * kSampleRate / 1000, 1);
+}
+
+TEST(RekordboxXmlWriterTest, RoundTrip) {
+    auto library = readXml(kXml);
+    library.tracks[0].comment = QStringLiteral("a\u0001<b>\"c\"");
+    QByteArray xml;
+    QBuffer buffer(&xml);
+    ASSERT_TRUE(buffer.open(QIODevice::WriteOnly));
+    rekordbox::writeXml(&buffer, library);
+    buffer.close();
+
+    const auto result = readXml(xml);
+    ASSERT_EQ(library.tracks.size(), result.tracks.size());
+    const auto& track = library.tracks[0];
+    const auto& read = result.tracks[0];
+    EXPECT_EQ(track.id, read.id);
+    EXPECT_EQ(track.title, read.title);
+    EXPECT_EQ(track.artist, read.artist);
+    EXPECT_EQ(track.album, read.album);
+    EXPECT_EQ(track.genre, read.genre);
+    EXPECT_EQ(QStringLiteral("a<b>\"c\""), read.comment);
+    EXPECT_EQ(track.key, read.key);
+    EXPECT_EQ(track.year, read.year);
+    EXPECT_EQ(track.trackNumber, read.trackNumber);
+    EXPECT_EQ(track.durationSeconds, read.durationSeconds);
+    EXPECT_EQ(track.bitrate, read.bitrate);
+    EXPECT_EQ(track.rating, read.rating);
+    EXPECT_EQ(track.bpm, read.bpm);
+    EXPECT_EQ(track.color, read.color);
+    EXPECT_EQ(track.location, read.location);
+    EXPECT_EQ(library.tracks[1].location, result.tracks[1].location);
+
+    ASSERT_TRUE(read.analysis);
+    ASSERT_EQ(2u, read.analysis->tempoMarkers.size());
+    EXPECT_EQ(4600, read.analysis->tempoMarkers[1].startMillis);
+    EXPECT_EQ(60, read.analysis->tempoMarkers[1].bpm);
+    ASSERT_EQ(track.analysis->cues.size(), read.analysis->cues.size());
+    for (std::size_t i = 0; i < track.analysis->cues.size(); ++i) {
+        const auto& cue = track.analysis->cues[i];
+        const auto& readCue = read.analysis->cues[i];
+        EXPECT_EQ(cue.hotCueIndex, readCue.hotCueIndex);
+        EXPECT_EQ(cue.startMillis, readCue.startMillis);
+        EXPECT_EQ(cue.endMillis, readCue.endMillis);
+        EXPECT_EQ(cue.label, readCue.label);
+        EXPECT_EQ(cue.color, readCue.color);
+    }
+
+    ASSERT_EQ(library.playlists.size(), result.playlists.size());
+    for (std::size_t i = 0; i < library.playlists.size(); ++i) {
+        EXPECT_EQ(library.playlists[i].name, result.playlists[i].name);
+        EXPECT_EQ(library.playlists[i].isFolder, result.playlists[i].isFolder);
+        EXPECT_EQ(library.playlists[i].parentId, result.playlists[i].parentId);
+        EXPECT_EQ(library.playlists[i].trackIds, result.playlists[i].trackIds);
+    }
 }
 
 } // namespace

@@ -28,6 +28,8 @@ struct Cue {
 struct TempoMarker {
     double startMillis = 0;
     double bpm = 0;
+    /// 1 to 4, with 1 being the downbeat
+    int numberInBar = 1;
 };
 
 /// Performance data that rekordbox attaches to a track.
