@@ -797,6 +797,66 @@ TEST_F(MemoryCueControlTest, CallingLoopKeepsActiveSavedLoop) {
     EXPECT_EQ(mixxx::audio::FramePos(4 * kBeat), pSavedLoop->getEndPosition());
 }
 
+TEST_F(MemoryCueControlTest, ActiveLoopStartsWhenReached) {
+    const auto pLoop = addMemoryCue(50000, 50000 + 2 * kBeat);
+    addMemoryCue(20000, 20000 + kBeat); // not active
+    pLoop->setActiveLoop(true);
+    // Starts where the other one ends
+    const auto pSavedLoop = m_pTrack->createAndAddCue(mixxx::CueType::Loop,
+            0,
+            mixxx::audio::FramePos(50000 + 2 * kBeat),
+            mixxx::audio::FramePos(50000 + 4 * kBeat));
+    pSavedLoop->setActiveLoop(true);
+    loadTrack(m_pTrack);
+    ControlProxy play(m_sGroup1, "play");
+    ControlProxy loopEnabled(m_sGroup1, "loop_enabled");
+    ControlProxy hotcueStatus(m_sGroup1, "hotcue_1_status");
+
+    // Standing before it doesn't start it
+    setPosition(49900);
+    ProcessBuffer();
+    EXPECT_FALSE(loopEnabled.toBool());
+
+    setPosition(10000);
+    play.set(1);
+    while (position() < 40000) {
+        ProcessBuffer();
+        ASSERT_FALSE(loopEnabled.toBool());
+    }
+    for (int i = 0; i < 200; ++i) {
+        ProcessBuffer();
+        ASSERT_LT(position(), 50000 + 2 * kBeat);
+    }
+    EXPECT_TRUE(loopEnabled.toBool());
+    EXPECT_GE(position(), 50000);
+    EXPECT_EQ(0, hotcueStatus.get() - 1); // not active
+
+    // Leaving it must not start it again, but the next one is started
+    press("reloop_toggle");
+    while (position() < 50000 + 2 * kBeat) {
+        ProcessBuffer();
+    }
+    for (int i = 0; i < 200; ++i) {
+        ProcessBuffer();
+        ASSERT_GE(position(), 50000 + 2 * kBeat);
+        ASSERT_LT(position(), 50000 + 4 * kBeat);
+    }
+    EXPECT_TRUE(loopEnabled.toBool());
+    EXPECT_EQ(2, hotcueStatus.get());
+    EXPECT_EQ(mixxx::audio::FramePos(50000), pLoop->getPosition());
+
+    // Jumping behind its start doesn't start it, jumping to its start does
+    press("reloop_toggle");
+    setPosition(50010);
+    ProcessBuffer();
+    EXPECT_FALSE(loopEnabled.toBool());
+    setPosition(50000);
+    ProcessBuffer();
+    ProcessBuffer();
+    EXPECT_TRUE(loopEnabled.toBool());
+    EXPECT_EQ(1, hotcueStatus.get());
+}
+
 TEST_F(MemoryCueControlTest, DeleteRemovesNearestWithinABeat) {
     addMemoryCue(100000);
     addMemoryCue(110000);

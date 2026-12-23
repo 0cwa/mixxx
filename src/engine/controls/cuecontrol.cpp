@@ -20,6 +20,11 @@ namespace {
 /// this recently. Otherwise pressing the button repeatedly would never get past it.
 constexpr double kMemoryCuePrevToleranceSeconds = 1.5;
 
+/// Active loops are enabled this long before they start. The time stretching
+/// reads ahead of the play position, and would miss the end of very short loops
+/// otherwise.
+constexpr double kActiveLoopLookAheadSeconds = 0.1;
+
 /// The distance at which a memory cue can be deleted in tracks without beats
 constexpr double kMemoryCueDeleteToleranceSeconds = 0.5;
 
@@ -205,7 +210,58 @@ mixxx::audio::FramePos CueControl::nextTrigger(bool reverse,
     return triggerPosition;
 }
 
+void CueControl::process(const double rate,
+        mixxx::audio::FramePos currentPosition,
+        const std::size_t bufferSize) {
+    Q_UNUSED(bufferSize);
+    if (!m_pPlay->toBool() || rate <= 0 || !currentPosition.isValid()) {
+        m_activeLoopsCheckedUntil = currentPosition;
+        return;
+    }
+    const auto lookAheadPosition = currentPosition +
+            kActiveLoopLookAheadSeconds * frameInfo().sampleRate;
+    if (!m_activeLoopsCheckedUntil.isValid() ||
+            m_activeLoopsCheckedUntil > lookAheadPosition) {
+        // Another loop has wrapped around
+        m_activeLoopsCheckedUntil = currentPosition;
+    }
+    if (m_pLoopEnabled->toBool()) {
+        // The loop that is already enabled has priority. An active loop right
+        // behind it starts when it is left.
+        m_activeLoopsCheckedUntil = currentPosition;
+        return;
+    }
+
+    const auto checkFrom = m_activeLoopsCheckedUntil;
+    m_activeLoopsCheckedUntil = lookAheadPosition;
+    const ActiveLoops activeLoops = m_activeLoops.getValue();
+    for (const auto& loop : activeLoops) {
+        if (!loop.startPosition.isValid() || loop.startPosition >= lookAheadPosition) {
+            return;
+        }
+        if (loop.startPosition < checkFrom) {
+            continue;
+        }
+        HotcueControl* pControl = nullptr;
+        if (loop.hotcueIndex != Cue::kNoHotCue) {
+            pControl = m_hotcueControls.value(loop.hotcueIndex);
+            if (!pControl || pControl->getType() != mixxx::CueType::Loop) {
+                continue;
+            }
+        }
+        // Also detaches the previous saved loop, which would be moved to the
+        // new position otherwise.
+        setCurrentSavedLoopControlAndActivate(pControl);
+        if (!pControl) {
+            setLoop(loop.startPosition, loop.endPosition, true);
+        }
+        return;
+    }
+}
+
 void CueControl::notifySeek(mixxx::audio::FramePos position) {
+    m_activeLoopsCheckedUntil = position;
+
     // Iterate over all the hotcues to find saved jump. If we sought inside the
     // jump range, ensure the jump is disabled to prevent double seek
     for (const auto& pControl : std::as_const(m_hotcueControls)) {
@@ -658,6 +714,7 @@ void CueControl::trackLoaded(TrackPointer pNewTrack) {
         m_pOutroEndPosition->set(Cue::kNoPosition);
         m_pOutroEndEnabled->forceSet(0.0);
         m_n60dBSoundStartPosition.setValue(Cue::kNoPosition);
+        m_activeLoops.setValue(ActiveLoops());
         setHotcueFocusIndex(Cue::kNoHotCue);
         m_pLoadedTrack.reset();
         m_usedSeekOnLoadPosition.setValue(mixxx::audio::kStartFramePos);
@@ -926,6 +983,7 @@ void CueControl::loadCuesFromTrack() {
         memoryCueHints[i] = memoryCues.at(i)->getPosition();
     }
     m_memoryCueHints.setValue(memoryCueHints);
+    updateActiveLoops();
 
     DEBUG_ASSERT(mainCuePosition.isValid());
     const auto quantizedMainCuePosition = quantizeCuePoint(mainCuePosition);
@@ -2275,6 +2333,31 @@ QList<CuePointer> CueControl::sortedMemoryCues() const {
         return pA->getPosition() < pB->getPosition();
     });
     return cues;
+}
+
+void CueControl::updateActiveLoops() {
+    std::vector<ActiveLoop> loops;
+    const QList<CuePointer> cues = m_pLoadedTrack->getCuePoints();
+    for (const auto& pCue : cues) {
+        const auto type = pCue->getType();
+        const int hotcueIndex = pCue->getHotCue();
+        const bool isSavedLoop = type == mixxx::CueType::Loop && hotcueIndex != Cue::kNoHotCue;
+        const auto position = pCue->getStartAndEndPosition();
+        if (pCue->isActiveLoop() &&
+                (isSavedLoop || type == mixxx::CueType::Memory) &&
+                position.startPosition.isValid() && position.endPosition.isValid() &&
+                position.startPosition < position.endPosition) {
+            loops.push_back({position.startPosition, position.endPosition, hotcueIndex});
+        }
+    }
+    std::stable_sort(loops.begin(), loops.end(), [](const auto& lhs, const auto& rhs) {
+        return lhs.startPosition < rhs.startPosition;
+    });
+    ActiveLoops activeLoops;
+    std::copy_n(loops.cbegin(),
+            std::min(loops.size(), activeLoops.size()),
+            activeLoops.begin());
+    m_activeLoops.setValue(activeLoops);
 }
 
 CuePointer CueControl::nextMemoryCue() {
