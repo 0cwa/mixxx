@@ -47,23 +47,51 @@ type (number 19), which was the right idea. Its problems are in the details:
    custom command queue. They wait for disk reads and need about 640 lines.
 6. The controls have names such as `seek_30s`.
 
-**Upstream** has two open PRs that take another route: #17321 puts memory cues
-on hot cues 9 and up, and #17322 draws those as triangles. Reviewers objected
-that Serato loops already use 9 to 16. One suggested a separate type, another
-storing "is a memory cue" apart from the number. Nothing is decided.
+**Upstream** has no agreed design yet. See the next section.
+
+## What upstream has said
+
+Checked on GitHub and the Mixxx Zulip on 2026-12-23.
+
+| Source | What it means for this design |
+| --- | --- |
+| [#17321](https://github.com/mixxxdj/mixxx/pull/17321) and [#17322](https://github.com/mixxxdj/mixxx/pull/17322) put memory cues on hot cues 9 and up and draw them as triangles | Reviewers object: Serato loops already use 9 to 16. They want "is a memory cue" stored apart from the number, a list of use cases, very few settings, and no lock-in to one brand |
+| [An abandoned branch](https://github.com/mixxxdj/mixxx/compare/main...andybest:mixxx:rekordbox-memory-cues) from January 2025 adds a separate cue type | Same idea as here, and its author still suggests it. A maintainer invited a PR on Zulip. It stopped because the older waveform markers needed workarounds |
+| The first import, [#2543](https://github.com/mixxxdj/mixxx/pull/2543), used hot cues because losing cues was worse. A separate type was suggested and turned down in 2020 | The new argument is that rekordbox round trips and controllers with memory buttons now need it |
+| [#17755](https://github.com/mixxxdj/mixxx/pull/17755), a DDJ-1000 mapping, imitates memory cues on hot cues 17 to 36 in its script | A third numbering scheme, and proof that mappings need real controls |
+| [#3729](https://github.com/mixxxdj/mixxx/pull/3729) | An import must not delete cue types that the source doesn't contain |
+| [Proposal 20](https://github.com/mixxxdj/proposals/pull/20), rekordbox USB export | Maintainers chose libdjinterop as the only export library on 2026-12-17, and Mixxx will not ship the OneLibrary key. See "Going upstream" |
+
+A separate type without a number answers the main worry, a hot cue 1 that is
+also marked as a memory cue: that state can't exist.
+
+### Use cases
+
+| Situation | Result |
+| --- | --- |
+| Rekordbox-style controller | Pads play hot cues, MEMORY and CALL use the memory cues |
+| Serato-style controller | Pads 9 to 16 stay free for saved loops. Memory cues are visible, and can be copied to free pads |
+| Changing controller brand | Copy in either direction, nothing is lost |
+| Mouse only | Click a marker to jump, right-click to edit or copy |
+| Track imported by an earlier Mixxx | Its hot cues stay as they are |
+| Back to rekordbox | Memory cues are still memory cues |
 
 ## Proposed design
 
 ### Data
 
-- Memory cues get their own type, `CueType::Memory = 19`, and never a hot cue
-  number. Keeping 19 means existing databases work without a migration.
+- Memory cues get their own type, `CueType::Memory`, and never a hot cue number.
+  This fork keeps the value 19, so its existing databases work unchanged.
+  Upstream's next free value is 9. If upstream picks another value than 19, this
+  fork converts its cues once.
 - A memory cue with an end is a memory loop. It is not a `Loop` without a pad.
 - Two memory cues can't have the same start and end. Loading a track drops exact
   copies, as already happens for duplicate hot cues, and the next save removes
   them from the database. This repairs databases with repeated imports.
 - No limit in Mixxx. Limits belong to the export formats.
-- Label and color work as for hot cues. Without a color, the default is used.
+- Label and color work as for hot cues. A cue without a color gets one fixed
+  default color for memory cues, and export writes that color as "no color", so
+  a round trip keeps it.
 
 This needs no change to the database schema.
 
@@ -73,6 +101,8 @@ This needs no change to the database schema.
   the main cue. It does this only if the main cue is unset or still at the
   first sound, so it never overwrites a choice made in Mixxx.
 - Moving the main cue never changes a memory cue.
+- A source without memory cues leaves existing ones alone. Removing them is a
+  separate entry in the track menu, next to the one for hot cues.
 - The preference "promote first memory cue" (#26, upstream #17321) is then
   unnecessary, because nothing gets lost.
 
@@ -96,11 +126,15 @@ With the deck paused on its cue point both are the same.
 
 ### Display
 
+- Markers read the cue list of the track. There are no numbered controls per
+  memory cue, because those would bring back a limit and can't hold a label.
 - A small triangle in the cue color, without a number, in the waveform and
   the overview. The label shows if there is one. A memory loop also gets a range.
 - Clicking and right-clicking work as for hot cues, through the same marker code.
 - The countdown to the next marker includes memory cues.
-- One setting: show or hide.
+- One setting: show or hide. No settings for size, position or opacity.
+- The older skins and the new QML interface are separate steps. QML is where
+  upstream wants new interface work.
 
 ### Not locked in to one brand
 
@@ -165,11 +199,33 @@ it again updates only tracks whose cues were not edited in Mixxx since. A track
 whose files moved is handled by Mixxx's own relocation. The separate source
 manager from #101 (add, locate, remove) is left out until someone needs it.
 
+## Going upstream
+
+1. **Agree first.** Open a short design document in
+   [mixxxdj/proposals](https://github.com/mixxxdj/proposals), using the use cases
+   above, and link it from #17322. Offer to work with the authors of #17322 and
+   the 2025 branch.
+2. **Then small PRs**, in this order: type and storage, rekordbox import, controls,
+   markers. The first two are useful without any interface work.
+3. **Active loops later.** They need a database column, and mixing them in would
+   hold up the rest. Users do want them
+   ([#16986](https://github.com/mixxxdj/mixxx/issues/16986)).
+4. **Export goes through libdjinterop.** Its general interface has hot cues and
+   loops but no memory cues, so that has to be added there. Proposal 20 plans to
+   write the main cue as the first memory cue. The mapping above should be
+   suggested there before it is built.
+
+The writers in #113 to #115 are therefore for this fork only. The rekordbox
+database keys are in #111, #112 and #115. Upstream wants users to supply the
+OneLibrary key in the preferences, so those parts can't be proposed as they are.
+
 ## Tests
 
 - Rekordbox to Mixxx to rekordbox gives the same hot cues, memory cues, memory
   loops, labels and colors, for USB, OneLibrary and XML.
 - Loading a track twice does not change its cues.
+- Importing from a source without memory cues keeps the existing ones.
+- A memory cue without a color still has none after a round trip.
 - Moving the main cue leaves the memory cues alone.
 - Removing the temporary loop leaves memory loops alone.
 - A database with repeated memory cues is repaired by loading and saving.
