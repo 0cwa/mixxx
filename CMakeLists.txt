@@ -1510,6 +1510,7 @@ add_library(
   src/library/dlgcoverartfullsize.ui
   src/library/dlgtagfetcher.cpp
   src/library/dlgtagfetcher.ui
+  src/library/dlgmusicaltimeline.cpp
   src/library/dlgtrackinfo.cpp
   src/library/dlgtrackinfo.ui
   src/library/dlgtrackinfomulti.cpp
@@ -1908,6 +1909,7 @@ add_library(
   src/widget/wstarrating.cpp
   src/widget/wstatuslight.cpp
   src/widget/wtime.cpp
+  src/widget/wtimelinestrip.cpp
   src/widget/wtrackmenu.cpp
   src/widget/wtrackproperty.cpp
   src/widget/wtracktableview.cpp
@@ -3142,6 +3144,7 @@ if(BUILD_TESTING)
     src/test/trackstructuredaotest.cpp
     src/test/trackstructuremigrationtest.cpp
     src/test/tracktransactiontest.cpp
+    src/test/timelinedialogtest.cpp
     src/test/timelineeditortest.cpp
     src/test/timelinelayouttest.cpp
     src/test/looping_control_test.cpp

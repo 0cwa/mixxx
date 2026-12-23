@@ -1,0 +1,312 @@
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDoubleSpinBox>
+#include <QFile>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMessageBox>
+#include <QPushButton>
+#include <QSignalSpy>
+#include <QSlider>
+#include <QSpinBox>
+#include <QSqlQuery>
+#include <QTest>
+#include <QTimer>
+#include <QTreeWidget>
+
+#include "library/dlgmusicaltimeline.h"
+#include "test/librarytest.h"
+#include "track/track.h"
+
+namespace {
+using Frame = mixxx::audio::FramePos;
+using Timeline = mixxx::MusicalTimeline;
+
+class TimelineDialogTest : public LibraryTest {
+  protected:
+    void SetUp() override {
+        path = getTestDataDir().filePath(QStringLiteral("fixture.wav"));
+        ASSERT_TRUE(QFile::copy(getTestDir().filePath(QStringLiteral("sine-30.wav")), path));
+        track = getOrAddTrackByLocation(path);
+        ASSERT_TRUE(track && track->getId().isValid());
+        ASSERT_TRUE(track->trySetBeats(mixxx::Beats::fromConstTempo(
+                track->getSampleRate(), Frame(0), mixxx::Bpm(120))));
+        track->setMainCuePosition(Frame(1337));
+        track->setBpmLocked(true);
+        ASSERT_EQ(trackCollectionManager()->saveTrack(track), TrackCollectionManager::SaveTrackResult::Saved);
+        ASSERT_NO_FATAL_FAILURE(open());
+    }
+
+    void open() {
+        dialog = std::make_unique<DlgMusicalTimeline>(trackCollectionManager(), track);
+        dialog->show();
+        dialog->activateWindow();
+        strip = dialog->findChild<QWidget*>("timelineStrip");
+        list = dialog->findChild<QTreeWidget*>("events");
+        frame = dialog->findChild<QDoubleSpinBox*>("frame");
+        snap = dialog->findChild<QComboBox*>("snap");
+        role = dialog->findChild<QLineEdit*>("role");
+        status = dialog->findChild<QLabel*>("timelineStatus");
+        ASSERT_TRUE(frame && list && strip && snap && role && status);
+        ASSERT_TRUE(QTest::qWaitFor([this] { return frame->isEnabled(); }, 5000))
+                << status->text().toStdString();
+    }
+
+    void click(const char* name) {
+        auto* button = dialog->findChild<QPushButton*>(name);
+        ASSERT_TRUE(button && button->isVisible() && button->isEnabled()) << name;
+        QTest::mouseClick(button, Qt::LeftButton);
+    }
+
+    void confirm(QMessageBox::StandardButton choice) {
+        QTimer::singleShot(0, dialog.get(), [this, choice] {
+            auto* box = dialog->findChild<QMessageBox*>();
+            if (box && box->button(choice)) {
+                QTest::mouseClick(box->button(choice), Qt::LeftButton);
+            } else {
+                if (box) {
+                    box->reject();
+                }
+                ADD_FAILURE() << "Missing merge preview";
+            }
+        });
+        click("remove");
+    }
+
+    void save() {
+        QSignalSpy finished(dialog.get(), &QDialog::accepted);
+        ASSERT_NO_FATAL_FAILURE(click("saveTimeline"));
+        ASSERT_TRUE(!finished.empty() || finished.wait(5000)) << status->text().toStdString();
+        EXPECT_EQ(finished.size(), 1);
+    }
+
+    void reload() {
+        const auto id = track->getId();
+        dialog.reset();
+        track.reset();
+        ASSERT_TRUE(GlobalTrackCacheLocker().isEmpty());
+        track = trackCollectionManager()->getTrackById(id);
+        ASSERT_TRUE(track);
+        ASSERT_NO_FATAL_FAILURE(open());
+    }
+
+    void exec(const QString& sql) {
+        QSqlQuery query(dbConnection());
+        ASSERT_TRUE(query.exec(sql));
+    }
+
+    QString path;
+    TrackPointer track;
+    std::unique_ptr<DlgMusicalTimeline> dialog;
+    QTreeWidget* list{nullptr};
+    QWidget* strip{nullptr};
+    QDoubleSpinBox* frame{nullptr};
+    QComboBox* snap{nullptr};
+    QLineEdit* role{nullptr};
+    QLabel* status{nullptr};
+};
+
+TEST_F(TimelineDialogTest, SplitNudgeMergeUndoAndReopenPreserveTheLockedGridAndCue) {
+    ASSERT_TRUE(track->getMusicalTimeline());
+    const auto original = track->getMusicalTimeline();
+    const auto rate = track->getSampleRate().value();
+    snap->setCurrentIndex(1);
+    frame->setValue(rate - 3);
+    dialog->findChild<QSpinBox*>("firstBar")->setValue(2);
+    ASSERT_NO_FATAL_FAILURE(click("origin"));
+    ASSERT_EQ(list->topLevelItemCount(), 1);
+    EXPECT_EQ(frame->value(), rate);
+    EXPECT_EQ(list->topLevelItem(0)->text(1), "1");
+    snap->setCurrentIndex(0);
+    frame->setValue(2 * rate + 0.125);
+    role->setFocus();
+    QTest::keyClicks(role, "Groove");
+    ASSERT_NO_FATAL_FAILURE(click("split"));
+    frame->setValue(9 * rate);
+    ASSERT_NO_FATAL_FAILURE(click("split"));
+    ASSERT_EQ(list->topLevelItemCount(), 3);
+    ASSERT_NO_FATAL_FAILURE(click("split"));
+    EXPECT_EQ(list->topLevelItemCount(), 3);
+    EXPECT_EQ(list->topLevelItem(1)->text(3), "Groove");
+    EXPECT_EQ(list->topLevelItem(2)->text(3), "Groove");
+    strip->setFocus();
+    QTest::keyClick(strip, Qt::Key_Right);
+    EXPECT_EQ(frame->value(), 9 * rate + 1);
+    ASSERT_NO_FATAL_FAILURE(confirm(QMessageBox::No));
+    EXPECT_EQ(list->topLevelItemCount(), 3);
+    ASSERT_NO_FATAL_FAILURE(confirm(QMessageBox::Yes));
+    ASSERT_EQ(list->topLevelItemCount(), 2);
+    ASSERT_NO_FATAL_FAILURE(click("undo"));
+    ASSERT_EQ(list->topLevelItemCount(), 3);
+    ASSERT_NO_FATAL_FAILURE(click("redo"));
+    ASSERT_EQ(list->topLevelItemCount(), 2);
+    ASSERT_NO_FATAL_FAILURE(click("undo"));
+    ASSERT_EQ(list->topLevelItemCount(), 3);
+    frame->setValue(12 * rate);
+    ASSERT_NO_FATAL_FAILURE(click("cut"));
+    ASSERT_EQ(list->topLevelItemCount(), 4);
+    EXPECT_EQ(track->getMusicalTimeline(), original);
+    const auto image = qEnvironmentVariable("MIXXX_TEST_TIMELINE_IMAGE");
+    if (!image.isEmpty()) {
+        ASSERT_TRUE(dialog->grab().save(image));
+    }
+    ASSERT_NO_FATAL_FAILURE(save());
+    ASSERT_NO_FATAL_FAILURE(reload());
+    ASSERT_EQ(list->topLevelItemCount(), 4);
+    const auto state = track->getMusicalTimeline();
+    ASSERT_TRUE(state);
+    ASSERT_EQ(state->meter().size(), 1u);
+    EXPECT_EQ(state->meter()[0].origin, Frame(rate));
+    EXPECT_EQ(state->meter()[0].firstBarPulses, 2u);
+    ASSERT_EQ(state->points().size(), 3u);
+    EXPECT_EQ(state->points()[0].frame, Frame(2 * rate + 0.125));
+    EXPECT_EQ(state->points()[1].frame, Frame(9 * rate + 1));
+    EXPECT_EQ(state->points()[2].frame, Frame(12 * rate));
+    EXPECT_EQ(state->points()[2].kind, Timeline::Kind::PlayableCut);
+    EXPECT_TRUE(state->dismissals().empty());
+    EXPECT_TRUE(track->isBpmLocked());
+    EXPECT_EQ(track->getMainCuePosition(), Frame(1337));
+}
+
+TEST_F(TimelineDialogTest, DragScreensNeighborsAndGrabLossThenCancelDiscardsEverything) {
+    const auto root = track->getMusicalTimeline();
+    const auto end = root->identity().end.value();
+    frame->setValue(end / 4);
+    ASSERT_NO_FATAL_FAILURE(click("split"));
+    frame->setValue(end / 2);
+    ASSERT_NO_FATAL_FAILURE(click("split"));
+    const auto at = [this](double fraction) {
+        return QPoint(qRound((strip->width() - 1) * fraction), strip->height() * 3 / 4);
+    };
+    auto drag = [&](double from, double to, bool lost) {
+        QTest::mousePress(strip, Qt::LeftButton, Qt::NoModifier, at(from));
+        QTest::mouseMove(strip, at(to));
+        if (lost) {
+            QEvent event(QEvent::UngrabMouse);
+            QApplication::sendEvent(strip, &event);
+        }
+        QTest::mouseRelease(strip, Qt::LeftButton, Qt::NoModifier, at(to));
+    };
+    drag(0.25, 0.75, false);
+    EXPECT_EQ(frame->value(), end / 4);
+    drag(0.25, 0.35, true);
+    EXPECT_EQ(frame->value(), end / 4);
+    drag(0.25, -0.02, false);
+    EXPECT_EQ(frame->value(), end / 4);
+    drag(0.25, 0.35, false);
+    EXPECT_NEAR(frame->value(), end * at(0.35).x() / (strip->width() - 1), 0.000001);
+    ASSERT_EQ(list->topLevelItemCount(), 2);
+    dialog->findChild<QSlider*>("zoom")->setValue(4);
+    strip->setFocus();
+    QTest::keyClick(strip, Qt::Key_Z, Qt::ControlModifier);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return frame->value() == end / 4; }, 1000));
+    ASSERT_NO_FATAL_FAILURE(click("cancelTimeline"));
+    EXPECT_FALSE(dialog->isVisible());
+    EXPECT_EQ(track->getMusicalTimeline(), root);
+    ASSERT_NO_FATAL_FAILURE(reload());
+    EXPECT_EQ(list->topLevelItemCount(), 0);
+    EXPECT_EQ(track->getMainCuePosition(), Frame(1337));
+}
+
+TEST_F(TimelineDialogTest, RefusedWriteKeepsTheDraftForRetry) {
+    ASSERT_NO_FATAL_FAILURE(click("cut"));
+    ASSERT_NO_FATAL_FAILURE(exec("CREATE TEMP TRIGGER refuse_edit BEFORE INSERT ON track_structure "
+                                  "BEGIN SELECT RAISE(IGNORE); END"));
+    ASSERT_NO_FATAL_FAILURE(click("saveTimeline"));
+    ASSERT_TRUE(QTest::qWaitFor([this] { return frame->isEnabled(); }, 5000));
+    EXPECT_TRUE(dialog->isVisible());
+    EXPECT_TRUE(track->getMusicalTimeline()->points().empty());
+    EXPECT_EQ(list->topLevelItemCount(), 1);
+    ASSERT_NO_FATAL_FAILURE(exec("DROP TRIGGER refuse_edit"));
+    QSignalSpy accepted(dialog.get(), &QDialog::accepted);
+    strip->setFocus();
+    QTest::keyClick(strip, Qt::Key_S, Qt::ControlModifier);
+    ASSERT_TRUE(!accepted.empty() || accepted.wait(5000)) << status->text().toStdString();
+    ASSERT_NO_FATAL_FAILURE(reload());
+    EXPECT_EQ(list->topLevelItemCount(), 1);
+}
+
+TEST_F(TimelineDialogTest, ChangedSourceCannotCommitOrDismissTheDraft) {
+    ASSERT_NO_FATAL_FAILURE(click("cut"));
+    QFile file(path);
+    ASSERT_TRUE(file.open(QIODevice::ReadWrite));
+    ASSERT_TRUE(file.seek(file.size() / 2));
+    const auto offset = file.pos();
+    const auto sample = file.read(1);
+    ASSERT_EQ(sample.size(), 1);
+    ASSERT_TRUE(file.seek(offset));
+    ASSERT_EQ(file.write(QByteArray(1, static_cast<char>(sample[0] ^ 0x7f))), 1);
+    file.close();
+    ASSERT_NO_FATAL_FAILURE(click("saveTimeline"));
+    ASSERT_TRUE(QTest::qWaitFor([this] { return frame->isEnabled(); }, 5000));
+    EXPECT_TRUE(dialog->isVisible());
+    EXPECT_TRUE(track->getMusicalTimeline()->points().empty());
+    EXPECT_EQ(list->topLevelItemCount(), 1);
+    QSqlQuery query(dbConnection());
+    ASSERT_TRUE(query.exec("SELECT count(*) FROM track_structure"));
+    ASSERT_TRUE(query.next());
+    EXPECT_EQ(query.value(0).toInt(), 0);
+}
+
+TEST_F(TimelineDialogTest, ShortPickupLeavesRoomForBarOneAndEnterDoesNotCommit) {
+    const auto rate = track->getSampleRate().value();
+    frame->setFocus();
+    frame->selectAll();
+    QTest::keyClicks(frame, QString::number(rate / 2));
+    QTest::keyClick(frame, Qt::Key_Return);
+    EXPECT_EQ(frame->value(), rate / 2);
+    ASSERT_NO_FATAL_FAILURE(click("origin"));
+    QImage stripImage(strip->size(), QImage::Format_ARGB32);
+    stripImage.fill(Qt::transparent);
+    strip->render(&stripImage);
+    const auto firstBar = qRound((strip->width() - 1) / 60.0);
+    ASSERT_GT(firstBar, 8);
+    int before = 0;
+    int barOne = 0;
+    const auto background = QColor(20, 28, 38);
+    for (int y = 1; y < 18; ++y) {
+        for (int x = 2; x < firstBar - 1; ++x) {
+            before += stripImage.pixelColor(x, y) != background;
+        }
+        for (int x = firstBar + 3; x < firstBar + 13; ++x) {
+            barOne += stripImage.pixelColor(x, y) != background;
+        }
+    }
+    EXPECT_EQ(before, 0);
+    EXPECT_GT(barOne, 0);
+    role->setFocus();
+    QTest::keyClicks(role, "Break");
+    QTest::keyClick(role, Qt::Key_Return);
+    EXPECT_TRUE(dialog->isVisible());
+    EXPECT_TRUE(frame->isEnabled());
+    EXPECT_TRUE(track->getMusicalTimeline()->meter().empty());
+}
+
+TEST_F(TimelineDialogTest, CompoundGroupingResetAndClearAreIndependentOfCueMarkers) {
+    const auto rate = track->getSampleRate().value();
+    auto* meter = dialog->findChild<QComboBox*>("meter");
+    auto* restart = dialog->findChild<QCheckBox*>("restart");
+    ASSERT_TRUE(meter && restart);
+    frame->setValue(rate);
+    meter->setCurrentIndex(2);
+    ASSERT_NO_FATAL_FAILURE(click("origin"));
+    frame->setValue(7 * rate);
+    meter->setCurrentIndex(3);
+    restart->setChecked(true);
+    ASSERT_NO_FATAL_FAILURE(click("origin"));
+    EXPECT_EQ(list->topLevelItemCount(), 2);
+    EXPECT_EQ(list->currentItem()->text(1), "1");
+    ASSERT_NO_FATAL_FAILURE(click("clearOrigin"));
+    EXPECT_EQ(list->topLevelItemCount(), 1);
+    ASSERT_NO_FATAL_FAILURE(click("undo"));
+    ASSERT_NO_FATAL_FAILURE(save());
+    ASSERT_NO_FATAL_FAILURE(reload());
+    const auto& sections = track->getMusicalTimeline()->meter();
+    ASSERT_EQ(sections.size(), 2u);
+    EXPECT_EQ(sections[0].groups, (std::vector<uint32_t>{3, 3}));
+    EXPECT_EQ(sections[1].groups, (std::vector<uint32_t>{2, 2, 3}));
+    EXPECT_TRUE(sections[1].restartNumbering);
+    EXPECT_EQ(track->getMainCuePosition(), Frame(1337));
+}
+
+} // namespace
