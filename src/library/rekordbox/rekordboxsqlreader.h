@@ -19,5 +19,22 @@ extern const QByteArray kOneLibraryPassphrase;
 /// Throws std::runtime_error if the database can't be read.
 Library readOneLibrary(const QString& databasePath, const QString& devicePath);
 
+/// Encryption key of master.db. It is the same on all computers.
+extern const QByteArray kMasterDbPassphrase;
+
+/// Reads master.db, the collection of rekordbox 6 and later on this computer.
+/// It can be read while rekordbox is running.
+///
+/// Throws std::runtime_error if the database can't be read.
+Library readMasterDb(const QString& databasePath);
+
+/// Path of the master.db used by the current user of this computer, or an
+/// empty string if there is none.
+QString findMasterDb();
+
+/// Extracts the custom directory of master.db from the contents of
+/// rekordbox3.settings. Returns an empty string if there is none.
+QString masterDbDirectoryFromSettings(const QByteArray& settings);
+
 } // namespace rekordbox
 } // namespace mixxx

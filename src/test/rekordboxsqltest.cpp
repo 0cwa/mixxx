@@ -133,4 +133,110 @@ TEST_F(RekordboxSqlTest, OneLibrary) {
     EXPECT_TRUE(findPlaylist(5).trackIds.empty());
 }
 
+// Shortened to the columns that have a meaning for us
+const QStringList kMasterDbSchema = {
+        QStringLiteral("CREATE TABLE djmdContent (ID VARCHAR(255) PRIMARY KEY, "
+                       "FolderPath VARCHAR(255), Title VARCHAR(255), ArtistID VARCHAR(255), "
+                       "AlbumID VARCHAR(255), GenreID VARCHAR(255), BPM INTEGER, "
+                       "Length INTEGER, TrackNo INTEGER, BitRate INTEGER, Commnt TEXT, "
+                       "Rating INTEGER, ReleaseYear INTEGER, KeyID VARCHAR(255), "
+                       "ColorID VARCHAR(255), AnalysisDataPath VARCHAR(255), "
+                       "OrgFolderPath VARCHAR(255), rb_local_deleted TINYINT(1) DEFAULT 0)"),
+        QStringLiteral("CREATE TABLE djmdArtist (ID VARCHAR(255) PRIMARY KEY, Name VARCHAR(255))"),
+        QStringLiteral("CREATE TABLE djmdAlbum (ID VARCHAR(255) PRIMARY KEY, Name VARCHAR(255))"),
+        QStringLiteral("CREATE TABLE djmdGenre (ID VARCHAR(255) PRIMARY KEY, Name VARCHAR(255))"),
+        QStringLiteral("CREATE TABLE djmdKey (ID VARCHAR(255) PRIMARY KEY, "
+                       "ScaleName VARCHAR(255))"),
+        QStringLiteral("CREATE TABLE djmdCue (ID VARCHAR(255) PRIMARY KEY, "
+                       "ContentID VARCHAR(255), InMsec INTEGER, OutMsec INTEGER, Kind INTEGER, "
+                       "Color INTEGER, ColorTableIndex INTEGER, Comment VARCHAR(255), "
+                       "rb_local_deleted TINYINT(1) DEFAULT 0)"),
+        QStringLiteral("CREATE TABLE djmdPlaylist (ID VARCHAR(255) PRIMARY KEY, Seq INTEGER, "
+                       "Name VARCHAR(255), Attribute INTEGER, ParentID VARCHAR(255), "
+                       "rb_local_deleted TINYINT(1) DEFAULT 0)"),
+        QStringLiteral("CREATE TABLE djmdSongPlaylist (ID VARCHAR(255) PRIMARY KEY, "
+                       "PlaylistID VARCHAR(255), ContentID VARCHAR(255), TrackNo INTEGER, "
+                       "rb_local_deleted TINYINT(1) DEFAULT 0)"),
+};
+
+TEST_F(RekordboxSqlTest, MasterDb) {
+    sqlcipher::createPlainDatabase(path("plain.db"));
+    execute(path("plain.db"),
+            kMasterDbSchema +
+                    QStringList{
+                            QStringLiteral("INSERT INTO djmdArtist VALUES ('77','Someone')"),
+                            QStringLiteral("INSERT INTO djmdKey VALUES ('5','8A')"),
+                            QStringLiteral("INSERT INTO djmdContent (ID,FolderPath,Title,"
+                                           "ArtistID,BPM,Rating,KeyID,ColorID,AnalysisDataPath) "
+                                           "VALUES ('123456789','C:/Music/a.mp3','First','77',"
+                                           "12850,3,'5','2',"
+                                           "'/PIONEER/USBANLZ/016/a/ANLZ0000.DAT')"),
+                            QStringLiteral("INSERT INTO djmdContent (ID,FolderPath,OrgFolderPath) "
+                                           "VALUES ('2','/cloud/b.mp3','/music/b.mp3')"),
+                            QStringLiteral("INSERT INTO djmdContent (ID,rb_local_deleted) "
+                                           "VALUES ('3',1)"),
+                            // Memory cue with and without color, hot cues A and D, deleted cue
+                            QStringLiteral("INSERT INTO djmdCue VALUES "
+                                           "('1','123456789',1000,-1,0,-1,NULL,'Intro',0),"
+                                           "('2','123456789',2000,-1,0,1,NULL,NULL,0),"
+                                           "('3','123456789',3000,-1,1,-1,22,'Drop',0),"
+                                           "('4','123456789',4000,8000,5,-1,0,NULL,0),"
+                                           "('5','123456789',5000,-1,2,-1,NULL,NULL,1)"),
+                            // Folder, playlist and smart playlist
+                            QStringLiteral("INSERT INTO djmdPlaylist VALUES "
+                                           "('10',1,'Folder',1,'root',0),"
+                                           "('11',1,'List',0,'10',0),"
+                                           "('12',2,'Smart',4,'10',0)"),
+                            QStringLiteral("INSERT INTO djmdSongPlaylist VALUES "
+                                           "('a','11','123456789',2,0),"
+                                           "('b','11','2',1,0),"
+                                           "('c','11','2',3,1)"),
+                    });
+    sqlcipher::encryptDatabase(
+            path("plain.db"), path("master.db"), rekordbox::kMasterDbPassphrase);
+
+    const auto library = rekordbox::readMasterDb(path("master.db"));
+    ASSERT_EQ(2u, library.tracks.size());
+    const auto& track = library.tracks[0];
+    EXPECT_EQ(123456789, track.id);
+    EXPECT_EQ(QStringLiteral("Someone"), track.artist);
+    EXPECT_EQ(QStringLiteral("8A"), track.key);
+    EXPECT_EQ(128.5, track.bpm);
+    EXPECT_EQ(3, track.rating);
+    EXPECT_EQ(rekordbox::colorFromId(2), track.color);
+    EXPECT_EQ(QStringLiteral("C:/Music/a.mp3"), track.location);
+    EXPECT_EQ(path("share/PIONEER/USBANLZ/016/a/ANLZ0000.DAT"), track.analyzePath);
+    EXPECT_EQ(QStringLiteral("/music/b.mp3"), library.tracks[1].location);
+
+    ASSERT_TRUE(track.analysis);
+    const auto& cues = track.analysis->cues;
+    ASSERT_EQ(4u, cues.size());
+    EXPECT_FALSE(cues[0].hotCueIndex);
+    EXPECT_FALSE(cues[0].endMillis);
+    EXPECT_FALSE(cues[0].color);
+    EXPECT_EQ(QStringLiteral("Intro"), cues[0].label);
+    EXPECT_EQ(rekordbox::colorFromId(2), cues[1].color);
+    EXPECT_EQ(0, cues[2].hotCueIndex);
+    EXPECT_EQ(rekordbox::hotCueColorFromIndex(22), cues[2].color);
+    EXPECT_EQ(3, cues[3].hotCueIndex);
+    EXPECT_EQ(8000, cues[3].endMillis);
+
+    ASSERT_EQ(2u, library.playlists.size());
+    EXPECT_TRUE(library.playlists[0].isFolder);
+    EXPECT_EQ(0, library.playlists[0].parentId);
+    EXPECT_EQ(10, library.playlists[1].parentId);
+    EXPECT_EQ((std::vector<qint64>{2, 123456789}), library.playlists[1].trackIds);
+}
+
+TEST(RekordboxSettingsTest, MasterDbDirectory) {
+    EXPECT_EQ(QStringLiteral("D:/Music/rekordbox"),
+            rekordbox::masterDbDirectoryFromSettings(
+                    "<?xml version=\"1.0\"?><PROPERTIES>"
+                    "<VALUE name=\"other\" val=\"1\"/>"
+                    "<VALUE name=\"masterDbDirectory\" val=\"D:/Music/rekordbox\"/>"
+                    "</PROPERTIES>"));
+    EXPECT_EQ(QString(), rekordbox::masterDbDirectoryFromSettings("<PROPERTIES/>"));
+    EXPECT_EQ(QString(), rekordbox::masterDbDirectoryFromSettings("not XML"));
+}
+
 } // namespace
