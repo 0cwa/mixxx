@@ -604,4 +604,8 @@ const mixxx::RgbColor PredefinedColorPalettes::kDefaultCueColor =
 const mixxx::RgbColor PredefinedColorPalettes::kDefaultLoopColor =
         kColorMixxxWhite;
 
+// Not part of any palette, to be distinguishable from a color picked by the user
+const mixxx::RgbColor PredefinedColorPalettes::kDefaultMemoryCueColor =
+        mixxx::RgbColor(0xE03020);
+
 } // namespace mixxx

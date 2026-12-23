@@ -147,6 +147,9 @@ TEST_F(RekordboxXmlImportTest, TempoChange) {
     const CuePointer pHotCue = pTrack->findHotcueByIndex(2);
     ASSERT_TRUE(pHotCue);
     EXPECT_EQ(QStringLiteral("Drop"), pHotCue->getLabel());
+    const CuePointer pMemoryCue = pTrack->findCueByType(CueType::Memory);
+    ASSERT_TRUE(pMemoryCue);
+    EXPECT_EQ(atMillis(500), pMemoryCue->getPosition());
 }
 
 TEST_F(RekordboxXmlImportTest, ConstantTempo) {

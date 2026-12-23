@@ -448,6 +448,13 @@ void WTrackMenu::createActions() {
         m_pClearHotCuesAction = make_parented<QAction>(tr("Hotcues"), m_pClearMetadataMenu);
         connect(m_pClearHotCuesAction, &QAction::triggered, this, &WTrackMenu::slotClearHotCues);
 
+        m_pClearMemoryCuesAction =
+                make_parented<QAction>(tr("Memory Cues"), m_pClearMetadataMenu);
+        connect(m_pClearMemoryCuesAction,
+                &QAction::triggered,
+                this,
+                &WTrackMenu::slotClearMemoryCues);
+
         m_pClearIntroCueAction = make_parented<QAction>(tr("Intro"), m_pClearMetadataMenu);
         connect(m_pClearIntroCueAction, &QAction::triggered, this, &WTrackMenu::slotResetIntroCue);
 
@@ -737,6 +744,7 @@ void WTrackMenu::setupActions() {
         m_pClearMetadataMenu->addAction(m_pClearCommentAction);
         m_pClearMetadataMenu->addAction(m_pClearMainCueAction);
         m_pClearMetadataMenu->addAction(m_pClearHotCuesAction);
+        m_pClearMetadataMenu->addAction(m_pClearMemoryCuesAction);
         m_pClearMetadataMenu->addAction(m_pClearIntroCueAction);
         m_pClearMetadataMenu->addAction(m_pClearOutroCueAction);
         m_pClearMetadataMenu->addAction(m_pClearLoopsAction);
@@ -2268,6 +2276,16 @@ void WTrackMenu::slotClearHotCues() {
             &trackOperator);
 }
 
+void WTrackMenu::slotClearMemoryCues() {
+    const auto progressLabelText =
+            tr("Removing memory cues from %n track(s)", "", getTrackCount());
+    const auto trackOperator =
+            RemoveCuesOfTypeTrackPointerOperation(mixxx::CueType::Memory);
+    applyTrackPointerOperation(
+            progressLabelText,
+            &trackOperator);
+}
+
 void WTrackMenu::slotSortHotcuesByPosition(HotcueSortMode sortMode) {
     QString progressLabelText;
     switch (sortMode) {
@@ -2379,6 +2397,7 @@ class ClearAllPerformanceMetadataTrackPointerOperation : public mixxx::TrackPoin
               m_removeIntroCue(mixxx::CueType::Intro),
               m_removeOutroCue(mixxx::CueType::Outro),
               m_removeHotCues(mixxx::CueType::HotCue),
+              m_removeMemoryCues(mixxx::CueType::Memory),
               m_removeLoopCues(mixxx::CueType::Loop),
               m_resetWaveform(analysisDao) {
     }
@@ -2390,6 +2409,7 @@ class ClearAllPerformanceMetadataTrackPointerOperation : public mixxx::TrackPoin
         m_resetPlayCounter.apply(pTrack);
         m_removeMainCue.apply(pTrack);
         m_removeHotCues.apply(pTrack);
+        m_removeMemoryCues.apply(pTrack);
         m_removeLoopCues.apply(pTrack);
         m_resetKeys.apply(pTrack);
         m_resetReplayGain.apply(pTrack);
@@ -2405,6 +2425,7 @@ class ClearAllPerformanceMetadataTrackPointerOperation : public mixxx::TrackPoin
     const RemoveCuesOfTypeTrackPointerOperation m_removeIntroCue;
     const RemoveCuesOfTypeTrackPointerOperation m_removeOutroCue;
     const RemoveCuesOfTypeTrackPointerOperation m_removeHotCues;
+    const RemoveCuesOfTypeTrackPointerOperation m_removeMemoryCues;
     const RemoveCuesOfTypeTrackPointerOperation m_removeLoopCues;
     const ResetKeysTrackPointerOperation m_resetKeys;
     const ResetReplayGainTrackPointerOperation m_resetReplayGain;

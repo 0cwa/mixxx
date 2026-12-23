@@ -3110,6 +3110,7 @@ if(BUILD_TESTING)
     src/test/coverartutils_test.cpp
     src/test/cratestorage_test.cpp
     src/test/cue_test.cpp
+    src/test/cuedao_test.cpp
     src/test/cuecontrol_test.cpp
     src/test/delayringtest.cpp
     src/test/dbconnectionpool_test.cpp

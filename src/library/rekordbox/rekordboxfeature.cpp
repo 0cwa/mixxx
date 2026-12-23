@@ -10,6 +10,7 @@
 #include <QString>
 #include <QStringList>
 #include <QtDebug>
+#include <algorithm>
 #include <stdexcept>
 
 #include "library/dao/settingsdao.h"
@@ -456,12 +457,18 @@ TrackPointer RekordboxPlaylistModel::getTrack(const QModelIndex& index) const {
             analysis.tempoMarkers.clear();
         }
         const QList<CuePointer> cuePoints = track->getCuePoints();
-        for (const CuePointer& pCue : cuePoints) {
-            if (pCue->getHotCue() != Cue::kNoHotCue) {
-                analysis.cues.clear();
-                break;
-            }
-        }
+        const auto hasCue = [&](const auto& predicate) {
+            return std::any_of(cuePoints.cbegin(), cuePoints.cend(), predicate);
+        };
+        const bool hasHotCues = hasCue([](const CuePointer& pCue) {
+            return pCue->getHotCue() != Cue::kNoHotCue;
+        });
+        const bool hasMemoryCues = hasCue([](const CuePointer& pCue) {
+            return pCue->getType() == mixxx::CueType::Memory;
+        });
+        std::erase_if(analysis.cues, [&](const mixxx::rekordbox::Cue& cue) {
+            return cue.hotCueIndex ? hasHotCues : hasMemoryCues;
+        });
     }
     mixxx::rekordbox::applyAnalysis(track.get(), analysis, timingOffset);
 

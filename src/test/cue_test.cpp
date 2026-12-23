@@ -52,4 +52,20 @@ TEST(CueTest, ConvertCueInfoToCueRoundtrip) {
     EXPECT_EQ(cueInfo1, cueInfo2);
 }
 
+TEST(CueTest, MemoryCueRoundtrip) {
+    // Either a position or a loop, and never with a hot cue index
+    for (const auto& endMillis : {std::optional<double>{}, std::make_optional(3000.0)}) {
+        const auto cueInfo = CueInfo(
+                CueType::Memory,
+                std::make_optional(1000.0),
+                endMillis,
+                std::nullopt,
+                QStringLiteral("label"),
+                RgbColor::optional(0xABCDEF));
+        const Cue cue(cueInfo, audio::SampleRate(44100), true);
+        EXPECT_EQ(cue.getHotCue(), Cue::kNoHotCue);
+        EXPECT_EQ(cueInfo, cue.getCueInfo(audio::SampleRate(44100)));
+    }
+}
+
 } // namespace mixxx

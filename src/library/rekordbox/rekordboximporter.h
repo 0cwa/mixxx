@@ -45,12 +45,15 @@ struct ImportedTrack {
 /// kLibraryTable.
 ImportedTrack loadImportedTrack(const QSqlDatabase& database, const QVariant& rowId);
 
+/// Whether the main cue is still where Mixxx puts it by itself.
+bool isMainCueAtDefault(const ::Track& track);
+
 /// Applies the beat grid and the cues to a track. timingOffsetMillis accounts
 /// for the different decoder delays of rekordbox and Mixxx.
 ///
-/// The first memory cue becomes the main cue. The others are stored in the
-/// hot cue slots after the last one used by rekordbox, because Mixxx doesn't
-/// have memory cues.
+/// Memory cues that the track already has are updated instead of being added
+/// again. The first one is copied to the main cue, unless that was moved in
+/// Mixxx.
 void applyAnalysis(::Track* pTrack, const Analysis& analysis, double timingOffsetMillis);
 
 } // namespace rekordbox

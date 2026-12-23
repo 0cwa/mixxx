@@ -8,6 +8,7 @@
 #include <QSqlQuery>
 #include <QtDebug>
 #include <algorithm>
+#include <cmath>
 
 #include "library/queryutil.h"
 #include "library/rekordbox/rekordboxconstants.h"
@@ -16,6 +17,7 @@
 #include "track/cue.h"
 #include "track/keyutils.h"
 #include "track/track.h"
+#include "util/color/predefinedcolorpalettes.h"
 
 namespace mixxx {
 namespace rekordbox {
@@ -237,6 +239,39 @@ void setHotCue(::Track* pTrack,
     }
 }
 
+void setMemoryCue(::Track* pTrack,
+        audio::FramePos startPosition,
+        audio::FramePos endPosition,
+        const Cue& cue) {
+    // Positions are stored in milliseconds
+    const double tolerance = pTrack->getSampleRate() / 1000.0;
+    const auto isSame = [&](audio::FramePos lhs, audio::FramePos rhs) {
+        return lhs.isValid() == rhs.isValid() &&
+                (!lhs.isValid() || std::abs(lhs - rhs) < tolerance);
+    };
+    CuePointer pCue;
+    const QList<CuePointer> cuePoints = pTrack->getCuePoints();
+    for (const CuePointer& pExisting : cuePoints) {
+        if (pExisting->getType() == CueType::Memory &&
+                isSame(pExisting->getPosition(), startPosition) &&
+                isSame(pExisting->getEndPosition(), endPosition)) {
+            pCue = pExisting;
+            break;
+        }
+    }
+    if (!pCue) {
+        pCue = pTrack->createAndAddCue(CueType::Memory,
+                ::Cue::kNoHotCue,
+                startPosition,
+                endPosition,
+                PredefinedColorPalettes::kDefaultMemoryCueColor);
+    }
+    pCue->setLabel(cue.label);
+    if (cue.color) {
+        pCue->setColor(*cue.color);
+    }
+}
+
 } // anonymous namespace
 
 void dropTables(const QSqlDatabase& database) {
@@ -408,6 +443,18 @@ ImportedTrack loadImportedTrack(const QSqlDatabase& database, const QVariant& ro
     return track;
 }
 
+bool isMainCueAtDefault(const ::Track& track) {
+    const auto position = track.getMainCuePosition();
+    if (!position.isValid()) {
+        return true;
+    }
+    const CuePointer pSound = track.findCueByType(CueType::N60dBSound);
+    return position ==
+            (pSound && pSound->getPosition().isValid()
+                            ? pSound->getPosition()
+                            : audio::kStartFramePos);
+}
+
 void applyAnalysis(::Track* pTrack, const Analysis& analysis, double timingOffsetMillis) {
     const auto sampleRate = pTrack->getSampleRate();
     if (!sampleRate.isValid()) {
@@ -447,14 +494,7 @@ void applyAnalysis(::Track* pTrack, const Analysis& analysis, double timingOffse
         }
     }
 
-    int lastHotCueIndex = 0;
-    for (const Cue& cue : analysis.cues) {
-        if (cue.hotCueIndex) {
-            lastHotCueIndex = std::max(lastHotCueIndex, *cue.hotCueIndex);
-        }
-    }
-
-    bool mainCueFound = false;
+    auto firstMemoryCue = audio::kInvalidFramePos;
     for (const Cue& cue : analysis.cues) {
         const auto startPosition = toFramePos(cue.startMillis);
         const auto endPosition = cue.endMillis
@@ -465,20 +505,16 @@ void applyAnalysis(::Track* pTrack, const Analysis& analysis, double timingOffse
         }
         if (cue.hotCueIndex) {
             setHotCue(pTrack, *cue.hotCueIndex, startPosition, endPosition, cue);
-        } else if (!mainCueFound && !endPosition.isValid()) {
-            // Set first chronological memory cue as Mixxx MainCue
-            pTrack->setMainCuePosition(startPosition);
-            const CuePointer pMainCue = pTrack->findCueByType(CueType::MainCue);
-            if (pMainCue) {
-                pMainCue->setLabel(cue.label);
-                if (cue.color) {
-                    pMainCue->setColor(*cue.color);
-                }
-            }
-            mainCueFound = true;
-        } else {
-            setHotCue(pTrack, ++lastHotCueIndex, startPosition, endPosition, cue);
+            continue;
         }
+        setMemoryCue(pTrack, startPosition, endPosition, cue);
+        if (!endPosition.isValid() &&
+                (!firstMemoryCue.isValid() || startPosition < firstMemoryCue)) {
+            firstMemoryCue = startPosition;
+        }
+    }
+    if (firstMemoryCue.isValid() && isMainCueAtDefault(*pTrack)) {
+        pTrack->setMainCuePosition(firstMemoryCue);
     }
 }
 
