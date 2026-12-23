@@ -24,6 +24,10 @@
 #include "util/performancetimer.h"
 #include "waveform/waveform.h"
 
+namespace mixxx {
+class MusicalTimeline;
+}
+
 class Track : public QObject {
     Q_OBJECT
 
@@ -93,6 +97,11 @@ class Track : public QObject {
     }
 
     TrackId getId() const;
+
+    std::shared_ptr<const mixxx::MusicalTimeline> getMusicalTimeline() const {
+        const auto lock = QMutexLocker(&m_qMutex);
+        return m_pMusicalTimeline;
+    }
 
     // Returns absolute path to the file, including the filename.
     QString getLocation() const {
@@ -489,6 +498,7 @@ class Track : public QObject {
     void waveformSummaryUpdated();
     void coverArtUpdated();
     void beatsUpdated();
+    void musicalTimelineChanged();
     void replayGainUpdated(mixxx::ReplayGain replayGain);
     // This signal indicates that ReplayGain is being adjusted, and pregains should be
     // adjusted in the opposite direction to compensate (no audible change).
@@ -626,6 +636,8 @@ class Track : public QObject {
 
     // Storage for the track's beats
     mixxx::BeatsPointer m_pBeats;
+    quint64 m_beatsGeneration{1};
+    std::shared_ptr<const mixxx::MusicalTimeline> m_pMusicalTimeline;
     QStack<mixxx::BeatsPointer> m_pBeatsUndoStack;
     bool m_undoingBeatsChange;
     PerformanceTimer m_beatChangeTimer;

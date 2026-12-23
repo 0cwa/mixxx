@@ -222,12 +222,11 @@ void TrackCollectionManager::stopLibraryScan() {
 }
 
 TrackCollectionManager::SaveTrackResult TrackCollectionManager::saveTrack(
-        const TrackPointer& pTrack) const {
+        const TrackPointer& pTrack, mixxx::TimelineEditor* pEditor) const {
     VERIFY_OR_DEBUG_ASSERT(pTrack) {
         return SaveTrackResult::Skipped;
     }
-    const auto res = saveTrack(pTrack.get(), TrackMetadataExportMode::Deferred);
-    return res;
+    return saveTrack(pTrack.get(), TrackMetadataExportMode::Deferred, pEditor);
 }
 
 // Export metadata and save the track in both the internal database
@@ -238,10 +237,14 @@ void TrackCollectionManager::saveEvictedTrack(Track* pTrack) noexcept {
 
 TrackCollectionManager::SaveTrackResult TrackCollectionManager::saveTrack(
         Track* pTrack,
-        TrackMetadataExportMode mode) const {
+        TrackMetadataExportMode mode,
+        mixxx::TimelineEditor* pEditor) const {
     DEBUG_ASSERT_QOBJECT_THREAD_AFFINITY(this);
     VERIFY_OR_DEBUG_ASSERT(pTrack) {
         return SaveTrackResult::Skipped;
+    }
+    if (pEditor && !pTrack->getId().isValid()) {
+        return SaveTrackResult::Failed;
     }
     DEBUG_ASSERT(pTrack->getDateAdded().isValid());
 
@@ -284,7 +287,8 @@ TrackCollectionManager::SaveTrackResult TrackCollectionManager::saveTrack(
         return SaveTrackResult::Saved;
     }
 
-    if (!pTrack->isDirty()) {
+    const bool dirty = pTrack->isDirty();
+    if (!dirty && !pEditor) {
         // Neither purged nor modified
         return SaveTrackResult::Skipped;
     }
@@ -296,13 +300,12 @@ TrackCollectionManager::SaveTrackResult TrackCollectionManager::saveTrack(
             << "Saving track"
             << pTrack->getLocation()
             << "in internal collection";
-    if (!m_pInternalCollection->saveTrack(pTrack)) {
-        // The dirty flag is not reset when saving fails
-        DEBUG_ASSERT(pTrack->isDirty());
+    if (!m_pInternalCollection->saveTrack(pTrack, pEditor)) {
+        DEBUG_ASSERT(pEditor || pTrack->isDirty());
         return SaveTrackResult::Failed;
     }
 
-    if (!m_externalCollections.isEmpty()) {
+    if (dirty && !m_externalCollections.isEmpty()) {
         // Track still exists in the internal collection/database
         kLogger.debug()
                 << "Saving modified track"

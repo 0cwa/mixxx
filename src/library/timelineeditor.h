@@ -1,0 +1,76 @@
+#pragma once
+
+#include <QDateTime>
+#include <optional>
+#include <vector>
+
+#include "library/dao/trackstructuredao.h"
+
+class TrackDAO;
+
+namespace mixxx {
+
+class TimelineSource final {
+  public:
+    static TimelineSource read(const QString& path);
+    bool isCurrent(const QString& path) const;
+    bool operator==(const TimelineSource&) const = default;
+
+  private:
+    friend class ::TrackDAO;
+    QString m_path;
+    qint64 m_size{0};
+    QDateTime m_modified;
+    QDateTime m_metadataChanged;
+    QByteArray m_fingerprint;
+    audio::SampleRate m_rate;
+    audio::FramePos m_end;
+};
+
+class TimelineEditor final {
+  public:
+    enum class Status { Ready, Unavailable, Replaced, Unsupported, Invalid, SqlError };
+    using Snapshot = MusicalTimeline::Snapshot;
+
+    Status status() const {
+        return m_status;
+    }
+    const Snapshot& snapshot() const {
+        return m_draft;
+    }
+    bool modified() const {
+        return m_draft != m_saved;
+    }
+    bool canUndo() const {
+        return !m_undo.empty();
+    }
+    bool canRedo() const {
+        return !m_redo.empty();
+    }
+    bool matches(const TimelineSource& source) const {
+        return m_draft && m_source == source;
+    }
+
+    bool edit(uint64_t revision, MusicalTimeline::Point point);
+    bool dismiss(uint64_t revision, MusicalTimeline::Dismissal decision);
+    bool undo(uint64_t revision);
+    bool redo(uint64_t revision);
+
+  private:
+    friend class ::TrackDAO;
+    explicit TimelineEditor(Status status)
+            : m_status(status) {
+    }
+    bool stage(Snapshot next);
+    bool restore(uint64_t revision, std::vector<Snapshot>& from, std::vector<Snapshot>& to);
+
+    Status m_status;
+    TimelineSource m_source;
+    std::optional<TrackStructureDao::ReadResult> m_before;
+    Snapshot m_saved;
+    Snapshot m_draft;
+    std::vector<Snapshot> m_undo;
+    std::vector<Snapshot> m_redo;
+};
+
+} // namespace mixxx

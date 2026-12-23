@@ -1,6 +1,8 @@
 #include "library/dao/trackdao.h"
 
 #include <QChar>
+#include <QCryptographicHash>
+#include <QDataStream>
 #include <QDir>
 #include <QFileInfo>
 #include <QThread>
@@ -19,6 +21,7 @@
 #include "library/dao/trackschema.h"
 #include "library/library_prefs.h"
 #include "library/queryutil.h"
+#include "library/timelineeditor.h"
 #include "moc_trackdao.cpp"
 #include "sources/soundsourceproxy.h"
 #include "track/beats.h"
@@ -353,37 +356,165 @@ QString TrackDAO::getTrackLocation(TrackId trackId) const {
     return trackLocation;
 }
 
-bool TrackDAO::saveTrack(Track* pTrack) const {
+mixxx::TimelineEditor TrackDAO::openTimeline(
+        Track* pTrack, const mixxx::TimelineSource& source) const {
+    using Editor = mixxx::TimelineEditor;
+    using Timeline = mixxx::MusicalTimeline;
+    using Store = mixxx::TrackStructureDao;
+    DEBUG_ASSERT_QOBJECT_THREAD_AFFINITY(this);
+    if (!pTrack || !pTrack->getId().isValid()) {
+        return Editor(Editor::Status::Unavailable);
+    }
+    const auto trackId = pTrack->getId();
+    auto reject = [pTrack](Editor::Status status) {
+        QMutexLocker lock(&pTrack->m_qMutex);
+        if (pTrack->m_pMusicalTimeline) {
+            pTrack->m_pMusicalTimeline.reset();
+            lock.unlock();
+            emit pTrack->musicalTimelineChanged();
+        }
+        return Editor(status);
+    };
+    if (!source.isCurrent(pTrack->getLocation()) ||
+            source.m_rate != pTrack->getSampleRate() ||
+            getTrackLocation(trackId) != pTrack->getLocation()) {
+        return reject(Editor::Status::Unavailable);
+    }
+    auto before = Store(m_database).load(trackId);
+    switch (before.status()) {
+    case Store::ReadStatus::Unsupported:
+        return reject(Editor::Status::Unsupported);
+    case Store::ReadStatus::Invalid:
+        return reject(Editor::Status::Invalid);
+    case Store::ReadStatus::SqlError:
+        return reject(Editor::Status::SqlError);
+    case Store::ReadStatus::Found:
+    case Store::ReadStatus::Missing:
+        break;
+    }
+    QMutexLocker lock(&pTrack->m_qMutex);
+    const auto beats = pTrack->m_pBeats;
+    const auto generation = pTrack->m_beatsGeneration;
+    const auto prior = pTrack->m_pMusicalTimeline;
+    lock.unlock();
+
+    QByteArray digest;
+    if (beats) {
+        QByteArray grid;
+        QDataStream out(&grid, QIODevice::WriteOnly);
+        out.setVersion(QDataStream::Qt_5_12);
+        out << beats->getVersion() << beats->getSubVersion()
+            << static_cast<qint32>(beats->getSampleRate().value()) << beats->toByteArray();
+        digest = QCryptographicHash::hash(grid, QCryptographicHash::Sha256);
+    }
+    Timeline::Identity identity{trackId, source.m_fingerprint, source.m_rate, source.m_end, digest, generation};
+    auto snapshot = before.snapshot();
+    if (snapshot) {
+        const auto& stored = snapshot->identity();
+        if (stored.audioFingerprint != identity.audioFingerprint ||
+                stored.rate != identity.rate || stored.end != identity.end) {
+            return reject(Editor::Status::Replaced);
+        }
+        snapshot = snapshot->withGrid(digest, generation);
+    } else {
+        snapshot = Timeline::create(std::move(identity));
+    }
+    if (!snapshot) {
+        return reject(Editor::Status::Invalid);
+    }
+    if (prior && prior->identity() == snapshot->identity() && prior->serialize() == snapshot->serialize()) {
+        snapshot = prior;
+    }
+    Editor editor(Editor::Status::Ready);
+    editor.m_source = source;
+    editor.m_before = std::move(before);
+    editor.m_draft = editor.m_saved = snapshot;
+    lock.relock();
+    if (pTrack->m_beatsGeneration != generation || pTrack->getId() != trackId ||
+            pTrack->m_pMusicalTimeline != prior) {
+        return Editor(Editor::Status::Unavailable);
+    }
+    pTrack->m_pMusicalTimeline = snapshot;
+    lock.unlock();
+    if (prior != snapshot) {
+        emit pTrack->musicalTimelineChanged();
+    }
+    return editor;
+}
+
+bool TrackDAO::saveTrack(Track* pTrack, mixxx::TimelineEditor* pEditor) const {
+    using Store = mixxx::TrackStructureDao;
     VERIFY_OR_DEBUG_ASSERT(pTrack) {
         return false;
     }
-    DEBUG_ASSERT(pTrack->isDirty());
-
-    const TrackId trackId = pTrack->getId();
-    DEBUG_ASSERT(trackId.isValid());
-    kLogger.debug() << "Saving track"
-                    << trackId
-                    << pTrack->getLocation();
     QMutexLocker lock(&pTrack->m_qMutex);
+    const TrackId trackId = pTrack->getId();
     const auto revision = pTrack->m_dirtyRevision;
-    lock.unlock();
-    if (!updateTrack(*pTrack)) {
+    const bool dirty = pTrack->isDirty();
+    auto current = [pTrack, pEditor, trackId] {
+        return pEditor->modified() && pEditor->m_before &&
+                pTrack->m_pMusicalTimeline == pEditor->m_saved &&
+                pEditor->m_draft->identity().track == trackId &&
+                pEditor->m_draft->identity().gridGeneration == pTrack->m_beatsGeneration &&
+                pEditor->m_source.m_rate == pTrack->getSampleRate() &&
+                pTrack->getId() == trackId;
+    };
+    if (!trackId.isValid() || (pEditor ? !current() : !dirty)) {
         return false;
     }
+    lock.unlock();
+
+    SqlTransaction transaction(m_database);
+    if (!transaction) {
+        return false;
+    }
+    CueDAO::PendingSaves pending;
+    if (dirty && !updateTrack(*pTrack, &pending)) {
+        return false;
+    }
+    std::optional<Store::ReadResult> written;
+    if (pEditor) {
+        Store store(m_database);
+        const auto path = pTrack->getLocation();
+        if (getTrackLocation(trackId) != path || !pEditor->m_source.isCurrent(path) ||
+                store.save(*pEditor->m_before, *pEditor->m_draft) != Store::WriteStatus::Written) {
+            return false;
+        }
+        written = store.load(trackId);
+        if (!written->snapshot() || written->snapshot()->serialize() != pEditor->m_draft->serialize()) {
+            return false;
+        }
+        lock.relock();
+        const bool stillCurrent = current();
+        lock.unlock();
+        if (!stillCurrent) {
+            return false;
+        }
+    }
+    if (!transaction.commit()) {
+        return false;
+    }
+    pending.acknowledgeCommit();
     lock.relock();
-    if (revision != pTrack->m_dirtyRevision) {
-        return true;
+    const bool publish = pEditor && current();
+    if (publish) {
+        pTrack->m_pMusicalTimeline = pEditor->m_draft;
     }
-
-    // BaseTrackCache must be informed separately, because the
-    // track has already been disconnected and TrackDAO does
-    // not receive any signals that are usually forwarded to
-    // BaseTrackCache.
-    pTrack->setDirtyAndUnlock(&lock, false);
-    if (!pTrack->isDirty()) {
-        emit mixxx::thisAsNonConst(this)->trackClean(trackId);
+    if (pEditor) {
+        pEditor->m_before = std::move(written);
+        pEditor->m_saved = pEditor->m_draft;
     }
-
+    if (dirty && revision == pTrack->m_dirtyRevision) {
+        pTrack->setDirtyAndUnlock(&lock, false);
+        if (!pTrack->isDirty()) {
+            emit mixxx::thisAsNonConst(this)->trackClean(trackId);
+        }
+    } else {
+        lock.unlock();
+    }
+    if (publish) {
+        emit pTrack->musicalTimelineChanged();
+    }
     return true;
 }
 
@@ -1682,18 +1813,9 @@ TrackPointer TrackDAO::getTrackByRef(
 }
 
 // Saves a track's info back to the database
-bool TrackDAO::updateTrack(const Track& track) const {
+bool TrackDAO::updateTrack(const Track& track, CueDAO::PendingSaves* pPending) const {
     const TrackId trackId = track.getId();
     DEBUG_ASSERT(trackId.isValid());
-
-    kLogger.debug() << "Updating track in database"
-                    << trackId
-                    << track.getLocation();
-
-    SqlTransaction transaction(m_database);
-    if (!transaction) {
-        return false;
-    }
 
     QSqlQuery query(m_database);
 
@@ -1772,13 +1894,7 @@ bool TrackDAO::updateTrack(const Track& track) const {
             trackId,
             track.getWaveform(),
             track.getWaveformSummary());
-    CueDAO::PendingSaves pending;
-    if (!m_cueDao.saveTrackCues(trackId, track.getCuePoints(), &pending) ||
-            !transaction.commit()) {
-        return false;
-    }
-    pending.acknowledgeCommit();
-    return true;
+    return m_cueDao.saveTrackCues(trackId, track.getCuePoints(), pPending);
 }
 
 // Make sure that `directory` in in track_locations table is indeed a
@@ -1910,8 +2026,8 @@ bool TrackDAO::detectMovedTracks(
             "FROM library INNER JOIN track_locations ON library.location=track_locations.id "
             "WHERE track_locations.location IN (%3) AND "
             "filename=:filename AND "
-            "ABS(duration - :duration) < 1 AND "
-            "fs_deleted=0")
+            "ABS(duration - :duration) < 1 AND fs_deleted=0 AND "
+            "NOT EXISTS (SELECT 1 FROM track_structure WHERE track_id=library.id)")
                     .arg(
                             TRACK_ID,
                             LOCATION_ID,
@@ -2031,13 +2147,17 @@ bool TrackDAO::detectMovedTracks(
         // table for the same track.
         {
             QSqlQuery query(m_database);
-            query.prepare("DELETE FROM library WHERE id=:newid");
+            query.prepare("DELETE FROM library WHERE id=:newid AND "
+                          "NOT EXISTS (SELECT 1 FROM track_structure WHERE track_id=:newid)");
             query.bindValue(":newid", relocatedTrack.deletedTrackId().toVariant());
             if (!query.exec()) {
                 LOG_FAILED_QUERY(query);
                 // Last chance to skip this entry, i.e. nothing has been
                 // deleted or updated yet!
                 DEBUG_ASSERT(!"Failed query");
+                continue;
+            }
+            if (query.numRowsAffected() != 1) {
                 continue;
             }
         }

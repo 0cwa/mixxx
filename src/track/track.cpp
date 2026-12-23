@@ -342,6 +342,7 @@ bool Track::replaceRecord(
 
     if (bpmUpdatedFlag) {
         emit beatsUpdated();
+        emit musicalTimelineChanged();
     }
     if (oldBpmLocked != newBpmLocked) {
         emit bpmLockChanged(newBpmLocked);
@@ -474,6 +475,8 @@ bool Track::setBeatsWhileLocked(mixxx::BeatsPointer pBeats) {
     }
 
     m_pBeats = std::move(pBeats);
+    ++m_beatsGeneration;
+    m_pMusicalTimeline.reset();
     m_record.refMetadata().refTrackInfo().setBpm(getBeatsPointerBpm(m_pBeats, getDuration()));
     return true;
 }
@@ -540,6 +543,7 @@ void Track::afterBeatsAndBpmUpdated(
 void Track::emitBeatsAndBpmUpdated() {
     emit bpmChanged();
     emit beatsUpdated();
+    emit musicalTimelineChanged();
 }
 
 void Track::emitChangedSignalsForAllMetadata() {

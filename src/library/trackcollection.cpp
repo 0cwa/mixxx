@@ -578,10 +578,10 @@ bool TrackCollection::updateAutoDjCrate(
     return updateCrate(crate);
 }
 
-bool TrackCollection::saveTrack(Track* pTrack) const {
+bool TrackCollection::saveTrack(Track* pTrack, mixxx::TimelineEditor* pEditor) const {
     DEBUG_ASSERT_QOBJECT_THREAD_AFFINITY(this);
 
-    return m_trackDao.saveTrack(pTrack);
+    return m_trackDao.saveTrack(pTrack, pEditor);
 }
 
 TrackPointer TrackCollection::getTrackById(

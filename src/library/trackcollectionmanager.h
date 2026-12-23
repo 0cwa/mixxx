@@ -21,6 +21,10 @@ class TrackCollection;
 class ExternalTrackCollection;
 class RelocatedTrack;
 
+namespace mixxx {
+class TimelineEditor;
+}
+
 // Manages Mixxx's internal database of tracks as well as external track collections.
 //
 // All modifying operations that might affect external collections
@@ -97,7 +101,8 @@ class TrackCollectionManager : public QObject,
         Skipped, // e.g. unmodified or missing/deleted tracks
         Failed,
     };
-    SaveTrackResult saveTrack(const TrackPointer& pTrack) const;
+    SaveTrackResult saveTrack(
+            const TrackPointer& pTrack, mixxx::TimelineEditor* pEditor = nullptr) const;
     // Same as startLibraryScan() but don't emit the scan summary.
     void startLibraryAutoScan();
 
@@ -134,7 +139,8 @@ class TrackCollectionManager : public QObject,
     };
     SaveTrackResult saveTrack(
             Track* pTrack,
-            TrackMetadataExportMode mode) const;
+            TrackMetadataExportMode mode,
+            mixxx::TimelineEditor* pEditor = nullptr) const;
     ExportTrackMetadataResult exportTrackMetadataBeforeSaving(
             Track* pTrack,
             TrackMetadataExportMode mode) const;

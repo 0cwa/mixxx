@@ -24,6 +24,8 @@ class LibraryHashDAO;
 namespace mixxx {
 class FileInfo;
 class TrackRecord;
+class TimelineEditor;
+class TimelineSource;
 
 } // namespace mixxx
 
@@ -79,7 +81,8 @@ class TrackDAO : public QObject, public virtual DAO, public virtual GlobalTrackC
             volatile const bool* pCancel) const;
 
     // Only used by friend class TrackCollection, but public for testing!
-    bool saveTrack(Track* pTrack) const;
+    bool saveTrack(Track* pTrack, mixxx::TimelineEditor* pEditor = nullptr) const;
+    mixxx::TimelineEditor openTimeline(Track* pTrack, const mixxx::TimelineSource& source) const;
 
     /// Update the play counter properties according to the corresponding
     /// aggregated properties obtained from the played history.
@@ -171,7 +174,7 @@ class TrackDAO : public QObject, public virtual DAO, public virtual GlobalTrackC
             bool unremove);
     bool addTracksFinish(bool rollback = false);
 
-    bool updateTrack(const Track& track) const;
+    bool updateTrack(const Track& track, CueDAO::PendingSaves* pPending) const;
 
     bool hideTracks(
             const QList<TrackId>& trackIds) const;
