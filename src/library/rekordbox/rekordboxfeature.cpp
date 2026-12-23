@@ -63,7 +63,8 @@ QString pathOf(const TreeItem& item) {
 /// Whether the tracks are managed on this computer, instead of on a device
 /// that was prepared for players.
 bool isLocalLibrary(const QString& path) {
-    return path.endsWith(QLatin1String(".xml"), Qt::CaseInsensitive);
+    return path.endsWith(QLatin1String(".xml"), Qt::CaseInsensitive) ||
+            path.endsWith(QLatin1String(".db"), Qt::CaseInsensitive);
 }
 
 /// Returns the first of the paths that exists on the device
@@ -169,6 +170,11 @@ QList<TreeItem*> findRekordboxDevices() {
 /// The libraries on this computer. The caller owns the items.
 QList<TreeItem*> findLocalLibraries(const QString& chosenPath) {
     QList<TreeItem*> libraries;
+    const QString masterDbPath = mixxx::rekordbox::findMasterDb();
+    if (!masterDbPath.isEmpty() && masterDbPath != chosenPath) {
+        libraries << new TreeItem(QObject::tr("Collection"),
+                QVariant(QList<QString>{masterDbPath, IS_RECORDBOX_DEVICE}));
+    }
     if (!chosenPath.isEmpty() && QFileInfo::exists(chosenPath)) {
         libraries << new TreeItem(QFileInfo(chosenPath).fileName(),
                 QVariant(QList<QString>{chosenPath, IS_RECORDBOX_DEVICE}));
@@ -177,6 +183,9 @@ QList<TreeItem*> findLocalLibraries(const QString& chosenPath) {
 }
 
 mixxx::rekordbox::Library readLibrary(const QString& devicePath) {
+    if (devicePath.endsWith(QLatin1String(".db"), Qt::CaseInsensitive)) {
+        return mixxx::rekordbox::readMasterDb(devicePath);
+    }
     if (isLocalLibrary(devicePath)) {
         QFile file(devicePath);
         if (!file.open(QIODevice::ReadOnly)) {
@@ -422,11 +431,18 @@ TrackPointer RekordboxPlaylistModel::getTrack(const QModelIndex& index) const {
 
     const auto importedTrack = mixxx::rekordbox::loadImportedTrack(m_database,
             getFieldVariant(index, ColumnCache::COLUMN_PLAYLISTTRACKSTABLE_TRACKID));
-    auto analysis = importedTrack.analysis
-            ? *importedTrack.analysis
-            : mixxx::rekordbox::readAnlzFiles(
-                      getFieldVariant(index, ColumnCache::COLUMN_REKORDBOX_ANALYZE_PATH)
-                              .toString());
+    // The path is empty if there is no file
+    auto analysis = mixxx::rekordbox::readAnlzFiles(
+            getFieldVariant(index, ColumnCache::COLUMN_REKORDBOX_ANALYZE_PATH)
+                    .toString());
+    if (importedTrack.analysis) {
+        analysis.cues = importedTrack.analysis->cues;
+        if (!importedTrack.analysis->beatMillis.empty() ||
+                !importedTrack.analysis->tempoMarkers.empty()) {
+            analysis.beatMillis = importedTrack.analysis->beatMillis;
+            analysis.tempoMarkers = importedTrack.analysis->tempoMarkers;
+        }
+    }
 
     // Libraries on this computer often contain tracks that are also used in
     // Mixxx. Only fill in what is missing there, instead of discarding what
@@ -583,9 +599,9 @@ void RekordboxFeature::htmlLinkClicked(const QUrl& link) {
 void RekordboxFeature::chooseLibraryFile() {
     SettingsDAO settings(m_pTrackCollection->database());
     const QString path = QFileDialog::getOpenFileName(nullptr,
-            tr("Select a Rekordbox XML file"),
+            tr("Select a Rekordbox collection"),
             settings.getValue(kLibraryPathKey, QDir::homePath()),
-            QStringLiteral("Rekordbox XML (*.xml)"));
+            tr("Rekordbox collection") + QStringLiteral(" (*.xml master.db)"));
     if (path.isEmpty()) {
         return;
     }
@@ -656,8 +672,10 @@ QString RekordboxFeature::formatRootViewHtml() const {
             "an external device via<br/>"
             "<i>Preferences > Advanced > Database management</i>.<br/>"
             "<br/>"
-            "The collection of Rekordbox on this computer can be read after "
-            "exporting it with <i>File > Export Collection in xml format</i>.<br/>"
+            "The collection of Rekordbox 6 or later on this computer is found "
+            "automatically. For other versions or computers, choose a copy of "
+            "<tt>master.db</tt> or a file created with "
+            "<i>File > Export Collection in xml format</i>.<br/>"
             "<br/>"
             "The following data is read:");
 
@@ -689,7 +707,7 @@ QString RekordboxFeature::formatRootViewHtml() const {
     html.append(QStringLiteral(
             "<br/><br/>"
             "<a style=\"color:#0496FF;\" href=\"chooselibrary\">%1</a>")
-                    .arg(tr("Choose Rekordbox XML file...")));
+                    .arg(tr("Choose Rekordbox collection file...")));
     return html;
 }
 

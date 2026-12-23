@@ -58,7 +58,8 @@ struct Track {
     QString location;
     /// Absolute path of the ANLZ .DAT file. Empty if there is none.
     QString analyzePath;
-    /// Replaces the file at analyzePath if set.
+    /// Takes precedence over the file at analyzePath, which is only used for
+    /// the beats if they are missing here.
     std::optional<Analysis> analysis;
 };
 
@@ -80,6 +81,12 @@ struct Library {
 
 /// One of the 8 colors that can be assigned to tracks and memory cues.
 RgbColor::optional_t colorFromId(int colorId);
+
+constexpr int kMaxHotCueColorIndex = 64;
+
+/// One of the colors that can be assigned to hot cues. The index is stored
+/// next to the actual color on devices, and instead of it in master.db.
+RgbColor::optional_t hotCueColorFromIndex(int index);
 
 } // namespace rekordbox
 } // namespace mixxx
