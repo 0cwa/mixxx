@@ -357,6 +357,62 @@ QString TrackDAO::getTrackLocation(TrackId trackId) const {
     return trackLocation;
 }
 
+std::optional<bool> TrackDAO::timelineVisible(TrackId trackId) const {
+    QSqlQuery query(m_database);
+    if (!trackId.isValid() || !query.prepare(
+                "SELECT EXISTS(SELECT 1 FROM track_structure_visible WHERE track_id=library.id) "
+                "FROM library WHERE id=?")) {
+        return std::nullopt;
+    }
+    query.addBindValue(trackId.toVariant());
+    if (!query.exec() || !query.next()) {
+        return std::nullopt;
+    }
+    return query.value(0).toBool();
+}
+
+bool TrackDAO::setTimelineVisible(const TrackIdList& tracks, bool visible) {
+    DEBUG_ASSERT_QOBJECT_THREAD_AFFINITY(this);
+    if (tracks.isEmpty()) {
+        return false;
+    }
+    SqlTransaction transaction(m_database);
+    if (!transaction) {
+        return false;
+    }
+    QSqlQuery query(m_database);
+    if (!query.prepare(visible
+                    ? "INSERT INTO track_structure_visible(track_id) VALUES (?)"
+                    : "DELETE FROM track_structure_visible WHERE track_id=?")) {
+        return false;
+    }
+    QSet<TrackId> changed;
+    for (const auto& id : tracks) {
+        if (changed.contains(id)) {
+            continue;
+        }
+        const auto before = timelineVisible(id);
+        if (!before) {
+            return false;
+        }
+        if (*before == visible) {
+            continue;
+        }
+        query.bindValue(0, id.toVariant());
+        if (!query.exec() || query.numRowsAffected() != 1 || timelineVisible(id) != visible) {
+            return false;
+        }
+        changed.insert(id);
+    }
+    if (!transaction.commit()) {
+        return false;
+    }
+    if (!changed.empty()) {
+        emit timelineVisibilityChanged(changed, visible);
+    }
+    return true;
+}
+
 mixxx::TimelineEditor TrackDAO::openTimeline(
         Track* pTrack, const mixxx::TimelineSource& source) const {
     using Editor = mixxx::TimelineEditor;
@@ -1248,6 +1304,13 @@ bool TrackDAO::onPurgingTracks(
     }
     {
         FwdSqlQuery query(m_database, QString(
+                "DELETE FROM track_structure_visible WHERE track_id in (%1)").arg(idListJoined));
+        if (query.hasError() || !query.execPrepared()) {
+            return false;
+        }
+    }
+    {
+        FwdSqlQuery query(m_database, QString(
                 "DELETE FROM track_structure WHERE track_id in (%1)").arg(idListJoined));
         if (query.hasError() || !query.execPrepared()) {
             return false;
@@ -2028,7 +2091,8 @@ bool TrackDAO::detectMovedTracks(
             "WHERE track_locations.location IN (%3) AND "
             "filename=:filename AND "
             "ABS(duration - :duration) < 1 AND fs_deleted=0 AND "
-            "NOT EXISTS (SELECT 1 FROM track_structure WHERE track_id=library.id)")
+            "NOT EXISTS (SELECT 1 FROM track_structure WHERE track_id=library.id) AND "
+            "NOT EXISTS (SELECT 1 FROM track_structure_visible WHERE track_id=library.id)")
                     .arg(
                             TRACK_ID,
                             LOCATION_ID,
@@ -2149,7 +2213,8 @@ bool TrackDAO::detectMovedTracks(
         {
             QSqlQuery query(m_database);
             query.prepare("DELETE FROM library WHERE id=:newid AND "
-                          "NOT EXISTS (SELECT 1 FROM track_structure WHERE track_id=:newid)");
+                          "NOT EXISTS (SELECT 1 FROM track_structure WHERE track_id=:newid) AND "
+                          "NOT EXISTS (SELECT 1 FROM track_structure_visible WHERE track_id=:newid)");
             query.bindValue(":newid", relocatedTrack.deletedTrackId().toVariant());
             if (!query.exec()) {
                 LOG_FAILED_QUERY(query);

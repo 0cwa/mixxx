@@ -274,6 +274,7 @@ TEST_F(TimelineEditorTest, RelocationRetainsDecisionsAndPurgeRemovesThem) {
     ASSERT_EQ(save(editor), Save::Saved);
     const auto id = m_track->getId();
     m_track.reset();
+    ASSERT_TRUE(internalCollection()->getTrackDAO().setTimelineVisible({id}, true));
     const auto location = getTestDataDir().filePath("moved/local.wav");
     ASSERT_TRUE(getTestDataDir().mkdir("moved"));
     ASSERT_TRUE(QFile::rename(m_path, location));
@@ -290,10 +291,12 @@ TEST_F(TimelineEditorTest, RelocationRetainsDecisionsAndPurgeRemovesThem) {
     auto moved = open();
     ASSERT_TRUE(moved.snapshot());
     EXPECT_EQ(moved.snapshot()->points(), editor.snapshot()->points());
+    EXPECT_EQ(internalCollection()->getTrackDAO().timelineVisible(id), true);
     m_track.reset();
     trackCollectionManager()->purgeTracks({TrackRef::fromFilePath(location, id)});
     EXPECT_EQ(scalar("SELECT count(*) FROM track_structure").toInt(), 0);
     EXPECT_EQ(scalar("SELECT count(*) FROM library").toInt(), 0);
+    EXPECT_EQ(scalar("SELECT count(*) FROM track_structure_visible").toInt(), 0);
 }
 
 TEST_F(TimelineEditorTest, ScannerCannotDiscardDuplicateWithFutureDecisions) {
@@ -349,6 +352,47 @@ TEST_F(TimelineEditorTest, MeterEditsDoNotMoveIntroOutroOrUnlockTheGrid) {
     EXPECT_EQ(outro->getEndPosition(), FramePos(1102500));
 }
 
+TEST_F(TimelineEditorTest, BulkVisibilityIsIndependentIdempotentAndAtomic) {
+    auto& dao = internalCollection()->getTrackDAO();
+    auto other = getOrAddTrackByLocation(getTestDir().filePath("sine-30.wav"));
+    ASSERT_TRUE(other && other->getId().isValid());
+    const auto id = m_track->getId();
+    const auto second = other->getId();
+    EXPECT_EQ(dao.timelineVisible(id), false);
+    EXPECT_EQ(dao.timelineVisible(second), false);
+    EXPECT_FALSE(dao.timelineVisible(TrackId()).has_value());
+    auto editor = open();
+    ASSERT_TRUE(editor.edit(0, cut(111.25)));
+    ASSERT_EQ(save(editor), Save::Saved);
+    const auto payload = scalar("SELECT payload FROM track_structure").toByteArray();
+    QSignalSpy changes(&dao, &TrackDAO::timelineVisibilityChanged);
+    EXPECT_FALSE(dao.setTimelineVisible({id, TrackId()}, true));
+    EXPECT_EQ(dao.timelineVisible(id), false);
+    EXPECT_TRUE(changes.empty());
+    ASSERT_TRUE(dao.setTimelineVisible({id, second, id}, true));
+    EXPECT_EQ(dao.timelineVisible(id), true);
+    EXPECT_EQ(dao.timelineVisible(second), true);
+    ASSERT_EQ(changes.size(), 1);
+    ASSERT_TRUE(dao.setTimelineVisible({id, second}, true));
+    EXPECT_EQ(changes.size(), 1);
+    ASSERT_NO_FATAL_FAILURE(exec(QString("CREATE TEMP TRIGGER ignore_visibility "
+                                         "BEFORE DELETE ON track_structure_visible "
+                                         "WHEN old.track_id=%1 BEGIN SELECT RAISE(IGNORE); END")
+                                         .arg(second.toString())));
+    EXPECT_FALSE(dao.setTimelineVisible({id, second}, false));
+    EXPECT_EQ(changes.size(), 1);
+    EXPECT_EQ(dao.timelineVisible(id), true);
+    EXPECT_EQ(dao.timelineVisible(second), true);
+    ASSERT_NO_FATAL_FAILURE(exec("DROP TRIGGER ignore_visibility"));
+    ASSERT_TRUE(dao.setTimelineVisible({second, id}, false));
+    EXPECT_EQ(changes.size(), 2);
+    EXPECT_EQ(dao.timelineVisible(id), false);
+    EXPECT_EQ(dao.timelineVisible(second), false);
+    EXPECT_FALSE(m_track->isDirty());
+    EXPECT_EQ(scalar("SELECT payload FROM track_structure").toByteArray(), payload);
+    EXPECT_EQ(scalar("SELECT revision FROM track_structure").toInt(), 1);
+}
+
 class TimelineRestartTest : public MixxxTest, SoundSourceProviderRegistration {
   protected:
     void exercise(const QString& path, const QString& id, QString* pWrittenId) {
@@ -373,6 +417,7 @@ class TimelineRestartTest : public MixxxTest, SoundSourceProviderRegistration {
         ASSERT_EQ(editor.status(), Editor::Status::Ready);
         if (pWrittenId) {
             *pWrittenId = track->getId().toString();
+            ASSERT_TRUE(dao.setTimelineVisible({track->getId()}, true));
             track->setMainCuePosition(FramePos(2560));
             track->setBpmLocked(true);
             auto first = cut(11025.25);
@@ -395,6 +440,7 @@ class TimelineRestartTest : public MixxxTest, SoundSourceProviderRegistration {
             return;
         }
         EXPECT_EQ(track->getLocation(), path);
+        EXPECT_EQ(dao.timelineVisible(track->getId()), true);
         EXPECT_TRUE(track->isBpmLocked());
         EXPECT_EQ(track->getMainCuePosition(), FramePos(2560));
         const auto state = track->getMusicalTimeline();

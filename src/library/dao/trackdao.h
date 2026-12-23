@@ -8,6 +8,7 @@
 #include <QString>
 #include <QtSql/QSqlQuery>
 #include <memory>
+#include <optional>
 
 #include "library/dao/cuedao.h"
 #include "library/dao/dao.h"
@@ -82,6 +83,8 @@ class TrackDAO : public QObject, public virtual DAO, public virtual GlobalTrackC
 
     // Only used by friend class TrackCollection, but public for testing!
     bool saveTrack(Track* pTrack, mixxx::TimelineEditor* pEditor = nullptr) const;
+    std::optional<bool> timelineVisible(TrackId trackId) const;
+    bool setTimelineVisible(const TrackIdList& tracks, bool visible);
     mixxx::TimelineEditor openTimeline(Track* pTrack, const mixxx::TimelineSource& source) const;
 
     /// Update the play counter properties according to the corresponding
@@ -118,6 +121,7 @@ class TrackDAO : public QObject, public virtual DAO, public virtual GlobalTrackC
     // Forwarded from Track object
     void trackDirty(TrackId trackId);
     void trackClean(TrackId trackId);
+    void timelineVisibilityChanged(const QSet<TrackId>& trackIds, bool visible);
 
     // Multiple tracks
     void tracksAdded(const QSet<TrackId>& trackIds);
