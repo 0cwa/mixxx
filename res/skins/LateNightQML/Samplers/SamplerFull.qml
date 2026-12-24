@@ -34,6 +34,19 @@ Controls.Panel {
     rightBorderColor: LateNightTheme.mixerPanelBorderRight
     topBorderColor: LateNightTheme.mixerPanelBorderTop
 
+    Mixxx.ControlProxy {
+        id: showMemoryCuesProxy
+
+        group: "[Skin]"
+        key: "show_memory_cues"
+    }
+    DeckControls.LateNightMemoryCuePopup {
+        id: memoryCuePopup
+
+        group: root.group
+        y: root.height
+    }
+
     RowLayout {
         anchors.bottomMargin: LateNightTheme.isClassic ? 3 : 1
         anchors.fill: parent
@@ -192,6 +205,9 @@ Controls.Panel {
                                         loopMarkerColor: LateNightTheme.waveformLoopColor
                                         playPositionMarkerColor: LateNightTheme.waveformPlayPositionColor.toString()
                                         renderer: root.useFilteredOverview ? Mixxx.WaveformOverview.Renderer.Filtered : root.useHsvOverview ? Mixxx.WaveformOverview.Renderer.HSV : Mixxx.WaveformOverview.Renderer.RGB
+                                        showMemoryCues: showMemoryCuesProxy.value > 0
+
+                                        onMemoryCueMenuRequested: (cue, cueX) => memoryCuePopup.openForCue(cue)
                                     }
                                 }
                             }
