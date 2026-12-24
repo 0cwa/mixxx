@@ -14,7 +14,7 @@ WaveformRenderMarkBase::WaveformRenderMarkBase(
 void WaveformRenderMarkBase::setup(const QDomNode& node, const SkinContext& context) {
     WaveformSignalColors signalColors = *m_pWaveformRenderer->getWaveformSignalColors();
     m_marks.setup(m_pWaveformRenderer->getGroup(), node, context, signalColors);
-    m_marks.connectVisibleChanged(this, &WaveformRenderMarkBase::onMarkChanged);
+    connectMarkVisibility();
 }
 
 void WaveformRenderMarkBase::onSetTrack() {

@@ -99,6 +99,12 @@ class WaveformMarkSet {
             const DefaultMarkerStyle& model,
             const WaveformSignalColors& signalColors = {});
 
+    /// Shows a mark for each memory cue passed to updateMemoryCues()
+    void setMemoryCueMark(const QString& group,
+            const QString& visibilityControl,
+            const QString& align,
+            const WaveformSignalColors& signalColors = {});
+
   private:
     WaveformMarkPointer m_pDefaultMark;
     QList<WaveformMarkPointer> m_marks;

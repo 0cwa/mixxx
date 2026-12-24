@@ -128,6 +128,7 @@ Item {
             colorMid: Theme.blue
             colorLow: Theme.green
             group: root.group
+            showMemoryCues: true
         }
     }
 
