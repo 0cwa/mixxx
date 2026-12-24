@@ -2,8 +2,9 @@
 
 Status: implemented as draft PRs. A is #118, B #119, C #120, D #122 and E #121.
 The export of active loops is #123, and its base branch `rekordbox/all-features`
-contains everything else. Still open: buttons in skins other than LateNight, the
-QML interface, and tests with a real player and real rekordbox data.
+contains everything else. LateNight QML and the markers in the new QML interface
+are PR 124. Still open: buttons in the skins other than the two LateNight ones,
+and tests with a real player and real rekordbox data.
 
 ## What memory cues are
 
