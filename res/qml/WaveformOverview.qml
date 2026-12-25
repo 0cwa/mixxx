@@ -111,6 +111,13 @@ Item {
         key: "passthrough"
     }
 
+    Skin.MemoryCuePopup {
+        id: memoryCuePopup
+
+        group: root.group
+        y: root.height
+    }
+
     Rectangle {
         id: waveformContainer
 
@@ -129,6 +136,11 @@ Item {
             colorLow: Theme.green
             group: root.group
             showMemoryCues: true
+
+            onMemoryCueMenuRequested: (cue, cueX) => {
+                memoryCuePopup.x = cueX;
+                memoryCuePopup.openForCue(cue);
+            }
         }
     }
 
