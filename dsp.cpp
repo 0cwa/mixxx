@@ -87,10 +87,11 @@ class LoopReader {
                     }
                 }
             } else if (hitEnd && chunk > 0) {
-                // Old Mixxx ReadAheadManager: crossfade ONLY the final read that hits loopEnd,
-                // over `chunk` frames (can be as short as 1 frame -> click, or as long as callbackFrames -> long dip!).
+                // Old Mixxx ReadAheadManager + SampleUtil::linearCrossfadeStereoBuffersOut:
+                // crossfades ONLY the final read that hits loopEnd over `chunk` frames,
+                // with cross_mix = i / chunk (so chunk == 1 applies 0 crossfade -> hard cut!).
                 for (int i = 0; i < chunk; ++i) {
-                    float g = float(i + 1) / float(chunk);
+                    float g = float(i) / float(chunk);
                     int pre = m_start - chunk + i;
                     outL[done + i] = outL[done + i] * (1.0f - g) + m_trk.at(pre, 0) * g;
                     outR[done + i] = outR[done + i] * (1.0f - g) + m_trk.at(pre, 1) * g;
@@ -197,28 +198,35 @@ static int findBestJumpOffset(const StereoTrack& trk, int sampleRate, int loopSt
 static void renderLinear(const StereoTrack& trk, int loopStart, int loopFrames,
                          double tempo, int callbackFrames, bool fixedFade,
                          float* outL, float* outR, int outFrames) {
-    // Linear interpolation resampler reading in callback-sized chunks from LoopReader
-    // (mirrors Mixxx's EngineBufferScaleLinear + ReadAheadManager!)
+    // Mirrors Mixxx's EngineBufferScaleLinear + ReadAheadManager:
+    //  - At tempo == 1.0, EngineBufferScaleLinear::do_copy reads exact callbackFrames chunks.
+    //  - At tempo != 1.0, EngineBufferScaleLinear::do_refill_buffer reads up to 5120 frames
+    //    (kiLinearScaleReadAheadLength / 2 stereo channels) per refill.
     LoopReader reader(trk, loopStart, loopFrames, fixedFade);
+    if (std::abs(tempo - 1.0) < 1e-9) {
+        int written = 0;
+        while (written < outFrames) {
+            int cb = std::min(callbackFrames, outFrames - written);
+            reader.read(outL + written, outR + written, cb);
+            written += cb;
+        }
+        return;
+    }
+
+    constexpr int kMaxRefillFrames = 5120; // kiLinearScaleReadAheadLength (10240 samples) / 2
     double fracPos = 0.0;
     std::vector<float> inL, inR;
     inL.reserve(callbackFrames * 2 + 16);
     inR.reserve(callbackFrames * 2 + 16);
     std::vector<float> tmpL, tmpR;
 
-    // Seed with first sample
-    tmpL.resize(2); tmpR.resize(2);
-    reader.read(tmpL.data(), tmpR.data(), 2);
-    inL.insert(inL.end(), tmpL.begin(), tmpL.end());
-    inR.insert(inR.end(), tmpR.begin(), tmpR.end());
-
     int written = 0;
     while (written < outFrames) {
         int cb = std::min(callbackFrames, outFrames - written);
         double endFrac = fracPos + cb * tempo;
         int needTotal = int(std::floor(endFrac)) + 2;
-        if (needTotal > int(inL.size())) {
-            int toRead = needTotal - int(inL.size());
+        while (int(inL.size()) < needTotal) {
+            int toRead = std::min(kMaxRefillFrames, needTotal - int(inL.size()));
             tmpL.resize(toRead); tmpR.resize(toRead);
             reader.read(tmpL.data(), tmpR.data(), toRead);
             inL.insert(inL.end(), tmpL.begin(), tmpL.end());
@@ -248,10 +256,11 @@ static void renderSignalsmith(const StereoTrack& trk, int sampleRate, int loopSt
     stretch.presetDefault(2, float(sampleRate));
     stretch.setTransposeFactor(1.0f);
 
-    // Prime Signalsmith with outputSeek() reading directly from LoopReader starting at loopStart,
-    // so output[0] aligns to loopStart with 0-sample latency offset at any tempo and loop length!
+    // Mirrors EngineBufferScaleSignalSmith (ca2d43712e):
+    // m_expectedFrameLatency = inputLatency() + round(tempo * outputLatency()),
+    // with positive fractional leftover in [0, 1) via std::floor(readAcc).
     LoopReader reader(trk, loopStart, loopFrames, fixedFade);
-    int seekLen = stretch.outputSeekLength(float(tempo));
+    int seekLen = stretch.inputLatency() + int(std::lround(tempo * double(stretch.outputLatency())));
     std::vector<float> preL(std::max(1, seekLen)), preR(std::max(1, seekLen));
     if (seekLen > 0) {
         reader.read(preL.data(), preR.data(), seekLen);
@@ -264,7 +273,7 @@ static void renderSignalsmith(const StereoTrack& trk, int sampleRate, int loopSt
     while (written < outFrames) {
         int cb = std::min(callbackFrames, outFrames - written);
         readAcc += cb * tempo;
-        int inNeed = int(std::floor(readAcc + 0.5));
+        int inNeed = int(std::floor(readAcc));
         readAcc -= inNeed;
         if (inNeed < 0) inNeed = 0;
 
@@ -331,7 +340,11 @@ static void renderBungee(const StereoTrack& trk, int sampleRate, int loopStart, 
         auto fill = [&](int p) {
             for (int i = 0; i < len; ++i) {
                 int u = ic.begin + i;
-                if (!canSplice) {
+                if (p == 0 && u < 0) {
+                    // Matches EngineBufferScaleBungee: frames before reset position 0 are silent.
+                    buf[i] = 0.0f;
+                    buf[len + i] = 0.0f;
+                } else if (!canSplice) {
                     buf[i] = fadedSample(u, 0);
                     buf[len + i] = fadedSample(u, 1);
                 } else {

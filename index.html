@@ -53,9 +53,9 @@
         <div class="ctrl-group">
           <span class="ctrl-lbl">Engine set:</span>
           <select id="blind-set">
-            <option value="core" selected>4-way: Old Mixxx vs Fixed 5.8ms vs Signalsmith vs Bungee splice</option>
-            <option value="all">6-way: All scalers (Linear/Signalsmith/Bungee old &amp; new)</option>
-            <option value="bungee">3-way: Fixed 5.8ms vs Bungee unpatched vs Bungee splice</option>
+            <option value="core" selected>4-way: Linear (var fade) vs Linear (5.8ms) vs Signalsmith (5.8ms) vs Bungee splice</option>
+            <option value="all">6-way: All scalers (variable fade vs 5.8 ms fade vs Bungee splice)</option>
+            <option value="bungee">3-way: Linear (5.8ms) vs Bungee (5.8ms) vs Bungee splice</option>
           </select>
         </div>
       </div>
@@ -125,11 +125,11 @@
         <div class="ctrl-group">
           <span class="ctrl-lbl">Engine:</span>
           <select id="ex-engine">
-            <option value="0">Mixxx Linear (old variable fade)</option>
-            <option value="1">Mixxx Linear (PR #108 fixed 5.8 ms)</option>
-            <option value="2">Signalsmith Stretch (old variable fade)</option>
-            <option value="3">Signalsmith Stretch (PR #108 fixed 5.8 ms)</option>
-            <option value="4">Bungee v2.4.15 unpatched (PR #105/#16435 + 5.8 ms)</option>
+            <option value="0">Mixxx Linear (old variable-length fade)</option>
+            <option value="1">Mixxx Linear (PR #108 constant 5.8 ms fade)</option>
+            <option value="2">Signalsmith Stretch (old variable-length fade)</option>
+            <option value="3">Signalsmith Stretch (PR #108 constant 5.8 ms fade)</option>
+            <option value="4">Bungee v2.4.15 unpatched (PR #105/#16435 + 5.8 ms fade)</option>
             <option value="5">Bungee + spliceGrain exact end (PR #117)</option>
             <option value="6" selected>Bungee + spliceGrain + LoopJumpSearch (PR #117)</option>
           </select>

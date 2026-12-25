@@ -4,11 +4,11 @@
 
   const SR = 44100;
   const ENGINES = {
-    0: { id: 0, name: 'Linear (old Mixxx variable fade)', short: 'Linear (old)' },
-    1: { id: 1, name: 'Linear (PR #108 fixed 5.8 ms)', short: 'Linear (5.8 ms)' },
-    2: { id: 2, name: 'Signalsmith (old variable fade)', short: 'Signalsmith (old)' },
-    3: { id: 3, name: 'Signalsmith (PR #108 fixed 5.8 ms)', short: 'Signalsmith (5.8 ms)' },
-    4: { id: 4, name: 'Bungee v2.4.15 unpatched (PR #105 + 5.8 ms)', short: 'Bungee (unpatched)' },
+    0: { id: 0, name: 'Linear (old Mixxx variable fade)', short: 'Linear (var fade)' },
+    1: { id: 1, name: 'Linear (PR #108 5.8 ms fade)', short: 'Linear (5.8 ms fade)' },
+    2: { id: 2, name: 'Signalsmith (old variable fade)', short: 'Signalsmith (var fade)' },
+    3: { id: 3, name: 'Signalsmith (PR #108 5.8 ms fade)', short: 'Signalsmith (5.8 ms fade)' },
+    4: { id: 4, name: 'Bungee v2.4.15 unpatched (PR #105 + 5.8 ms fade)', short: 'Bungee (5.8 ms fade)' },
     5: { id: 5, name: 'Bungee + spliceGrain exact end (PR #117)', short: 'Bungee splice (exact)' },
     6: { id: 6, name: 'Bungee + spliceGrain + JumpSearch (PR #117)', short: 'Bungee splice (search)' },
   };
@@ -312,8 +312,64 @@
     };
   }
 
-  function makeAudioBuffer(L, R, sr, gain) {
+  function computeLoopPlan(loopFrames, tempo, sr) {
+    const LoutFloat = Math.max(64, loopFrames / tempo);
+    // Render an even number of steady-state loop passes so Web Audio loops on an exact
+    // beat boundary (no rhythmic glitch after N wraps) and 180° phase-continued loops
+    // (e.g. 440 Hz opposite-phase sine on Bungee spliceGrain) return in phase.
+    const minPasses = LoutFloat > 2.0 * sr ? 2 : 4;
+    let loopPasses = Math.max(minPasses, Math.min(16, Math.round((3.8 * sr) / LoutFloat)));
+    if (loopPasses % 2 !== 0) loopPasses += 1;
+    // Place the Web Audio loop seam away from Mixxx loop wraps (k * Lout) and off-beat 8ths (0.5).
+    const loopStartFrame = Math.round(1.65 * LoutFloat);
+    const loopLenFrames = Math.round(loopPasses * LoutFloat);
+    const loopEndFrame = loopStartFrame + loopLenFrames;
+    const spliceFrames = Math.min(256, Math.max(32, Math.floor(LoutFloat * 0.15)));
+    const outFrames = loopEndFrame + 64;
+    return {
+      LoutFloat,
+      loopPasses,
+      loopStartFrame,
+      loopEndFrame,
+      spliceFrames,
+      outFrames,
+      loopStartSec: loopStartFrame / sr,
+      loopEndSec: loopEndFrame / sr,
+    };
+  }
+
+  function wrapLoopOffset(posSec, loopStartSec, loopEndSec) {
+    if (loopEndSec > loopStartSec && posSec >= loopEndSec) {
+      return loopStartSec + ((posSec - loopStartSec) % (loopEndSec - loopStartSec));
+    }
+    return Math.max(0, posSec);
+  }
+
+  function makeAudioBuffer(L, R, sr, gain, loopPlan = null) {
     actx = actx || new AudioContext();
+    const clamp = v => Math.max(-0.98, Math.min(0.98, v));
+    if (loopPlan) {
+      const len = Math.min(L.length, loopPlan.loopEndFrame);
+      const buf = actx.createBuffer(2, len, sr);
+      const bL = buf.getChannelData(0), bR = buf.getChannelData(1);
+      const fadeIn = Math.min(64, Math.max(1, loopPlan.loopStartFrame - loopPlan.spliceFrames));
+      for (let i = 0; i < len; i++) {
+        const e = i < fadeIn ? (i / fadeIn) : 1;
+        bL[i] = clamp(L[i] * gain * e);
+        bR[i] = clamp(R[i] * gain * e);
+      }
+      // Smoothly crossfade the last spliceFrames before loopEndFrame into the identical
+      // musical position leading up to loopStartFrame so Web Audio's wrap is click-free.
+      const sp = Math.min(loopPlan.spliceFrames, loopPlan.loopStartFrame, len - loopPlan.loopStartFrame);
+      for (let i = 0; i < sp; i++) {
+        const w = 0.5 - 0.5 * Math.cos(Math.PI * (i + 1) / (sp + 1));
+        const dst = len - sp + i;
+        const src = loopPlan.loopStartFrame - sp + i;
+        bL[dst] = bL[dst] * (1 - w) + clamp(L[src] * gain) * w;
+        bR[dst] = bR[dst] * (1 - w) + clamp(R[src] * gain) * w;
+      }
+      return buf;
+    }
     const buf = actx.createBuffer(2, L.length, sr);
     const bL = buf.getChannelData(0), bR = buf.getChannelData(1);
     const fadeIn = Math.min(256, L.length >> 3), fadeOut = Math.min(1024, L.length >> 2);
@@ -321,8 +377,8 @@
       let e = 1;
       if (i < fadeIn) e = i / fadeIn;
       else if (i >= L.length - fadeOut) e = (L.length - 1 - i) / fadeOut;
-      bL[i] = Math.max(-0.98, Math.min(0.98, L[i] * gain * e));
-      bR[i] = Math.max(-0.98, Math.min(0.98, R[i] * gain * e));
+      bL[i] = clamp(L[i] * gain * e);
+      bR[i] = clamp(R[i] * gain * e);
     }
     return buf;
   }
@@ -464,7 +520,8 @@
   const blindTracks = PRESETS.slice();
   let blindRows = []; // [{track, shuffledIds, cache:{}, ref:{}, pickedLetter}]
   let blindSrc = null, blindToken = 0, blindCurRow = -1, blindCurKey = null;
-  let blindStartT = 0, blindStartOff = 0, blindSlow = false, blindRevealed = false, blindHideClips = false;
+  let blindStartT = 0, blindStartOff = 0, blindCurLoopStart = 0, blindCurLoopEnd = 0;
+  let blindSlow = false, blindRevealed = false, blindHideClips = false;
   let blindZoomL = 0, blindZoomR = 220, blindSelRow = 0, blindSelSlot = 0;
 
   function shuffleArray(arr) {
@@ -494,6 +551,8 @@
       picked: null,
     }));
     blindRevealed = false;
+    blindSelRow = 0;
+    blindSelSlot = 0;
     $('blind-reveal').textContent = 'Reveal names';
     renderBlindUI();
     $('blind-status').textContent = 'Ready (renders on demand in WebAssembly)';
@@ -541,9 +600,11 @@
     if (row.ref) return row.ref;
     const t = row.track;
     const tempo = parseFloat($('blind-tempo').value);
-    const outF = Math.round(t.durSec * t.sr);
-    const Lout = Math.max(64, Math.round(t.loopFrames / tempo));
-    const origOut = wasmRender(t, t.loopStart, t.loopFrames, tempo, 1024, 7, outF);
+    const plan = computeLoopPlan(t.loopFrames, tempo, t.sr);
+    const outF = plan.outFrames;
+    const Lout = Math.max(64, Math.round(plan.LoutFloat));
+    const origOutF = Math.min(outF, Math.max(128, Math.floor((t.L.length - t.loopStart - 2) / tempo)));
+    const origOut = wasmRender(t, t.loopStart, t.loopFrames, tempo, 1024, 7, origOutF);
     // Ideal beat reference for metrics/ghost waveform: at 1.0x repeat untouched loop segment; otherwise use linear fixed 5.8ms
     let refMono;
     if (Math.abs(tempo - 1.0) < 1e-4) {
@@ -569,11 +630,11 @@
     const refBands = Math.abs(tempo - 1.0) < 1e-4
       ? calcBandDb(srcMono, t.sr, t.loopStart, t.loopFrames)
       : calcBandDb(refMono, t.sr, bodyStart, Math.max(2048, bodyLen));
-    const origRms = calcRms(toMono(origOut.L, origOut.R), 0, Math.min(outF, 2 * Lout));
+    const origRms = calcRms(toMono(origOut.L, origOut.R), 0, Math.min(origOutF, 2 * Lout));
     const masterGain = Math.min(0.82 / pk, 0.16 / Math.max(refBodyRms, 1e-6));
     const origBuf = makeAudioBuffer(origOut.L, origOut.R, t.sr, masterGain * (refBodyRms / Math.max(origRms, 1e-9)));
     row.ref = {
-      refMono, refBands, refBodyRms, vizScale, masterGain, origBuf,
+      plan, refMono, refBands, refBodyRms, vizScale, masterGain, origBuf,
       viz: extractJoinViz(refMono, t.sr, wrapIdx, vizScale)
     };
     return row.ref;
@@ -587,11 +648,10 @@
     const t = row.track;
     const tempo = parseFloat($('blind-tempo').value);
     const cb = parseInt($('blind-cb').value, 10);
-    const outF = Math.round(t.durSec * t.sr);
-    const rend = wasmRender(t, t.loopStart, t.loopFrames, tempo, cb, eid, outF);
+    const rend = wasmRender(t, t.loopStart, t.loopFrames, tempo, cb, eid, ref.plan.outFrames);
     const info = analyzeRendered(t, t.loopStart, t.loopFrames, tempo, rend, ref.refMono, ref.refBands, ref.refBodyRms, ref.vizScale);
-    const buf = makeAudioBuffer(rend.L, rend.R, t.sr, ref.masterGain * info.gainNorm);
-    row.cache[key] = { buf, info, eid };
+    const buf = makeAudioBuffer(rend.L, rend.R, t.sr, ref.masterGain * info.gainNorm, ref.plan);
+    row.cache[key] = { buf, info, eid, plan: ref.plan };
     return row.cache[key];
   }
 
@@ -634,6 +694,7 @@
 
     actx = actx || new AudioContext();
     if (actx.state !== 'running') await actx.resume();
+    if (tok !== blindToken) return;
 
     const ref = ensureBlindRef(row);
     const isOrig = slot === 'orig';
@@ -644,7 +705,12 @@
     const rate = blindSlow ? 0.5 : 1.0;
     let offset = 0;
     if (blindSrc && blindCurRow === rIdx && !isOrig && blindCurKey !== 'orig') {
-      offset = (blindStartOff + (actx.currentTime - blindStartT) * rate) % buf.duration;
+      offset = wrapLoopOffset(
+        blindStartOff + (actx.currentTime - blindStartT) * rate,
+        blindCurLoopStart,
+        blindCurLoopEnd
+      );
+      offset = wrapLoopOffset(offset, item.plan.loopStartSec, item.plan.loopEndSec);
     }
     if (blindSrc) { blindSrc.onended = null; try { blindSrc.stop(); } catch (_) {} }
     document.querySelectorAll('#blind-rows button[aria-pressed]').forEach(b => b.setAttribute('aria-pressed', 'false'));
@@ -653,6 +719,10 @@
     src.buffer = buf;
     src.playbackRate.value = rate;
     src.loop = !isOrig;
+    if (!isOrig) {
+      src.loopStart = item.plan.loopStartSec;
+      src.loopEnd = item.plan.loopEndSec;
+    }
     src.connect(actx.destination);
     src.start(0, offset);
     src.onended = () => {
@@ -664,6 +734,8 @@
     };
     blindSrc = src; blindCurRow = rIdx; blindCurKey = slot;
     blindStartT = actx.currentTime; blindStartOff = offset;
+    blindCurLoopStart = isOrig ? 0 : item.plan.loopStartSec;
+    blindCurLoopEnd = isOrig ? 0 : item.plan.loopEndSec;
     btn.setAttribute('aria-pressed', 'true');
     const clipLbl = (blindHideClips && !blindRevealed) ? `Mystery Clip ${rIdx + 1}` : row.track.title;
     $('blind-status').textContent = `${blindSlow ? 'Playing 0.5×: ' : 'Playing: '}${clipLbl} · ${btn.textContent}${item ? ' (rendered in ' + item.info.renderMs + ' ms)' : ''}`;
@@ -673,7 +745,8 @@
   let exTrack = PRESETS[1]; // Drum groove default
   let exStartSec = exTrack.loopStart / exTrack.sr;
   let exEndSec = (exTrack.loopStart + exTrack.loopFrames) / exTrack.sr;
-  let exSrc = null, exPlaying = false, exPlayingOrig = false, exSlow = false, exStartT = 0, exRaf = null;
+  let exSrc = null, exPlaying = false, exPlayingOrig = false, exSlow = false;
+  let exStartT = 0, exStartOff = 0, exCurLoopStart = 0, exCurLoopEnd = 0, exRaf = null;
   let exCurItem = null, exRef = null, exZoomL = 0, exZoomR = 220;
 
   function stopExplore() {
@@ -703,13 +776,15 @@
     const tempo = parseFloat($('ex-tempo').value);
     const cb = parseInt($('ex-cb').value, 10);
     const eid = parseInt($('ex-engine').value, 10);
-    const outF = Math.round(3.4 * sr);
-    const Lout = Math.max(64, Math.round(loopFrames / tempo));
+    const plan = computeLoopPlan(loopFrames, tempo, sr);
+    const outF = plan.outFrames;
+    const Lout = Math.max(64, Math.round(plan.LoutFloat));
 
     $('ex-range').textContent = `${(s0 / sr * 1000).toFixed(0)} → ${(s1 / sr * 1000).toFixed(0)} ms (len ${(loopFrames / sr * 1000).toFixed(1)} ms)`;
 
     // Reference
-    const origOut = wasmRender(exTrack, s0, loopFrames, tempo, 1024, 7, outF);
+    const origOutF = Math.min(outF, Math.max(128, Math.floor((exTrack.L.length - s0 - 2) / tempo)));
+    const origOut = wasmRender(exTrack, s0, loopFrames, tempo, 1024, 7, origOutF);
     let refMono;
     if (Math.abs(tempo - 1.0) < 1e-4) {
       refMono = new Float32Array(outF);
@@ -733,9 +808,10 @@
       ? calcBandDb(toMono(exTrack.L, exTrack.R), sr, s0, loopFrames)
       : calcBandDb(refMono, sr, bodyStart, Math.max(2048, bodyLen));
     const masterGain = Math.min(0.85 / pk, 0.16 / Math.max(refBodyRms, 1e-6));
-    const origRms = calcRms(toMono(origOut.L, origOut.R), 0, Math.min(outF, 2 * Lout));
+    const origRms = calcRms(toMono(origOut.L, origOut.R), 0, Math.min(origOutF, 2 * Lout));
 
     exRef = {
+      plan,
       viz: extractJoinViz(refMono, sr, wrapIdx, vizScale),
       origBuf: makeAudioBuffer(origOut.L, origOut.R, sr, masterGain * (refBodyRms / Math.max(origRms, 1e-9))),
       s0, loopFrames, Lout, dur
@@ -743,8 +819,8 @@
 
     const rend = wasmRender(exTrack, s0, loopFrames, tempo, cb, eid, outF);
     const info = analyzeRendered(exTrack, s0, loopFrames, tempo, rend, refMono, refBands, refBodyRms, vizScale);
-    const buf = makeAudioBuffer(rend.L, rend.R, sr, masterGain * info.gainNorm);
-    exCurItem = { buf, info, eid };
+    const buf = makeAudioBuffer(rend.L, rend.R, sr, masterGain * info.gainNorm, plan);
+    exCurItem = { buf, info, eid, plan };
 
     $('ex-join-title').textContent = `${exTrack.title} — ${ENGINES[eid].name}`;
     const fmt = v => (v >= 0 ? '+' : '') + v.toFixed(2) + ' dB';
@@ -757,26 +833,40 @@
     drawExploreFull();
     drawJoinCanvas($('cv-ex-join'), exRef.viz, exCurItem.info.viz, exZoomL, exZoomR, null, null, $('em-zoom'));
 
-    if (restartIfPlaying && exPlaying && !exPlayingOrig) startExplorePlayback(false);
+    if (restartIfPlaying && exPlaying) startExplorePlayback(exPlayingOrig);
   }
 
   function startExplorePlayback(isOrig) {
+    if (!M || !exRef || !exCurItem) return;
     actx = actx || new AudioContext();
     if (actx.state !== 'running') actx.resume();
     const buf = isOrig ? exRef.origBuf : exCurItem.buf;
+    const plan = exCurItem.plan;
     const rate = exSlow ? 0.5 : 1.0;
     let offset = 0;
     if (exSrc && exPlaying && !isOrig && !exPlayingOrig) {
-      offset = ((actx.currentTime - exStartT) * rate) % buf.duration;
+      offset = wrapLoopOffset(
+        exStartOff + (actx.currentTime - exStartT) * rate,
+        exCurLoopStart,
+        exCurLoopEnd
+      );
+      offset = wrapLoopOffset(offset, plan.loopStartSec, plan.loopEndSec);
     }
     if (exSrc) { exSrc.onended = null; try { exSrc.stop(); } catch (_) {} }
     exSrc = actx.createBufferSource();
     exSrc.buffer = buf;
     exSrc.playbackRate.value = rate;
     exSrc.loop = !isOrig;
+    if (!isOrig) {
+      exSrc.loopStart = plan.loopStartSec;
+      exSrc.loopEnd = plan.loopEndSec;
+    }
     exSrc.connect(actx.destination);
     exSrc.start(0, offset);
-    exStartT = actx.currentTime - offset / rate;
+    exStartT = actx.currentTime;
+    exStartOff = offset;
+    exCurLoopStart = isOrig ? 0 : plan.loopStartSec;
+    exCurLoopEnd = isOrig ? 0 : plan.loopEndSec;
     exPlaying = true; exPlayingOrig = isOrig;
     $('ex-play').setAttribute('aria-pressed', String(!isOrig));
     $('ex-play').textContent = !isOrig ? 'Stop Loop' : 'Play Loop';
@@ -823,9 +913,13 @@
     if (exPlaying && exRef) {
       const rate = exSlow ? 0.5 : 1.0;
       const tempo = parseFloat($('ex-tempo').value);
-      const elapsed = (actx.currentTime - exStartT) * rate * tempo;
-      const loopDur = exEndSec - exStartSec;
-      const posSec = exPlayingOrig ? (exStartSec + elapsed) : (exStartSec + (elapsed % loopDur));
+      const curSec = exPlayingOrig
+        ? (exStartOff + (actx.currentTime - exStartT) * rate)
+        : wrapLoopOffset(exStartOff + (actx.currentTime - exStartT) * rate, exCurLoopStart, exCurLoopEnd);
+      const elapsed = curSec * tempo;
+      const refStartSec = exRef.s0 / exTrack.sr;
+      const loopDur = exRef.loopFrames / exTrack.sr;
+      const posSec = exPlayingOrig ? (refStartSec + elapsed) : (refStartSec + (elapsed % loopDur));
       const xp = (posSec / dur) * W;
       ctx.strokeStyle = cDanger; ctx.lineWidth = 1.6;
       ctx.beginPath(); ctx.moveTo(xp, 0); ctx.lineTo(xp, H); ctx.stroke();
@@ -951,9 +1045,14 @@
   // Blind tab controls
   $('blind-stop').onclick = () => { stopBlind(); $('blind-status').textContent = 'Stopped'; };
   $('blind-slow').onclick = e => {
+    const oldRate = blindSlow ? 0.5 : 1.0;
     blindSlow = !blindSlow;
     e.target.setAttribute('aria-pressed', String(blindSlow));
-    if (blindSrc) blindSrc.playbackRate.value = blindSlow ? 0.5 : 1.0;
+    if (blindSrc && actx) {
+      blindStartOff = wrapLoopOffset(blindStartOff + (actx.currentTime - blindStartT) * oldRate, blindCurLoopStart, blindCurLoopEnd);
+      blindStartT = actx.currentTime;
+      blindSrc.playbackRate.value = blindSlow ? 0.5 : 1.0;
+    }
   };
   $('blind-tempo').onchange = () => { stopBlind(); blindRows.forEach(r => { r.cache = {}; r.ref = null; }); $('blind-status').textContent = 'Tempo updated — click any letter to render & play'; };
   $('blind-cb').onchange = () => { stopBlind(); blindRows.forEach(r => { r.cache = {}; }); $('blind-status').textContent = 'Callback size updated'; };
@@ -1015,9 +1114,14 @@
   $('ex-play').onclick = () => { if (exPlaying && !exPlayingOrig) stopExplore(); else startExplorePlayback(false); };
   $('ex-play-orig').onclick = () => { if (exPlaying && exPlayingOrig) stopExplore(); else startExplorePlayback(true); };
   $('ex-slow').onclick = e => {
+    const oldRate = exSlow ? 0.5 : 1.0;
     exSlow = !exSlow;
     e.target.setAttribute('aria-pressed', String(exSlow));
-    if (exSrc) exSrc.playbackRate.value = exSlow ? 0.5 : 1.0;
+    if (exSrc && actx) {
+      exStartOff = wrapLoopOffset(exStartOff + (actx.currentTime - exStartT) * oldRate, exCurLoopStart, exCurLoopEnd);
+      exStartT = actx.currentTime;
+      exSrc.playbackRate.value = exSlow ? 0.5 : 1.0;
+    }
   };
   ['ex-engine', 'ex-tempo', 'ex-cb'].forEach(id => $(id).onchange = () => rerenderExplore(true));
   document.querySelectorAll('[data-ex-len]').forEach(b => {
@@ -1028,7 +1132,10 @@
       rerenderExplore(true);
     };
   });
-  $('ex-reset-zoom').onclick = () => { exZoomL = 0; exZoomR = 220; drawJoinCanvas($('cv-ex-join'), exRef.viz, exCurItem.info.viz, exZoomL, exZoomR, null, null, $('em-zoom')); };
+  $('ex-reset-zoom').onclick = () => {
+    exZoomL = 0; exZoomR = 220;
+    if (exRef && exCurItem) drawJoinCanvas($('cv-ex-join'), exRef.viz, exCurItem.info.viz, exZoomL, exZoomR, null, null, $('em-zoom'));
+  };
   $('ex-to-blind').onclick = () => {
     const sr = exTrack.sr;
     const s0 = Math.max(256, Math.round(exStartSec * sr));
@@ -1060,7 +1167,7 @@
   (async () => {
     try {
       M = await createScalerDSP();
-      $('wasm-pill').textContent = 'WASM Ready (127 KB)';
+      $('wasm-pill').textContent = 'WASM Ready';
       $('wasm-pill').classList.add('ok');
       rebuildBlindRows();
       renderDiagram1();
