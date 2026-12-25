@@ -224,6 +224,10 @@ Item {
                 text: " %1 "
                 textColor: LateNightTheme.waveformMarkerTextColor
             }
+            memoryCueMark: Mixxx.WaveformMark {
+                align: "top|right"
+                visibilityControl: "[Skin],show_memory_cues"
+            }
 
             Mixxx.WaveformMark {
                 align: 'top|right'

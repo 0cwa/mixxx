@@ -20,6 +20,8 @@ struct Cue {
     double startMillis = 0;
     /// Only set for loops.
     std::optional<double> endMillis;
+    /// The player starts this loop by itself when it is reached.
+    bool isActiveLoop = false;
     QString label;
     RgbColor::optional_t color;
 };

@@ -173,6 +173,7 @@ class WTrackMenu : public QMenu {
 
     // Hotcues
     void slotSortHotcuesByPosition(HotcueSortMode sortMode);
+    void slotCopyMemoryCuesToHotcues();
 
     // Info and metadata
     void slotUpdateReplayGainFromPregain();
@@ -376,6 +377,7 @@ class WTrackMenu : public QMenu {
     parented_ptr<QAction> m_pClearReplayGainAction;
     parented_ptr<QAction> m_pClearAllMetadataAction;
     parented_ptr<QAction> m_pSortHotcuesByPositionAction{};
+    parented_ptr<QAction> m_pCopyMemoryCuesToHotcuesAction{};
     parented_ptr<QAction> m_pSortHotcuesByPositionCompressAction{};
 
     const UserSettingsPointer m_pConfig;

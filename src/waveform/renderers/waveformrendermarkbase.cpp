@@ -14,7 +14,7 @@ WaveformRenderMarkBase::WaveformRenderMarkBase(
 void WaveformRenderMarkBase::setup(const QDomNode& node, const SkinContext& context) {
     WaveformSignalColors signalColors = *m_pWaveformRenderer->getWaveformSignalColors();
     m_marks.setup(m_pWaveformRenderer->getGroup(), node, context, signalColors);
-    m_marks.connectVisibleChanged(this, &WaveformRenderMarkBase::onMarkChanged);
+    connectMarkVisibility();
 }
 
 void WaveformRenderMarkBase::onSetTrack() {
@@ -53,6 +53,8 @@ void WaveformRenderMarkBase::slotCuesUpdated() {
 void WaveformRenderMarkBase::updateMarksFromCues() {
     const TrackPointer pTrackInfo = m_pWaveformRenderer->getTrackInfo();
     if (!pTrackInfo) {
+        m_marks.updateMemoryCues({}, 0);
+        updateMarks();
         return;
     }
 
@@ -74,11 +76,14 @@ void WaveformRenderMarkBase::updateMarksFromCues() {
         QString newLabel = pCue->getLabel();
         QColor newColor = mixxx::RgbColor::toQColor(pCue->getColor());
         pMark->setText(newLabel);
+        pMark->setActiveLoop(pCue->getType() == mixxx::CueType::Loop && pCue->isActiveLoop());
         pMark->setBaseColor(newColor, dimBrightThreshold);
         if (pMark->isJump()) {
             pMark->setNeedsImageUpdate();
         }
     }
+
+    m_marks.updateMemoryCues(loadedCues, dimBrightThreshold);
 
     updateMarks();
 }
@@ -86,6 +91,7 @@ void WaveformRenderMarkBase::updateMarksFromCues() {
 void WaveformRenderMarkBase::updateMarks() {
     m_marks.update();
     if (m_updateImagesImmediately) {
+        m_marks.takeRemovedMarks();
         updateMarkImages();
     }
 }

@@ -707,6 +707,9 @@ class QmlWaveformRendererMark
                     playMarkerPositionChanged)
     Q_PROPERTY(mixxx::qml::QmlWaveformMark* defaultMark MEMBER m_defaultMark
                     NOTIFY defaultMarkChanged)
+    /// Shows the memory cues if set. Only its align and visibilityControl are used.
+    Q_PROPERTY(mixxx::qml::QmlWaveformMark* memoryCueMark MEMBER m_memoryCueMark
+                    NOTIFY memoryCueMarkChanged)
     Q_PROPERTY(QmlWaveformUntilMark* untilMark READ untilMark FINAL)
     Q_CLASSINFO("DefaultProperty", "marks")
     QML_NAMED_ELEMENT(WaveformRendererMark)
@@ -734,6 +737,7 @@ class QmlWaveformRendererMark
     void playMarkerBackgroundChanged(const QColor&);
     void playMarkerPositionChanged(double);
     void defaultMarkChanged();
+    void memoryCueMarkChanged();
 
   private:
     QColor m_playMarkerColor;
@@ -741,6 +745,7 @@ class QmlWaveformRendererMark
     double m_playMarkerPosition;
     QList<mixxx::qml::QmlWaveformMark*> m_marks;
     mixxx::qml::QmlWaveformMark* m_defaultMark;
+    mixxx::qml::QmlWaveformMark* m_memoryCueMark{nullptr};
     std::unique_ptr<mixxx::qml::QmlWaveformUntilMark> m_untilMark;
 };
 

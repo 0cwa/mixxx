@@ -1,0 +1,115 @@
+<!DOCTYPE template>
+<!--
+  Description:
+    A 2x2 grid of memory cue controls (previous, next, set, delete).
+  Variables:
+    group: The group for the controls.
+-->
+<Template>
+  <WidgetGroup>
+    <Layout>vertical</Layout>
+    <MinimumSize>40,48</MinimumSize>
+    <MaximumSize>48,48</MaximumSize>
+    <SizePolicy>me,min</SizePolicy>
+    <Children>
+      <WidgetGroup>
+        <ObjectName>HotcueGrid</ObjectName>
+        <Layout>horizontal</Layout>
+        <SizePolicy>min,min</SizePolicy>
+        <Children>
+          <PushButton>
+            <TooltipId>memory_cue_prev</TooltipId>
+            <ObjectName>MemoryCueButton</ObjectName>
+            <MinimumSize>18,22</MinimumSize>
+            <MaximumSize>22,22</MaximumSize>
+            <SizePolicy>me,f</SizePolicy>
+            <NumberStates>1</NumberStates>
+            <RightClickIsPushButton>true</RightClickIsPushButton>
+            <State>
+              <Number>0</Number>
+              <Text>&#9664;</Text>
+            </State>
+            <Connection>
+              <ConfigKey><Variable name="group"/>,memory_cue_goto_prev</ConfigKey>
+              <EmitOnPressAndRelease>true</EmitOnPressAndRelease>
+              <ButtonState>LeftButton</ButtonState>
+            </Connection>
+            <Connection>
+              <ConfigKey><Variable name="group"/>,memory_cue_call_prev</ConfigKey>
+              <EmitOnPressAndRelease>true</EmitOnPressAndRelease>
+              <ButtonState>RightButton</ButtonState>
+            </Connection>
+          </PushButton>
+          <PushButton>
+            <TooltipId>memory_cue_next</TooltipId>
+            <ObjectName>MemoryCueButton</ObjectName>
+            <MinimumSize>18,22</MinimumSize>
+            <MaximumSize>22,22</MaximumSize>
+            <SizePolicy>me,f</SizePolicy>
+            <NumberStates>1</NumberStates>
+            <RightClickIsPushButton>true</RightClickIsPushButton>
+            <State>
+              <Number>0</Number>
+              <Text>&#9654;</Text>
+            </State>
+            <Connection>
+              <ConfigKey><Variable name="group"/>,memory_cue_goto_next</ConfigKey>
+              <EmitOnPressAndRelease>true</EmitOnPressAndRelease>
+              <ButtonState>LeftButton</ButtonState>
+            </Connection>
+            <Connection>
+              <ConfigKey><Variable name="group"/>,memory_cue_call_next</ConfigKey>
+              <EmitOnPressAndRelease>true</EmitOnPressAndRelease>
+              <ButtonState>RightButton</ButtonState>
+            </Connection>
+          </PushButton>
+        </Children>
+      </WidgetGroup>
+      <WidgetGroup>
+        <ObjectName>HotcueGrid</ObjectName>
+        <Layout>horizontal</Layout>
+        <SizePolicy>min,min</SizePolicy>
+        <Children>
+          <PushButton>
+            <TooltipId>memory_cue_set</TooltipId>
+            <ObjectName>MemoryCueButton</ObjectName>
+            <MinimumSize>18,22</MinimumSize>
+            <MaximumSize>22,22</MaximumSize>
+            <SizePolicy>me,f</SizePolicy>
+            <NumberStates>1</NumberStates>
+            <State>
+              <Number>0</Number>
+              <Text>+</Text>
+            </State>
+            <Connection>
+              <ConfigKey><Variable name="group"/>,memory_cue_set</ConfigKey>
+              <EmitOnPressAndRelease>true</EmitOnPressAndRelease>
+              <ButtonState>LeftButton</ButtonState>
+            </Connection>
+          </PushButton>
+          <PushButton>
+            <TooltipId>memory_cue_delete</TooltipId>
+            <ObjectName>MemoryCueButton</ObjectName>
+            <MinimumSize>18,22</MinimumSize>
+            <MaximumSize>22,22</MaximumSize>
+            <SizePolicy>me,f</SizePolicy>
+            <NumberStates>1</NumberStates>
+            <State>
+              <Number>0</Number>
+              <Text>&#8722;</Text>
+            </State>
+            <Connection>
+              <ConfigKey><Variable name="group"/>,memory_cue_delete</ConfigKey>
+              <EmitOnPressAndRelease>true</EmitOnPressAndRelease>
+              <ButtonState>LeftButton</ButtonState>
+            </Connection>
+          </PushButton>
+        </Children>
+      </WidgetGroup>
+    </Children>
+    <Connection>
+      <ConfigKey>[Skin],show_memory_cues</ConfigKey>
+      <BindProperty>visible</BindProperty>
+    </Connection>
+  </WidgetGroup>
+</Template>

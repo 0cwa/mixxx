@@ -146,6 +146,7 @@ Analysis fromJson(const QByteArray& json) {
         }
         if (cueObject.contains(QLatin1String("end"))) {
             cue.endMillis = cueObject.value(QLatin1String("end")).toDouble();
+            cue.isActiveLoop = cueObject.value(QLatin1String("active")).toBool();
         }
         cue.color = RgbColor::fromQString(cueObject.value(QLatin1String("color")).toString());
         analysis.cues.push_back(std::move(cue));
@@ -202,6 +203,7 @@ void setHotCue(::Track* pTrack,
         pCue->setType(type);
     }
     pCue->setLabel(cue.label);
+    pCue->setActiveLoop(cue.isActiveLoop);
     if (cue.color) {
         pCue->setColor(*cue.color);
     }
@@ -235,6 +237,7 @@ void setMemoryCue(::Track* pTrack,
                 PredefinedColorPalettes::kDefaultMemoryCueColor);
     }
     pCue->setLabel(cue.label);
+    pCue->setActiveLoop(cue.isActiveLoop);
     if (cue.color) {
         pCue->setColor(*cue.color);
     }
@@ -261,6 +264,7 @@ QByteArray toJson(const Analysis& analysis) {
         }
         if (cue.endMillis) {
             object.insert(QStringLiteral("end"), *cue.endMillis);
+            object.insert(QStringLiteral("active"), cue.isActiveLoop);
         }
         if (cue.color) {
             object.insert(QStringLiteral("color"), RgbColor::toQString(cue.color));

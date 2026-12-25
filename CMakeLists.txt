@@ -3209,6 +3209,7 @@ if(BUILD_TESTING)
     src/test/uuid_test.cpp
     src/test/wbatterytest.cpp
     src/test/wpushbutton_test.cpp
+    src/test/waveformmarkset_test.cpp
     src/test/wwidgetstack_test.cpp
     src/util/moc_included_test.cpp
     src/test/helpers/log_test.cpp
@@ -3266,6 +3267,7 @@ if(BUILD_TESTING)
         src/test/qmllibraryproxytest.cpp
         src/test/qmlspinnypositiontest.cpp
         src/test/qmlskincontrolcreatortest.cpp
+        src/test/qmltrackproxytest.cpp
         src/test/qmlwaveformoverviewtest.cpp
         src/test/latenightlayoutstate_test.cpp
         src/test/themeqml_test.cpp
@@ -4191,6 +4193,7 @@ if(QML)
       res/qml/Mixxx/Controls/WaveformOverviewHotcueMarker.qml
       res/qml/Mixxx/Controls/WaveformOverviewMarker.qml
       res/qml/Mixxx/Controls/WaveformOverviewMarkerLayer.qml
+      res/qml/Mixxx/Controls/WaveformOverviewMemoryCues.qml
       res/qml/Mixxx/Controls/WaveformOverview.qml
       res/qml/Mixxx/Controls/WaveformDisplay.qml
   )
@@ -4210,6 +4213,7 @@ if(QML)
       src/qml/qmlconfigproxy.cpp
       src/qml/qmlconfigproxybase.cpp
       src/qml/qmlcontrolproxy.cpp
+      src/qml/qmlcueproxy.cpp
       src/qml/qmlcuesmodel.cpp
       src/qml/qmldlgpreferencesproxy.cpp
       src/qml/qmleffectslotparametersmodel.cpp

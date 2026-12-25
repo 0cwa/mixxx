@@ -531,6 +531,8 @@ void WOverview::updateCues(const QList<CuePointer> &loadedCues) {
         }
     }
 
+    m_marks.updateMemoryCues(loadedCues, m_dimBrightThreshold);
+    m_marks.takeRemovedMarks();
     m_marks.update();
 }
 
@@ -658,15 +660,16 @@ void WOverview::mousePressEvent(QMouseEvent* e) {
         } else if (m_pHoveredMark == nullptr) {
             m_bTimeRulerActive = true;
             m_timeRulerPos = e->pos();
-        } else if (m_pHoveredMark->getHotCue() != Cue::kNoHotCue) {
-            // Currently the only way WaveformMarks can be associated
-            // with their respective Cue objects is by using the hotcue
-            // number. If cues without assigned hotcue are drawn on
-            // WOverview in the future, another way to associate
-            // WaveformMarks with Cues will need to be implemented.
-            CuePointer pHoveredCue;
+        } else if (m_pHoveredMark->getMemoryCue() ||
+                m_pHoveredMark->getHotCue() != Cue::kNoHotCue) {
+            // The marks of memory cues know their Cue. All others can only be
+            // associated with it by using the hotcue number.
+            CuePointer pHoveredCue = m_pHoveredMark->getMemoryCue();
             const QList<CuePointer> cueList = m_pCurrentTrack->getCuePoints();
             for (const auto& pCue : cueList) {
+                if (pHoveredCue) {
+                    break;
+                }
                 if (pCue->getHotCue() == m_pHoveredMark->getHotCue()) {
                     pHoveredCue = pCue;
                     break;
@@ -1103,6 +1106,25 @@ void WOverview::drawMarks(QPainter* pPainter, const float offset, const float ga
             pPainter->fillRect(rect, rangeColor);
         }
 
+        if (pMark->getMemoryCue()) {
+            pMark->m_label.clear();
+            const bool atBottom =
+                    (pMark->m_align & Qt::AlignVertical_Mask) == Qt::AlignBottom;
+            pPainter->setRenderHint(QPainter::Antialiasing);
+            if (m_orientation == Qt::Vertical) {
+                pPainter->translate(0, height());
+                pPainter->rotate(-90);
+                pMark->drawMemoryCueTriangle(pPainter,
+                        QPointF(height() - markPosition, atBottom ? width() : 0),
+                        atBottom);
+                pPainter->resetTransform();
+            } else {
+                pMark->drawMemoryCueTriangle(pPainter,
+                        QPointF(markPosition, atBottom ? height() : 0),
+                        atBottom);
+            }
+        }
+
         if (!pMark->m_text.isEmpty()) {
             Qt::Alignment halign = pMark->m_align & Qt::AlignHorizontal_Mask;
             Qt::Alignment valign = pMark->m_align & Qt::AlignVertical_Mask;
@@ -1142,6 +1164,11 @@ void WOverview::drawMarks(QPainter* pPainter, const float offset, const float ga
                 text = QString::number(pMark->getHotCue() + 1);
             }
 
+            if (text == "…" && pMark->getMemoryCue()) {
+                // The triangle is enough
+                continue;
+            }
+
             QRectF textRect = fontMetrics.boundingRect(text);
             QPointF textPoint;
             if (m_orientation == Qt::Horizontal) {
@@ -1150,7 +1177,8 @@ void WOverview::drawMarks(QPainter* pPainter, const float offset, const float ga
                 } else if (halign == Qt::AlignHCenter) {
                     textPoint.setX(markPosition - textRect.width() / 2);
                 } else { // AlignRight
-                    textPoint.setX(markPosition + 1.5);
+                    // Leave space for the triangle of memory cues
+                    textPoint.setX(markPosition + (pMark->getMemoryCue() ? 7.5 : 1.5));
                 }
 
                 if (valign == Qt::AlignTop) {

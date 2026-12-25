@@ -51,14 +51,16 @@ Cue::Cue(
         mixxx::audio::FrameDiff_t length,
         int hotCue,
         const QString& label,
-        mixxx::RgbColor color)
+        mixxx::RgbColor color,
+        bool isActiveLoop)
         : m_bDirty(false), // clear flag after loading from database
           m_dbId(id),
           m_type(type),
           m_startPosition(position),
           m_iHotCue(hotCue),
           m_label(label),
-          m_color(color) {
+          m_color(color),
+          m_bActiveLoop(isActiveLoop) {
     DEBUG_ASSERT(m_dbId.isValid());
     if (length != 0) {
         if (position.isValid()) {
@@ -266,6 +268,22 @@ void Cue::setColor(mixxx::RgbColor color) {
         return;
     }
     m_color = color;
+    m_bDirty = true;
+    lock.unlock();
+    emit updated();
+}
+
+bool Cue::isActiveLoop() const {
+    const auto lock = QMutexLocker(&m_mutex);
+    return m_bActiveLoop;
+}
+
+void Cue::setActiveLoop(bool activeLoop) {
+    auto lock = QMutexLocker(&m_mutex);
+    if (m_bActiveLoop == activeLoop) {
+        return;
+    }
+    m_bActiveLoop = activeLoop;
     m_bDirty = true;
     lock.unlock();
     emit updated();

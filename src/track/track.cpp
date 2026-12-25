@@ -11,6 +11,8 @@
 #include "sources/metadatasource.h"
 #include "track/keyfactory.h"
 #include "util/assert.h"
+#include "util/color/predefinedcolorpalettes.h"
+#include "util/defs.h"
 #include "util/logger.h"
 #include "util/time.h"
 
@@ -1226,6 +1228,94 @@ void Track::removeTempLoopCue() {
         markDirtyAndUnlock(&locked);
         emit cuesUpdated();
     }
+}
+
+CuePointer Track::copyMemoryCueToHotcue(const CuePointer& pMemoryCue) {
+    VERIFY_OR_DEBUG_ASSERT(pMemoryCue &&
+            pMemoryCue->getType() == mixxx::CueType::Memory) {
+        return {};
+    }
+    int hotcueIndex = mixxx::kFirstHotCueIndex;
+    while (findHotcueByIndex(hotcueIndex)) {
+        ++hotcueIndex;
+    }
+    if (hotcueIndex >= kMaxNumberOfHotcues) {
+        return {};
+    }
+    const auto position = pMemoryCue->getStartAndEndPosition();
+    const auto color = pMemoryCue->getColor();
+    CuePointer pHotcue = createAndAddCue(
+            position.endPosition.isValid() ? mixxx::CueType::Loop
+                                           : mixxx::CueType::HotCue,
+            hotcueIndex,
+            position.startPosition,
+            position.endPosition,
+            color == mixxx::PredefinedColorPalettes::kDefaultMemoryCueColor
+                    ? mixxx::PredefinedColorPalettes::kDefaultCueColor
+                    : color);
+    if (pHotcue) {
+        pHotcue->setLabel(pMemoryCue->getLabel());
+        pHotcue->setActiveLoop(pMemoryCue->isActiveLoop());
+    }
+    return pHotcue;
+}
+
+void Track::copyMemoryCuesToHotcues() {
+    QList<CuePointer> cues = getCuePoints();
+    std::stable_sort(cues.begin(), cues.end(), [](const auto& pA, const auto& pB) {
+        return pA->getPosition() < pB->getPosition();
+    });
+    for (const auto& pMemoryCue : std::as_const(cues)) {
+        if (pMemoryCue->getType() != mixxx::CueType::Memory) {
+            continue;
+        }
+        const auto position = pMemoryCue->getStartAndEndPosition();
+        const bool exists = std::any_of(cues.cbegin(), cues.cend(), [&](const auto& pCue) {
+            if (pCue->getHotCue() == Cue::kNoHotCue ||
+                    pCue->getPosition() != position.startPosition) {
+                return false;
+            }
+            return position.endPosition.isValid()
+                    ? pCue->getType() == mixxx::CueType::Loop &&
+                            pCue->getEndPosition() == position.endPosition
+                    : pCue->getType() == mixxx::CueType::HotCue;
+        });
+        if (!exists && !copyMemoryCueToHotcue(pMemoryCue)) {
+            return;
+        }
+    }
+}
+
+CuePointer Track::copyHotcueToMemoryCue(const CuePointer& pHotcue) {
+    VERIFY_OR_DEBUG_ASSERT(pHotcue && pHotcue->getHotCue() != Cue::kNoHotCue) {
+        return {};
+    }
+    // Hot cues can have an unused end position. See WCueMenuPopup.
+    const auto startPosition = pHotcue->getPosition();
+    const auto endPosition = pHotcue->getType() == mixxx::CueType::Loop
+            ? pHotcue->getEndPosition()
+            : mixxx::audio::kInvalidFramePos;
+    const QList<CuePointer> cues = getCuePoints();
+    for (const auto& pCue : cues) {
+        if (pCue->getType() == mixxx::CueType::Memory &&
+                pCue->getPosition() == startPosition &&
+                pCue->getEndPosition() == endPosition) {
+            return pCue;
+        }
+    }
+    const auto color = pHotcue->getColor();
+    CuePointer pMemoryCue = createAndAddCue(mixxx::CueType::Memory,
+            Cue::kNoHotCue,
+            startPosition,
+            endPosition,
+            color == mixxx::PredefinedColorPalettes::kDefaultCueColor
+                    ? mixxx::PredefinedColorPalettes::kDefaultMemoryCueColor
+                    : color);
+    if (pMemoryCue) {
+        pMemoryCue->setLabel(pHotcue->getLabel());
+        pMemoryCue->setActiveLoop(pHotcue->isActiveLoop());
+    }
+    return pMemoryCue;
 }
 
 void Track::swapHotcues(int a, int b) {

@@ -74,7 +74,8 @@ CuePointer cueFromRow(const QSqlRecord& row) {
             lengthFrames,
             hotcue,
             label,
-            *color));
+            *color,
+            row.value(row.indexOf("active_loop")).toBool()));
     return pCue;
 }
 
@@ -84,7 +85,8 @@ bool isEqualMemoryCue(const Cue& lhs, const Cue& rhs) {
             lhs.getPosition() == rhs.getPosition() &&
             lhs.getLengthFrames() == rhs.getLengthFrames() &&
             lhs.getLabel() == rhs.getLabel() &&
-            lhs.getColor() == rhs.getColor();
+            lhs.getColor() == rhs.getColor() &&
+            lhs.isActiveLoop() == rhs.isActiveLoop();
 }
 
 } // namespace
@@ -182,22 +184,24 @@ bool CueDAO::saveCue(TrackId trackId, Cue* cue) const {
     if (cue->getId().isValid()) {
         // Update cue
         query.prepare(QStringLiteral("UPDATE " CUE_TABLE " SET "
-                        "track_id=:track_id,"
-                        "type=:type,"
-                        "position=:position,"
-                        "length=:length,"
-                        "hotcue=:hotcue,"
-                        "label=:label,"
-                        "color=:color"
-                        " WHERE id=:id"));
+                                     "track_id=:track_id,"
+                                     "type=:type,"
+                                     "position=:position,"
+                                     "length=:length,"
+                                     "hotcue=:hotcue,"
+                                     "label=:label,"
+                                     "color=:color,"
+                                     "active_loop=:active_loop"
+                                     " WHERE id=:id"));
         query.bindValue(":id", cue->getId().toVariant());
     } else {
         // New cue
         query.prepare(
                 QStringLiteral("INSERT INTO " CUE_TABLE
                                " (track_id, type, position, length, hotcue, "
-                               "label, color) VALUES (:track_id, :type, "
-                               ":position, :length, :hotcue, :label, :color)"));
+                               "label, color, active_loop) VALUES (:track_id, :type, "
+                               ":position, :length, :hotcue, :label, :color, "
+                               ":active_loop)"));
     }
 
     // Bind values and execute query
@@ -208,6 +212,7 @@ bool CueDAO::saveCue(TrackId trackId, Cue* cue) const {
     query.bindValue(":hotcue", cue->getHotCue());
     query.bindValue(":label", labelToQVariant(cue->getLabel()));
     query.bindValue(":color", mixxx::RgbColor::toQVariant(cue->getColor()));
+    query.bindValue(":active_loop", cue->isActiveLoop());
     if (!query.exec()) {
         LOG_FAILED_QUERY(query);
         return false;

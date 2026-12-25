@@ -175,6 +175,9 @@ Item {
                 text: " %1 "
                 textColor: "#1a1a1a"
             }
+            memoryCueMark: Mixxx.WaveformMark {
+                align: "top|right"
+            }
 
             Mixxx.WaveformMark {
                 align: 'top|right'
