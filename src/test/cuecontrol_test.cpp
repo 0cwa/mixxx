@@ -608,3 +608,228 @@ TEST_F(CueControlTest, OutroCue_SetStartEnd_ClearStartEnd) {
 
     EXPECT_EQ(nullptr, pTrack->findCueByType(mixxx::CueType::Outro));
 }
+
+class MemoryCueControlTest : public CueControlTest {
+  protected:
+    // 120 bpm at 44100 Hz
+    static constexpr double kBeat = 22050;
+
+    void SetUp() override {
+        CueControlTest::SetUp();
+        m_pTrack = createTestTrack();
+        m_pTrack->trySetBpm(120.0);
+        m_pQuantizeEnabled->set(0);
+    }
+
+    CuePointer addMemoryCue(double start, double end = -1) {
+        return m_pTrack->createAndAddCue(mixxx::CueType::Memory,
+                Cue::kNoHotCue,
+                mixxx::audio::FramePos(start),
+                end < 0 ? mixxx::audio::kInvalidFramePos : mixxx::audio::FramePos(end));
+    }
+
+    QList<CuePointer> memoryCues() const {
+        QList<CuePointer> cues;
+        for (const auto& pCue : m_pTrack->getCuePoints()) {
+            if (pCue->getType() == mixxx::CueType::Memory) {
+                cues.append(pCue);
+            }
+        }
+        return cues;
+    }
+
+    void press(const QString& control) {
+        ControlProxy proxy(m_sGroup1, control);
+        ASSERT_TRUE(proxy.valid());
+        proxy.set(1);
+        proxy.set(0);
+    }
+
+    void pressAndProcess(const QString& control) {
+        press(control);
+        ProcessBuffer();
+    }
+
+    double position() {
+        return getCurrentFramePos().value();
+    }
+
+    void setPosition(double position) {
+        setCurrentFramePos(mixxx::audio::FramePos(position));
+    }
+
+    TrackPointer m_pTrack;
+};
+
+TEST_F(MemoryCueControlTest, SetSavesPlayPositionOnce) {
+    loadTrack(m_pTrack);
+    setPosition(1000);
+
+    press("memory_cue_set");
+    press("memory_cue_set");
+
+    const auto cues = memoryCues();
+    ASSERT_EQ(1, cues.size());
+    EXPECT_EQ(mixxx::audio::FramePos(1000), cues.first()->getPosition());
+    EXPECT_FALSE(cues.first()->getEndPosition().isValid());
+    EXPECT_EQ(Cue::kNoHotCue, cues.first()->getHotCue());
+    EXPECT_EQ(mixxx::PredefinedColorPalettes::kDefaultMemoryCueColor,
+            cues.first()->getColor());
+}
+
+TEST_F(MemoryCueControlTest, SetSnapsToBeat) {
+    loadTrack(m_pTrack);
+    m_pQuantizeEnabled->set(1);
+    setPosition(3 * kBeat + 1000);
+
+    pressAndProcess("memory_cue_set");
+
+    const auto cues = memoryCues();
+    ASSERT_EQ(1, cues.size());
+    EXPECT_NEAR(3 * kBeat, cues.first()->getPosition().value(), 1);
+    // The paused deck moves to the cue, as when setting a hot cue
+    EXPECT_NEAR(3 * kBeat, position(), 1);
+}
+
+TEST_F(MemoryCueControlTest, SetSavesActiveLoop) {
+    loadTrack(m_pTrack);
+    setPosition(4 * kBeat);
+    pressAndProcess("beatloop_4_activate");
+
+    press("memory_cue_set");
+
+    const auto cues = memoryCues();
+    ASSERT_EQ(1, cues.size());
+    EXPECT_NEAR(4 * kBeat, cues.first()->getPosition().value(), 1);
+    EXPECT_NEAR(8 * kBeat, cues.first()->getEndPosition().value(), 1);
+
+    // The deck's temporary loop and the memory loop are independent
+    ControlProxy(m_sGroup1, "loop_remove").set(1);
+    EXPECT_EQ(1, memoryCues().size());
+}
+
+TEST_F(MemoryCueControlTest, GotoStepsThroughCuesByPosition) {
+    // Not added in the order of their positions
+    addMemoryCue(300000);
+    addMemoryCue(100000);
+    addMemoryCue(200000);
+    loadTrack(m_pTrack);
+    setPosition(0);
+
+    pressAndProcess("memory_cue_goto_next");
+    EXPECT_DOUBLE_EQ(100000, position());
+    // Quick presses within one buffer are not lost
+    press("memory_cue_goto_next");
+    press("memory_cue_goto_next");
+    ProcessBuffer();
+    EXPECT_DOUBLE_EQ(300000, position());
+    pressAndProcess("memory_cue_goto_next");
+    EXPECT_DOUBLE_EQ(300000, position());
+    pressAndProcess("memory_cue_goto_prev");
+    EXPECT_DOUBLE_EQ(200000, position());
+    // Moving between memory cues leaves the main cue alone
+    EXPECT_NE(mixxx::audio::FramePos(200000).toEngineSamplePos(), m_pCuePoint->get());
+}
+
+TEST_F(MemoryCueControlTest, GotoPrevSkipsJustPassedCueWhilePlaying) {
+    addMemoryCue(100000);
+    addMemoryCue(300000);
+    loadTrack(m_pTrack);
+    setPosition(300000 + 44100);
+
+    ControlProxy play(m_sGroup1, "play");
+    play.set(1);
+    ProcessBuffer();
+    pressAndProcess("memory_cue_goto_prev");
+    EXPECT_TRUE(play.toBool());
+    EXPECT_NEAR(100000, position(), 5000);
+
+    setPosition(300000 + 2 * 44100);
+    pressAndProcess("memory_cue_goto_prev");
+    EXPECT_NEAR(300000, position(), 5000);
+}
+
+TEST_F(MemoryCueControlTest, CallPausesAndSetsMainCue) {
+    addMemoryCue(100000);
+    addMemoryCue(200000, 200000 + 4 * kBeat);
+    loadTrack(m_pTrack);
+    setPosition(0);
+    ControlProxy play(m_sGroup1, "play");
+    play.set(1);
+    ProcessBuffer();
+
+    pressAndProcess("memory_cue_call_next");
+    EXPECT_FALSE(play.toBool());
+    EXPECT_DOUBLE_EQ(100000, position());
+    EXPECT_EQ(mixxx::audio::FramePos(100000), m_pTrack->getMainCuePosition());
+    ControlProxy loopEnabled(m_sGroup1, "loop_enabled");
+    EXPECT_FALSE(loopEnabled.toBool());
+
+    // A memory loop is activated
+    pressAndProcess("memory_cue_call_next");
+    ProcessBuffer();
+    EXPECT_DOUBLE_EQ(200000, position());
+    EXPECT_TRUE(loopEnabled.toBool());
+    EXPECT_FRAMEPOS_EQ_CONTROL(mixxx::audio::FramePos(200000 + 4 * kBeat),
+            std::make_unique<ControlProxy>(m_sGroup1, "loop_end_position"));
+
+    // The next one without a loop ends it
+    pressAndProcess("memory_cue_call_prev");
+    ProcessBuffer();
+    EXPECT_DOUBLE_EQ(100000, position());
+    EXPECT_FALSE(loopEnabled.toBool());
+    EXPECT_EQ(2, memoryCues().size());
+}
+
+TEST_F(MemoryCueControlTest, CallingLoopKeepsActiveSavedLoop) {
+    const auto pSavedLoop = m_pTrack->createAndAddCue(mixxx::CueType::Loop,
+            0,
+            mixxx::audio::FramePos(0),
+            mixxx::audio::FramePos(4 * kBeat));
+    addMemoryCue(200000, 200000 + 8 * kBeat);
+    loadTrack(m_pTrack);
+    pressAndProcess("hotcue_1_activate");
+
+    pressAndProcess("memory_cue_call_next");
+    ProcessBuffer();
+
+    EXPECT_EQ(mixxx::audio::FramePos(0), pSavedLoop->getPosition());
+    EXPECT_EQ(mixxx::audio::FramePos(4 * kBeat), pSavedLoop->getEndPosition());
+}
+
+TEST_F(MemoryCueControlTest, DeleteRemovesNearestWithinABeat) {
+    addMemoryCue(100000);
+    addMemoryCue(110000);
+    const auto pLoop = addMemoryCue(300000, 300000 + 8 * kBeat);
+    loadTrack(m_pTrack);
+
+    setPosition(200000);
+    press("memory_cue_delete");
+    EXPECT_EQ(3, memoryCues().size());
+
+    setPosition(108000);
+    press("memory_cue_delete");
+    ASSERT_EQ(2, memoryCues().size());
+    EXPECT_EQ(mixxx::audio::FramePos(100000), memoryCues().first()->getPosition());
+
+    // Anywhere in a memory loop
+    setPosition(300000 + 4 * kBeat);
+    press("memory_cue_delete");
+    EXPECT_FALSE(memoryCues().contains(pLoop));
+    EXPECT_EQ(1, memoryCues().size());
+}
+
+TEST_F(MemoryCueControlTest, OldControlNames) {
+    addMemoryCue(100000);
+    loadTrack(m_pTrack);
+    setPosition(0);
+    pressAndProcess("seek_30s");
+    EXPECT_DOUBLE_EQ(100000, position());
+    setPosition(200000);
+    pressAndProcess("seek_30Prev");
+    EXPECT_DOUBLE_EQ(100000, position());
+    press("memory_clear_nearest");
+    EXPECT_TRUE(memoryCues().isEmpty());
+    press("memory_create_at_current");
+    EXPECT_EQ(1, memoryCues().size());
+}

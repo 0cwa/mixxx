@@ -6,6 +6,7 @@
 #include <QAtomicPointer>
 #include <QList>
 #include <QRecursiveMutex>
+#include <array>
 
 #include "engine/controls/enginecontrol.h"
 #include "preferences/colorpalettesettings.h"
@@ -280,6 +281,13 @@ class CueControl : public EngineControl {
     void outroEndClear(double v);
     void outroEndActivate(double v);
 
+    void memoryCueSet(double v);
+    void memoryCueGotoNext(double v);
+    void memoryCueGotoPrev(double v);
+    void memoryCueCallNext(double v);
+    void memoryCueCallPrev(double v);
+    void memoryCueDelete(double v);
+
   private:
     enum class TrackAt {
         Cue,
@@ -301,6 +309,13 @@ class CueControl : public EngineControl {
     TrackAt getTrackAt() const;
     void seekOnLoad(mixxx::audio::FramePos seekOnLoadPosition);
     void setHotcueFocusIndex(int hotcueIndex);
+    mixxx::audio::FramePos upcomingPosition();
+    QList<CuePointer> sortedMemoryCues() const;
+    CuePointer nextMemoryCue();
+    CuePointer prevMemoryCue();
+    CuePointer nearestMemoryCue();
+    void gotoMemoryCue(const CuePointer& pCue);
+    void callMemoryCue(const CuePointer& pCue);
     int getHotcueFocusIndex() const;
     mixxx::RgbColor colorFromConfig(const ConfigKey& configKey);
 
@@ -365,6 +380,19 @@ class CueControl : public EngineControl {
     std::unique_ptr<ControlPushButton> m_pOutroEndSet;
     std::unique_ptr<ControlPushButton> m_pOutroEndClear;
     std::unique_ptr<ControlPushButton> m_pOutroEndActivate;
+
+    std::unique_ptr<ControlPushButton> m_pMemoryCueSet;
+    std::unique_ptr<ControlPushButton> m_pMemoryCueGotoNext;
+    std::unique_ptr<ControlPushButton> m_pMemoryCueGotoPrev;
+    std::unique_ptr<ControlPushButton> m_pMemoryCueCallNext;
+    std::unique_ptr<ControlPushButton> m_pMemoryCueCallPrev;
+    std::unique_ptr<ControlPushButton> m_pMemoryCueDelete;
+
+    /// The sorted start positions of the first memory cues, for the engine
+    /// thread, which must not wait for the lock of the track.
+    static constexpr int kMaxMemoryCueHints = 32;
+    using MemoryCueHints = std::array<mixxx::audio::FramePos, kMaxMemoryCueHints>;
+    ControlValueAtomic<MemoryCueHints> m_memoryCueHints;
 
     ControlValueAtomic<double> m_n60dBSoundStartPosition;
 

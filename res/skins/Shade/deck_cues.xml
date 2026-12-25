@@ -3,9 +3,94 @@
     <BackPath>style/style_bg_deck_pane.png</BackPath>
     <Layout>vertical</Layout>
     <Children>
-      <WidgetGroup><!-- Hotcues 1-8 -->
+      <WidgetGroup><!-- Memory cues + Hotcues 1-8 -->
         <Layout>horizontal</Layout>
         <Children>
+          <WidgetGroup><Size>5f,0e</Size></WidgetGroup>
+          <WidgetGroup><!-- Memory cues -->
+            <Layout>horizontal</Layout>
+            <Children>
+              <PushButton>
+                <TooltipId>memory_cue_prev</TooltipId>
+                <ObjectName>MemoryCueButton</ObjectName>
+                <Size>20f,20f</Size>
+                <NumberStates>1</NumberStates>
+                <RightClickIsPushButton>true</RightClickIsPushButton>
+                <State>
+                  <Number>0</Number>
+                  <Text>&#9664;</Text>
+                </State>
+                <Connection>
+                  <ConfigKey><Variable name="group"/>,memory_cue_goto_prev</ConfigKey>
+                  <EmitOnPressAndRelease>true</EmitOnPressAndRelease>
+                  <ButtonState>LeftButton</ButtonState>
+                </Connection>
+                <Connection>
+                  <ConfigKey><Variable name="group"/>,memory_cue_call_prev</ConfigKey>
+                  <EmitOnPressAndRelease>true</EmitOnPressAndRelease>
+                  <ButtonState>RightButton</ButtonState>
+                </Connection>
+              </PushButton>
+                <WidgetGroup><Size>1f,0e</Size></WidgetGroup>
+              <PushButton>
+                <TooltipId>memory_cue_next</TooltipId>
+                <ObjectName>MemoryCueButton</ObjectName>
+                <Size>20f,20f</Size>
+                <NumberStates>1</NumberStates>
+                <RightClickIsPushButton>true</RightClickIsPushButton>
+                <State>
+                  <Number>0</Number>
+                  <Text>&#9654;</Text>
+                </State>
+                <Connection>
+                  <ConfigKey><Variable name="group"/>,memory_cue_goto_next</ConfigKey>
+                  <EmitOnPressAndRelease>true</EmitOnPressAndRelease>
+                  <ButtonState>LeftButton</ButtonState>
+                </Connection>
+                <Connection>
+                  <ConfigKey><Variable name="group"/>,memory_cue_call_next</ConfigKey>
+                  <EmitOnPressAndRelease>true</EmitOnPressAndRelease>
+                  <ButtonState>RightButton</ButtonState>
+                </Connection>
+              </PushButton>
+                <WidgetGroup><Size>1f,0e</Size></WidgetGroup>
+              <PushButton>
+                <TooltipId>memory_cue_set</TooltipId>
+                <ObjectName>MemoryCueButton</ObjectName>
+                <Size>20f,20f</Size>
+                <NumberStates>1</NumberStates>
+                <State>
+                  <Number>0</Number>
+                  <Text>+</Text>
+                </State>
+                <Connection>
+                  <ConfigKey><Variable name="group"/>,memory_cue_set</ConfigKey>
+                  <EmitOnPressAndRelease>true</EmitOnPressAndRelease>
+                  <ButtonState>LeftButton</ButtonState>
+                </Connection>
+              </PushButton>
+                <WidgetGroup><Size>1f,0e</Size></WidgetGroup>
+              <PushButton>
+                <TooltipId>memory_cue_delete</TooltipId>
+                <ObjectName>MemoryCueButton</ObjectName>
+                <Size>20f,20f</Size>
+                <NumberStates>1</NumberStates>
+                <State>
+                  <Number>0</Number>
+                  <Text>&#8722;</Text>
+                </State>
+                <Connection>
+                  <ConfigKey><Variable name="group"/>,memory_cue_delete</ConfigKey>
+                  <EmitOnPressAndRelease>true</EmitOnPressAndRelease>
+                  <ButtonState>LeftButton</ButtonState>
+                </Connection>
+              </PushButton>
+            </Children>
+            <Connection>
+              <ConfigKey>[Skin],show_memory_cues</ConfigKey>
+              <BindProperty>visible</BindProperty>
+            </Connection>
+          </WidgetGroup>
             <WidgetGroup><Size>0e,0e</Size></WidgetGroup>
           <Template src="skin:hotcue_button.xml">
             <SetVariable name="hotcue">1</SetVariable>

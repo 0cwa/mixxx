@@ -1834,6 +1834,19 @@ WPushButton#BpmLockToggle[value="1"] {
     image: url(skins:LateNight/classic/buttons/btn__outro_end.svg) no-repeat center center;
   }
 
+#MemoryCuePrev {
+  image: url(skins:LateNight/classic/buttons/btn__memory_cue_prev.svg) no-repeat center center;
+}
+#MemoryCueNext {
+  image: url(skins:LateNight/classic/buttons/btn__memory_cue_next.svg) no-repeat center center;
+}
+#MemoryCueSet {
+  image: url(skins:LateNight/classic/buttons/btn__memory_cue_set.svg) no-repeat center center;
+}
+#MemoryCueDelete {
+  image: url(skins:LateNight/classic/buttons/btn__memory_cue_delete.svg) no-repeat center center;
+}
+
 #LoopActivate {
   image: url(skins:LateNight/classic/buttons/btn__loop.svg) no-repeat center center;
 }

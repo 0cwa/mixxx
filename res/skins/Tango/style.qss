@@ -1004,11 +1004,13 @@ WLabel#TrackComment {
   font-size: 14px/16px;
   font-weight: bold;
   }
-#SpecialCueButton {
+#SpecialCueButton,
+#MemoryCueButton {
   font-size: 12px/14px;
   font-weight: bold;
   }
   #SpecialCueButton[displayValue="0"],
+  #MemoryCueButton[displayValue="0"],
   #HotcueButton[displayValue="0"],
   #CueUnderlay,
   #PlayIndicator[value="0"] {
@@ -1016,11 +1018,13 @@ WLabel#TrackComment {
     background-color: #333;
     }
   #SpecialCueButton[displayValue="0"]:hover,
+  #MemoryCueButton[displayValue="0"]:hover,
   #HotcueButton[displayValue="0"]:hover,
   #CueButton[displayValue="0"]:hover {
     border: 1px solid #aaaaaa;
     }
   #SpecialCueButton[displayValue="1"],
+  #MemoryCueButton[displayValue="1"],
   #HotcueButton[displayValue="1"],
   #CueButton[displayValue="1"],
   #CueUnderlay[displayValue="1"] {
@@ -1028,6 +1032,7 @@ WLabel#TrackComment {
     background-color: #666;
     }
   #SpecialCueButton[displayValue="1"]:hover,
+  #MemoryCueButton[displayValue="1"]:hover,
   #HotcueButton[displayValue="1"]:hover,
   #CueButton[displayValue="1"]:hover {
     border: 1px solid #eeeeee;

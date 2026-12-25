@@ -64,6 +64,13 @@ Description:
         <SetVariable name="Setting">[Skin],show_intro_outro_cues</SetVariable>
       </Template>
 
+      <!-- Memory cues -->
+      <Template src="skins:LateNight/helpers/skin_settings_button_2state.xml">
+        <SetVariable name="TooltipId">show_memory_cues</SetVariable>
+        <SetVariable name="Text">Memory Cues</SetVariable>
+        <SetVariable name="Setting">[Skin],show_memory_cues</SetVariable>
+      </Template>
+
       <!-- Loop Controls -->
       <Template src="skins:LateNight/helpers/skin_settings_button_2state.xml">
         <SetVariable name="TooltipId">show_loop_controls</SetVariable>
