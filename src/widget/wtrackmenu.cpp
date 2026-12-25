@@ -495,6 +495,12 @@ void WTrackMenu::createActions() {
                 [this]() {
                     slotSortHotcuesByPosition(HotcueSortMode::KeepOffsets);
                 });
+        m_pCopyMemoryCuesToHotcuesAction = make_parented<QAction>(
+                tr("Copy memory cues to free hotcues"), m_pHotcueMenu);
+        connect(m_pCopyMemoryCuesToHotcuesAction,
+                &QAction::triggered,
+                this,
+                &WTrackMenu::slotCopyMemoryCuesToHotcues);
     }
 
     if (featureIsEnabled(Feature::BPM)) {
@@ -734,6 +740,7 @@ void WTrackMenu::setupActions() {
 
         m_pHotcueMenu->addAction(m_pSortHotcuesByPositionCompressAction);
         m_pHotcueMenu->addAction(m_pSortHotcuesByPositionAction);
+        m_pHotcueMenu->addAction(m_pCopyMemoryCuesToHotcuesAction);
         addMenu(m_pHotcueMenu);
     }
 
@@ -2224,6 +2231,13 @@ class SortHotcuesByPositionTrackPointerOperation : public mixxx::TrackPointerOpe
     HotcueSortMode m_sortMode;
 };
 
+class CopyMemoryCuesToHotcuesTrackPointerOperation : public mixxx::TrackPointerOperation {
+  private:
+    void doApply(const TrackPointer& pTrack) const override {
+        pTrack->copyMemoryCuesToHotcues();
+    }
+};
+
 } // anonymous namespace
 
 void WTrackMenu::slotResetMainCue() {
@@ -2281,6 +2295,15 @@ void WTrackMenu::slotClearMemoryCues() {
             tr("Removing memory cues from %n track(s)", "", getTrackCount());
     const auto trackOperator =
             RemoveCuesOfTypeTrackPointerOperation(mixxx::CueType::Memory);
+    applyTrackPointerOperation(
+            progressLabelText,
+            &trackOperator);
+}
+
+void WTrackMenu::slotCopyMemoryCuesToHotcues() {
+    const auto progressLabelText =
+            tr("Copying memory cues of %n track(s)", "", getTrackCount());
+    const auto trackOperator = CopyMemoryCuesToHotcuesTrackPointerOperation();
     applyTrackPointerOperation(
             progressLabelText,
             &trackOperator);

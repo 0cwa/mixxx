@@ -2892,6 +2892,12 @@ WCueMenuPopup #CueDeleteButton {
   height: 24px;
   icon-size: 18px;
 }
+WCueMenuPopup #CueCopyButton {
+  color: #918273;
+  background-color: #1e1e20;
+  border: 1px solid #000;
+  padding: 3px;
+}
 WCueMenuPopup #CueStandardButton {
   icon: url(skins:LateNight/palemoon/buttons/btn__beats_hotcues_later.svg);
   width: 24px;

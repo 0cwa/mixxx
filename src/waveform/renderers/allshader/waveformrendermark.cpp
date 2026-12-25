@@ -357,6 +357,13 @@ void allshader::WaveformRenderMark::update() {
         // Store the nodes with the WaveformMark
         pGraphics->attachNode(std::move(pNode));
     }
+    // Now nothing refers to the removed marks anymore. Release their textures
+    // here, because it requires the OpenGL context.
+    const QList<WaveformMarkPointer> removedMarks = m_marks.takeRemovedMarks();
+    for (const auto& pMark : removedMarks) {
+        pMark->m_pGraphics.reset();
+        pMark->m_pEndGraphics.reset();
+    }
 
     auto positionType = m_isSlipRenderer ? ::WaveformRendererAbstract::Slip
                                          : ::WaveformRendererAbstract::Play;

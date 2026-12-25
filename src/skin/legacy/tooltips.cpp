@@ -1041,7 +1041,7 @@ void Tooltips::addStandardTooltips() {
             "order to honor the waveform container size you have requested..");
 
     add("show_memory_cues")
-            << tr("Show/hide the memory cue buttons.");
+            << tr("Show/hide memory cue markers and buttons.");
 
     add("memory_cue_set")
             << tr("Set Memory Cue")

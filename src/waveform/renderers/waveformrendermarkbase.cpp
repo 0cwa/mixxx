@@ -53,6 +53,8 @@ void WaveformRenderMarkBase::slotCuesUpdated() {
 void WaveformRenderMarkBase::updateMarksFromCues() {
     const TrackPointer pTrackInfo = m_pWaveformRenderer->getTrackInfo();
     if (!pTrackInfo) {
+        m_marks.updateMemoryCues({}, 0);
+        updateMarks();
         return;
     }
 
@@ -80,12 +82,15 @@ void WaveformRenderMarkBase::updateMarksFromCues() {
         }
     }
 
+    m_marks.updateMemoryCues(loadedCues, dimBrightThreshold);
+
     updateMarks();
 }
 
 void WaveformRenderMarkBase::updateMarks() {
     m_marks.update();
     if (m_updateImagesImmediately) {
+        m_marks.takeRemovedMarks();
         updateMarkImages();
     }
 }

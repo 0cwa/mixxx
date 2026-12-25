@@ -1,11 +1,19 @@
 #include "waveformmarkset.h"
 
+#include <QHash>
 #include <QtDebug>
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
 
+#include "util/color/predefinedcolorpalettes.h"
 #include "util/defs.h"
+
+namespace {
+// About 20 ms
+constexpr double kMemoryCueSortOffset = 2000;
+} // namespace
 
 WaveformMarkSet::WaveformMarkSet() {
 }
@@ -33,6 +41,26 @@ void WaveformMarkSet::setup(const QString& group, const QDomNode& node,
                     group, child, context, --priority, signalColors);
             hasDefaultMark = true;
             defaultChild = child;
+        } else if (child.nodeName() == "MemoryCueMark") {
+            const QString visibilityControl = context.selectString(child, "VisibilityControl");
+            const QString align = context.selectString(child, "Align");
+            m_createMemoryCueMark = [group, visibilityControl, align, signalColors]() {
+                auto mark = WaveformMark::create(group,
+                        QString(),
+                        visibilityControl,
+                        QStringLiteral("#FFFFFF"),
+                        align.isEmpty() ? QStringLiteral("top|right") : align,
+                        QString(),
+                        QString(),
+                        QString(),
+                        mixxx::RgbColor::toQColor(
+                                mixxx::PredefinedColorPalettes::kDefaultMemoryCueColor),
+                        0,
+                        Cue::kNoHotCue,
+                        signalColors);
+                return std::get<WaveformMarkPointer>(mark);
+            };
+            m_pMemoryCueTemplate = m_createMemoryCueMark();
         } else if (child.nodeName() == "Mark") {
             auto pMark = WaveformMarkPointer::create(
                     group, child, context, --priority, signalColors);
@@ -127,21 +155,57 @@ WaveformMarkPointer WaveformMarkSet::getDefaultMark() const {
     return m_pDefaultMark;
 }
 
+void WaveformMarkSet::updateMemoryCues(
+        const QList<CuePointer>& cues, int dimBrightThreshold) {
+    if (!m_createMemoryCueMark) {
+        return;
+    }
+    QHash<const Cue*, WaveformMarkPointer> oldMarks;
+    for (const auto& pMark : std::as_const(m_memoryCueMarks)) {
+        oldMarks.insert(pMark->getMemoryCue().get(), pMark);
+    }
+    m_memoryCueMarks.clear();
+    for (const auto& pCue : cues) {
+        if (pCue->getType() != mixxx::CueType::Memory) {
+            continue;
+        }
+        WaveformMarkPointer pMark = oldMarks.take(pCue.get());
+        if (!pMark) {
+            pMark = m_createMemoryCueMark();
+            pMark->setBreadth(m_breadth);
+        }
+        pMark->setMemoryCue(pCue, dimBrightThreshold);
+        m_memoryCueMarks.append(pMark);
+    }
+    m_removedMarks.append(oldMarks.values());
+}
+
 void WaveformMarkSet::setBreadth(float breadth) {
+    m_breadth = breadth;
+    for (auto& pMark : m_memoryCueMarks) {
+        pMark->setBreadth(breadth);
+    }
     for (auto& pMark : m_marks) {
         pMark->setBreadth(breadth);
     }
 }
 
 void WaveformMarkSet::update() {
-    std::map<WaveformMarkSortKey, WaveformMarkPointer> map;
-    for (const auto& pMark : std::as_const(m_marks)) {
+    // Two memory cues can have the same key, for example a loop and a cue
+    std::multimap<WaveformMarkSortKey, WaveformMarkPointer> map;
+    const QList<WaveformMarkPointer> marks = m_marks + m_memoryCueMarks;
+    for (const auto& pMark : marks) {
         if (pMark->isValid() && pMark->isVisible()) {
             double samplePosition = pMark->getSamplePosition();
             if (samplePosition != Cue::kNoPosition) {
                 // Create a stable key for sorting, because the WaveformMark's samplePosition is a
                 // ControlObject which can change at any time by other threads. Such a change causes
                 // another updateCues() call, rebuilding map.
+                if (pMark->getMemoryCue()) {
+                    // The main cue is often a copy of a memory cue, moved to
+                    // the closest beat. Draw the small triangle after it.
+                    samplePosition += kMemoryCueSortOffset;
+                }
                 auto key = WaveformMarkSortKey(samplePosition, pMark->getPriority());
                 map.emplace(key, pMark);
             }

@@ -341,6 +341,14 @@ class Track : public QObject {
     void removeCue(const CuePointer& pCue);
     void removeCuesOfType(mixxx::CueType);
     void removeTempLoopCue();
+    /// Copies a memory cue to the first hot cue that is not set. Returns null
+    /// if all are set.
+    CuePointer copyMemoryCueToHotcue(const CuePointer& pMemoryCue);
+    /// Copies all memory cues to hot cues that are not set, in the order of
+    /// their positions, except those that are already there.
+    void copyMemoryCuesToHotcues();
+    /// Copies a hot cue or saved loop to a memory cue, unless there is one already.
+    CuePointer copyHotcueToMemoryCue(const CuePointer& pHotcue);
     QList<CuePointer> getCuePoints() const {
         const QMutexLocker lock(&m_qMutex);
         // lock thread-unsafe copy constructors of QList
