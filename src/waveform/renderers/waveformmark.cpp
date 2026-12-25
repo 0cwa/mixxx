@@ -21,6 +21,8 @@ namespace {
 // would count as hovering over the WaveformMark.
 constexpr float lineHoverPadding = 5.0;
 
+const QString kActiveLoopSign = QStringLiteral("\u21BB"); // clockwise arrow
+
 constexpr qreal kMemoryCueTriangleHalfWidth = 5;
 constexpr qreal kMemoryCueTriangleHeight = 8;
 
@@ -344,7 +346,10 @@ void WaveformMark::setMemoryCue(const CuePointer& pCue, int dimBrightThreshold) 
                     position.startPosition < position.endPosition
             ? position.endPosition.toEngineSamplePos()
             : Cue::kNoPosition;
-    setText(pCue->getLabel());
+    const bool activeLoop = m_memoryCueEndPosition != Cue::kNoPosition &&
+            pCue->isActiveLoop();
+    setText(activeLoop ? QString(kActiveLoopSign + QChar(' ') + pCue->getLabel()).trimmed()
+                       : pCue->getLabel());
     setBaseColor(mixxx::RgbColor::toQColor(pCue->getColor()), dimBrightThreshold);
 }
 
@@ -789,6 +794,9 @@ QImage WaveformMark::generateImage(qreal devicePixelRatio) {
             label.prepend(": ");
         }
         label.prepend(QString::number(getHotCue() + 1));
+        if (m_activeLoop) {
+            label.prepend(kActiveLoopSign + QChar(' '));
+        }
     }
 
     return performImageGeneration(devicePixelRatio, m_pixmapPath, label, &m_label, m_iconPath);

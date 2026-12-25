@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QCheckBox>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMouseEvent>
@@ -65,6 +66,7 @@ class WCueMenuPopup : public QWidget {
     void slotDeleteCue();
     /// Copies a memory cue to a free hotcue, or a hotcue to a memory cue
     void slotCopyCue();
+    void slotActiveLoop(bool checked);
     void slotUpdate();
     void slotStandardCue();
     void slotSavedJumpCueManual();
@@ -98,6 +100,7 @@ class WCueMenuPopup : public QWidget {
     std::unique_ptr<QLabel> m_pCuePosition;
     std::unique_ptr<QLineEdit> m_pEditLabel;
     std::unique_ptr<WColorPicker> m_pColorPicker;
+    std::unique_ptr<QCheckBox> m_pActiveLoop;
     std::unique_ptr<QPushButton> m_pCopyCue;
     std::unique_ptr<CueMenuPushButton> m_pDeleteCue;
     std::unique_ptr<CueMenuPushButton> m_pStandardCue;

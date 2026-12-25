@@ -184,6 +184,14 @@ class WaveformMark {
         m_pVisibleCO->connectValueChanged(receiver, slot, Qt::AutoConnection);
     }
 
+    /// Adds a sign to the label of loops that start by themselves
+    void setActiveLoop(bool activeLoop) {
+        if (m_activeLoop != activeLoop) {
+            m_activeLoop = activeLoop;
+            setNeedsImageUpdate();
+        }
+    }
+
     void setText(const QString& text) {
         if (m_text != text) {
             m_text = text;
@@ -255,6 +263,7 @@ class WaveformMark {
 
     QColor m_textColor;
     QString m_text;
+    bool m_activeLoop = false;
     Qt::Alignment m_align;
     QString m_pixmapPath;
     QString m_endPixmapPath;

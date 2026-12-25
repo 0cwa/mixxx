@@ -46,7 +46,8 @@ class Cue : public QObject {
             mixxx::audio::FrameDiff_t length,
             int hotCue,
             const QString& label,
-            mixxx::RgbColor color);
+            mixxx::RgbColor color,
+            bool isActiveLoop = false);
 
     /// Initialize new cue points
     Cue(
@@ -83,6 +84,11 @@ class Cue : public QObject {
     mixxx::RgbColor getColor() const;
     void setColor(mixxx::RgbColor color);
 
+    /// Whether the deck starts looping by itself when it reaches this loop.
+    /// Has no effect on cues that are not a loop.
+    bool isActiveLoop() const;
+    void setActiveLoop(bool activeLoop);
+
     mixxx::audio::FramePos getEndPosition() const;
 
     StartAndEndPositions getStartAndEndPosition() const;
@@ -108,6 +114,7 @@ class Cue : public QObject {
     int m_iHotCue;
     QString m_label;
     mixxx::RgbColor m_color;
+    bool m_bActiveLoop = false;
 
     friend class Track;
     friend class CueDAO;

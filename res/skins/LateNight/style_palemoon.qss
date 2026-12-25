@@ -1331,6 +1331,7 @@ QLineEdit QMenu,
 QPlainTextEdit QMenu,
 WCueMenuPopup,
 WCueMenuPopup QLabel,
+WCueMenuPopup QCheckBox,
 #CueLabelEdit,
 WCoverArtMenu {
   color: #c2b3a5;
@@ -3477,6 +3478,7 @@ WCoverArtMenu,
 WCoverArtMenu::item,
 WCueMenuPopup,
 WCueMenuPopup QLabel,
+WCueMenuPopup QCheckBox,
 #TrackColorPopup,
 WEffectSelector QAbstractScrollArea,
 WEffectSelector::item,
@@ -3616,6 +3618,7 @@ QPlainTextEdit QMenu::item:disabled {
   WLibrarySidebar QMenu::indicator:checked,
   WTrackTableViewHeader QMenu QCheckBox::indicator:checked,
   #LibraryPlayedCheckbox::indicator:checked,
+  WCueMenuPopup QCheckBox::indicator:checked,
   WTrackMenu QMenu QCheckBox::indicator:checked,
   WEffectChainPresetButton QMenu QCheckBox::indicator:checked {
     image: url(skins:LateNight/palemoon/buttons/btn__lib_checkmark_blue.svg);

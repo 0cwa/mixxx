@@ -52,13 +52,23 @@ std::optional<Cue> readCue(Entry* pEntry) {
     return cue;
 }
 
+/// Only basic entries tell whether a loop is active.
+bool containsActiveLoop(const std::vector<Cue>& cues, const Cue& loop) {
+    return std::any_of(cues.cbegin(), cues.cend(), [&](const Cue& cue) {
+        return cue.isActiveLoop && cue.startMillis == loop.startMillis &&
+                cue.endMillis == loop.endMillis;
+    });
+}
+
 void readBasicCues(anlz_t::cue_tag_t* pTag, CueLists* pCues) {
     std::vector<Cue> memoryCues;
     for (const auto& pEntry : *pTag->cues()) {
-        const auto cue = readCue(pEntry.get());
+        auto cue = readCue(pEntry.get());
         if (!cue) {
             continue;
         }
+        cue->isActiveLoop = cue->endMillis &&
+                pEntry->status() == anlz_t::CUE_ENTRY_STATUS_ACTIVE_LOOP;
         if (cue->hotCueIndex) {
             pCues->hotCues.emplace(*cue->hotCueIndex, *cue);
         } else {
@@ -94,6 +104,9 @@ void readExtendedCues(anlz_t::cue_extended_tag_t* pTag, CueLists* pCues) {
                 cue->color = color;
             }
         }
+        const auto basic = pCues->hotCues.find(*cue->hotCueIndex);
+        cue->isActiveLoop = basic != pCues->hotCues.end() &&
+                containsActiveLoop({basic->second}, *cue);
         pCues->hotCues.insert_or_assign(*cue->hotCueIndex, *cue);
     }
 }
@@ -154,6 +167,9 @@ QByteArray readFile(const QString& path) {
 Analysis merge(Analysis analysis, CueLists cues) {
     for (auto& [index, cue] : cues.hotCues) {
         analysis.cues.push_back(std::move(cue));
+    }
+    for (Cue& cue : cues.extendedMemoryCues) {
+        cue.isActiveLoop = containsActiveLoop(cues.basicMemoryCues, cue);
     }
     auto& memoryCues = cues.extendedMemoryCues.empty()
             ? cues.basicMemoryCues

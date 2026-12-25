@@ -54,8 +54,8 @@ QByteArray beatGrid(qint16 offset, const std::vector<quint32>& beats) {
             body);
 }
 
-QByteArray basicCue(quint32 slot, quint32 start, quint32 end = 0) {
-    return QByteArray("PCPT") + u32(28) + u32(56) + u32(slot) + u32(0) +
+QByteArray basicCue(quint32 slot, quint32 start, quint32 end = 0, quint32 status = 0) {
+    return QByteArray("PCPT") + u32(28) + u32(56) + u32(slot) + u32(status) +
             u32(0x10000) + u16(0xFFFF) + u16(0xFFFF) +
             QByteArray(1, end ? 2 : 1) + QByteArray(3, 0) + u32(start) +
             u32(end) + QByteArray(16, 0);
@@ -68,9 +68,13 @@ QByteArray basicCues(int type, const QList<QByteArray>& cues) {
 }
 
 /// `tail` starts with the length of the comment. It may be empty.
-QByteArray extendedCue(quint32 slot, quint32 start, quint8 colorId, const QByteArray& tail) {
+QByteArray extendedCue(quint32 slot,
+        quint32 start,
+        quint8 colorId,
+        const QByteArray& tail,
+        quint32 end = 0) {
     return QByteArray("PCP2") + u32(16) + u32(40 + tail.size()) + u32(slot) +
-            QByteArray(1, 1) + QByteArray(3, 0) + u32(start) + u32(0) +
+            QByteArray(1, end ? 2 : 1) + QByteArray(3, 0) + u32(start) + u32(end) +
             QByteArray(1, static_cast<char>(colorId)) + QByteArray(7, 0) +
             u16(0) + u16(0) + tail;
 }
@@ -141,6 +145,29 @@ TEST(RekordboxAnlzReaderTest, ExtendedCuesReplaceBasicCues) {
     EXPECT_EQ(analysis.cues[3].color, rekordbox::colorFromId(5));
 }
 
+TEST(RekordboxAnlzReaderTest, ActiveLoops) {
+    // Only the basic cues contain the status, only the extended ones the label
+    constexpr quint32 kActive = 4;
+    const auto dat = anlzFile(
+            basicCues(kHotCues, {basicCue(1, 100, 200, kActive), basicCue(2, 300, 400)}) +
+            basicCues(kMemoryCues,
+                    {basicCue(0, 500, 600), basicCue(0, 700, 800, kActive)}));
+    const auto ext = anlzFile(
+            extendedCues(kHotCues,
+                    {extendedCue(1, 100, 0, u32(0), 200), extendedCue(2, 300, 0, u32(0), 400)}) +
+            extendedCues(kMemoryCues,
+                    {extendedCue(0, 700, 0, u32(0), 800), extendedCue(0, 500, 0, u32(0), 600)}));
+
+    for (const auto& extended : {QByteArray(), ext}) {
+        const auto cues = rekordbox::readAnlz(dat, extended).cues;
+        ASSERT_EQ(cues.size(), 4u);
+        EXPECT_TRUE(cues[0].isActiveLoop);
+        EXPECT_FALSE(cues[1].isActiveLoop);
+        EXPECT_FALSE(cues[2].isActiveLoop);
+        EXPECT_TRUE(cues[3].isActiveLoop);
+    }
+}
+
 TEST(RekordboxAnlzReaderTest, MalformedDataThrows) {
     EXPECT_ANY_THROW(rekordbox::readAnlz("not an ANLZ file", {}));
     const auto dat = anlzFile(beatGrid(0, {1000, 1500}));
@@ -176,6 +203,8 @@ TEST(RekordboxApplyAnalysisTest, MemoryCues) {
     rekordbox::Analysis analysis;
     analysis.beatMillis = {5, 10, 510, 1010};
     analysis.cues = {makeCue(1000, 2000, 2), makeCue(300, 400), makeCue(3000), makeCue(500)};
+    analysis.cues[0].isActiveLoop = true;
+    analysis.cues[1].isActiveLoop = true;
     analysis.cues[2].label = QStringLiteral("Drop");
     analysis.cues[2].color = rekordbox::colorFromId(5);
 
@@ -189,6 +218,7 @@ TEST(RekordboxApplyAnalysisTest, MemoryCues) {
     EXPECT_EQ(pLoop->getType(), CueType::Loop);
     EXPECT_EQ(pLoop->getPosition(), atMillis(900));
     EXPECT_EQ(pLoop->getEndPosition(), atMillis(1900));
+    EXPECT_TRUE(pLoop->isActiveLoop());
     EXPECT_FALSE(findHotCue(pTrack, 3));
 
     const auto memoryCues = findMemoryCues(pTrack);
@@ -196,6 +226,8 @@ TEST(RekordboxApplyAnalysisTest, MemoryCues) {
     EXPECT_EQ(memoryCues[0]->getPosition(), atMillis(200));
     EXPECT_EQ(memoryCues[0]->getEndPosition(), atMillis(300));
     EXPECT_EQ(memoryCues[0]->getColor(), PredefinedColorPalettes::kDefaultMemoryCueColor);
+    EXPECT_TRUE(memoryCues[0]->isActiveLoop());
+    EXPECT_FALSE(memoryCues[1]->isActiveLoop());
     EXPECT_EQ(memoryCues[1]->getPosition(), atMillis(2900));
     EXPECT_FALSE(memoryCues[1]->getEndPosition().isValid());
     EXPECT_EQ(memoryCues[1]->getLabel(), "Drop");

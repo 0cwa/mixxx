@@ -1255,6 +1255,7 @@ CuePointer Track::copyMemoryCueToHotcue(const CuePointer& pMemoryCue) {
                     : color);
     if (pHotcue) {
         pHotcue->setLabel(pMemoryCue->getLabel());
+        pHotcue->setActiveLoop(pMemoryCue->isActiveLoop());
     }
     return pHotcue;
 }
@@ -1312,6 +1313,7 @@ CuePointer Track::copyHotcueToMemoryCue(const CuePointer& pHotcue) {
                     : color);
     if (pMemoryCue) {
         pMemoryCue->setLabel(pHotcue->getLabel());
+        pMemoryCue->setActiveLoop(pHotcue->isActiveLoop());
     }
     return pMemoryCue;
 }

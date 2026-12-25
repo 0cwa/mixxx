@@ -197,6 +197,10 @@ class CueControl : public EngineControl {
             UserSettingsPointer pConfig);
     ~CueControl() override;
 
+    void process(const double rate,
+            mixxx::audio::FramePos currentPosition,
+            const std::size_t bufferSize) override;
+
     void notifySeek(mixxx::audio::FramePos position) override;
 
     /// nextTrigger returns the sample at which the engine will be triggered to
@@ -316,6 +320,7 @@ class CueControl : public EngineControl {
     CuePointer nearestMemoryCue();
     void gotoMemoryCue(const CuePointer& pCue);
     void callMemoryCue(const CuePointer& pCue);
+    void updateActiveLoops();
     int getHotcueFocusIndex() const;
     mixxx::RgbColor colorFromConfig(const ConfigKey& configKey);
 
@@ -393,6 +398,21 @@ class CueControl : public EngineControl {
     static constexpr int kMaxMemoryCueHints = 32;
     using MemoryCueHints = std::array<mixxx::audio::FramePos, kMaxMemoryCueHints>;
     ControlValueAtomic<MemoryCueHints> m_memoryCueHints;
+
+    /// The loops that start by themselves when they are reached, sorted by
+    /// their start, for the engine thread. Unused entries at the end are
+    /// invalid.
+    struct ActiveLoop {
+        mixxx::audio::FramePos startPosition;
+        mixxx::audio::FramePos endPosition;
+        int hotcueIndex = Cue::kNoHotCue;
+    };
+    static constexpr int kMaxActiveLoops = 32;
+    using ActiveLoops = std::array<ActiveLoop, kMaxActiveLoops>;
+    ControlValueAtomic<ActiveLoops> m_activeLoops;
+    /// Active loops that start before this position have been started already
+    /// or were skipped. Only used by the engine thread.
+    mixxx::audio::FramePos m_activeLoopsCheckedUntil;
 
     ControlValueAtomic<double> m_n60dBSoundStartPosition;
 

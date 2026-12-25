@@ -150,6 +150,7 @@ const QStringList kMasterDbSchema = {
         QStringLiteral("CREATE TABLE djmdCue (ID VARCHAR(255) PRIMARY KEY, "
                        "ContentID VARCHAR(255), InMsec INTEGER, OutMsec INTEGER, Kind INTEGER, "
                        "Color INTEGER, ColorTableIndex INTEGER, Comment VARCHAR(255), "
+                       "ActiveLoop INTEGER, "
                        "rb_local_deleted TINYINT(1) DEFAULT 0)"),
         QStringLiteral("CREATE TABLE djmdPlaylist (ID VARCHAR(255) PRIMARY KEY, Seq INTEGER, "
                        "Name VARCHAR(255), Attribute INTEGER, ParentID VARCHAR(255), "
@@ -177,11 +178,11 @@ TEST_F(RekordboxSqlTest, MasterDb) {
                                            "VALUES ('3',1)"),
                             // Memory cue with and without color, hot cues A and D, deleted cue
                             QStringLiteral("INSERT INTO djmdCue VALUES "
-                                           "('1','123456789',1000,-1,0,-1,NULL,'Intro',0),"
-                                           "('2','123456789',2000,-1,0,1,NULL,NULL,0),"
-                                           "('3','123456789',3000,-1,1,-1,22,'Drop',0),"
-                                           "('4','123456789',4000,8000,5,-1,0,NULL,0),"
-                                           "('5','123456789',5000,-1,2,-1,NULL,NULL,1)"),
+                                           "('1','123456789',1000,-1,0,-1,NULL,'Intro',NULL,0),"
+                                           "('2','123456789',2000,-1,0,1,NULL,NULL,0,0),"
+                                           "('3','123456789',3000,-1,1,-1,22,'Drop',NULL,0),"
+                                           "('4','123456789',4000,8000,5,-1,0,NULL,1,0),"
+                                           "('5','123456789',5000,-1,2,-1,NULL,NULL,NULL,1)"),
                             // Folder, playlist and smart playlist
                             QStringLiteral("INSERT INTO djmdPlaylist VALUES "
                                            "('10',1,'Folder',1,'root',0),"
@@ -213,6 +214,8 @@ TEST_F(RekordboxSqlTest, MasterDb) {
     ASSERT_EQ(4u, cues.size());
     EXPECT_FALSE(cues[0].hotCueIndex);
     EXPECT_FALSE(cues[0].endMillis);
+    EXPECT_FALSE(cues[0].isActiveLoop);
+    EXPECT_TRUE(cues[3].isActiveLoop);
     EXPECT_FALSE(cues[0].color);
     EXPECT_EQ(QStringLiteral("Intro"), cues[0].label);
     EXPECT_EQ(rekordbox::colorFromId(2), cues[1].color);

@@ -593,4 +593,13 @@ reapplying those migrations.
       ALTER TABLE library ADD COLUMN tuning_frequency_hz FLOAT DEFAULT 0.0;
     </sql>
   </revision>
+  <revision version="41" min_compatible="3">
+    <description>
+      Add active_loop column to cues table. An active loop starts looping by itself
+      when it is reached during playback.
+    </description>
+    <sql>
+      ALTER TABLE cues ADD COLUMN active_loop INTEGER DEFAULT 0 NOT NULL;
+    </sql>
+  </revision>
 </schema>
