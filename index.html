@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Mixxx Keylock &amp; Loop Quality Lab (WebAssembly)</title>
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=4">
 </head>
 <body>
 <div class="wrap">
@@ -197,7 +197,7 @@
   <section id="view-explain" class="hidden">
     <div class="card">
       <h2>1. Why Mixxx Loops Dip &amp; Click Today (Shared <code>ReadAheadManager</code>)</h2>
-      <p class="muted">When a loop wraps, <code>ReadAheadManager</code> crossfades the tail before <code>loopEnd</code> with audio before <code>loopStart</code>. Currently, the fade length is simply whatever remained in the last read chunk — anywhere from <b>1 frame</b> (causing Signalsmith's −23 dB "settling noise" click) up to a <b>full 4096-frame callback</b> (a 61 ms dropout on Linear). Fixing the fade to <b>256 frames (5.8 ms)</b> in PR #108 eliminates both extremes for every scaler.</p>
+      <p class="muted">When a loop wraps, <code>ReadAheadManager</code> crossfades the tail before <code>loopEnd</code> with audio before <code>loopStart</code>. Currently, the fade length is simply whatever remained in the last read chunk — anywhere from <b>1 frame</b> (causing Signalsmith's −23 dB "settling noise" click) up to a <b>full 4096-frame callback</b> (a 61 ms dropout on Linear). Making the fade a constant <b>256 frames (5.8 ms)</b> in PR #108 eliminates clicks and 61 ms dropouts for every scaler — though opposite-phase tones still dip for ~4 ms in the middle of the crossfade (only STFT phase-continued splicing in Bungee removes that dip).</p>
 
       <div class="controls" style="margin-top:8px">
         <span class="ctrl-lbl">Simulate callback buffer size:</span>
@@ -341,7 +341,7 @@
   </footer>
 </div>
 
-<script src="dsp.js"></script>
-<script src="app.js"></script>
+<script src="dsp.js?v=4"></script>
+<script src="app.js?v=4"></script>
 </body>
 </html>

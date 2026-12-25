@@ -36,82 +36,84 @@
     }
     return {
       id: 'sine180', title: '440 Hz Sine (180° opposite phase)',
-      sub: '251.1 ms loop · exact reproduction of PR #15902 sine dip check',
-      sr: SR, L, R, loopStart: SR, loopFrames: 11075, durSec: 2.6
+      sub: '251.1 ms worst-case phase flip · PR #108 removes clicks & 61 ms dropouts; Bungee splice removes the 4 ms dip',
+      sr: SR, L, R, loopStart: SR, loopFrames: 11075
     };
   }
 
   function genDrumGroove() {
-    // Deterministic stereo 128 BPM kick + snare + hi-hat + warm bass pulse (CC0 synthetic)
+    // Clean, phase-continuous stereo 128 BPM 4-on-the-floor kick + off-beat hat + warm bass/chord (CC0 synthetic)
     const bpm = 128, beatFrames = Math.round(SR * 60 / bpm); // 20672
     const N = SR * 5;
     const L = new Float32Array(N), R = new Float32Array(N);
     let seed = 1337;
     const rand = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return (seed / 0xffffffff) * 2 - 1; };
+    const halfBeat = Math.round(beatFrames / 2);
+    const attackFrames = Math.round(0.0012 * SR); // 1.2 ms smooth onset prevents artificial sample-0 clicks
     for (let i = 0; i < N; i++) {
-      const b = Math.floor(i / beatFrames);
-      const t = (i % beatFrames) / SR;
-      const tHalf = (i % Math.round(beatFrames / 2)) / SR;
-      // Kick on every beat (sharp click + pitch-swept 150->48 Hz body)
-      const kickEnv = Math.exp(-t * 14);
-      const kickClick = Math.exp(-t * 280) * Math.sin(2 * Math.PI * 1900 * t) * 0.35;
-      const kickPhase = 2 * Math.PI * (48 * t + (110 / 26) * (1 - Math.exp(-t * 26)));
-      const kick = 0.55 * kickEnv * Math.sin(kickPhase) + kickClick;
-      // Snare on odd beats (body 185 Hz + crisp noise)
-      let snare = 0;
-      if (b % 2 === 1) {
-        const sEnv = Math.exp(-t * 20);
-        const sNoise = Math.exp(-t * 32) * rand() * 0.32;
-        snare = 0.28 * sEnv * Math.sin(2 * Math.PI * 185 * t) + sNoise;
-      }
-      // Off-beat 8th hi-hat (slight stereo pan)
-      const hatEnv = Math.exp(-tHalf * 95);
-      const hat = hatEnv * (rand() - 0.5 * rand()) * 0.16;
-      // Continuous bass drone underneath (tests tonal continuity across beat!)
-      const bassNote = (b % 4 < 2) ? 65.41 : 73.42; // C2 / D2
-      const bass = 0.18 * Math.sin(2 * Math.PI * bassNote * i / SR) + 0.08 * Math.sin(4 * Math.PI * bassNote * i / SR);
+      const fBeat = i % beatFrames;
+      const t = fBeat / SR;
+      const onset = fBeat < attackFrames ? (0.5 - 0.5 * Math.cos(Math.PI * fBeat / attackFrames)) : 1.0;
+      // Punchy 4-on-the-floor kick on every beat (smooth onset + 150->48 Hz body)
+      const kickEnv = onset * Math.exp(-t * 14);
+      const kickClick = onset * Math.exp(-t * 240) * Math.sin(2 * Math.PI * 1600 * t) * 0.25;
+      const kickPhase = 2 * Math.PI * (48 * t + (102 / 26) * (1 - Math.exp(-t * 26)));
+      const kick = 0.52 * kickEnv * Math.sin(kickPhase) + kickClick;
+      // Crisp off-beat 8th hi-hat (halfway between kicks, never right on the beat boundary)
+      const fHat = (fBeat + beatFrames - halfBeat) % beatFrames;
+      const tHat = fHat / SR;
+      const hatOn = fHat < 24 ? (fHat / 24) : 1.0;
+      const hat = hatOn * Math.exp(-tHat * 85) * (rand() - 0.5 * rand()) * 0.14;
+      // Continuous phase-coherent bass drone + warm synth fifth underneath (naturally out of phase at 1-beat wrap)
+      const ti = i / SR;
+      const bass = 0.17 * Math.sin(2 * Math.PI * 65.41 * ti)
+                 + 0.07 * Math.sin(2 * Math.PI * 130.81 * ti)
+                 + 0.05 * Math.sin(2 * Math.PI * 196.0 * ti);
+      const padL = 0.045 * Math.sin(2 * Math.PI * 261.63 * ti) + 0.035 * Math.sin(2 * Math.PI * 329.63 * ti + 0.4);
+      const padR = 0.045 * Math.sin(2 * Math.PI * 261.63 * ti + 0.35) + 0.035 * Math.sin(2 * Math.PI * 329.63 * ti + 0.8);
 
-      const m = kick + snare + bass;
-      L[i] = Math.tanh((m + hat * 1.15) * 0.85);
-      R[i] = Math.tanh((m + hat * 0.85) * 0.85);
+      const m = kick + bass;
+      L[i] = Math.tanh((m + padL + hat * 1.12) * 0.85);
+      R[i] = Math.tanh((m + padR + hat * 0.88) * 0.85);
     }
     return {
       id: 'drums', title: 'Punchy Drum & Bass Groove (128 BPM)',
-      sub: '1-beat loop · tests kick punch, snare/hat transients & continuous bass',
-      sr: SR, L, R, loopStart: beatFrames * 2, loopFrames: beatFrames, durSec: 3.4
+      sub: '1-beat loop · tests kick transient punch + continuous bass & synth harmonics',
+      sr: SR, L, R, loopStart: beatFrames * 2, loopFrames: beatFrames
     };
   }
 
   function genWarmPad() {
-    // Rich detuned harmonic chord pad (A minor 9) — stresses phase cancellation like Stasis
+    // Steady sustained harmonic chord pad (A minor 9) with clean stereo phase spread (no LFO jump or L/R beating)
     const N = SR * 5;
     const L = new Float32Array(N), R = new Float32Array(N);
     const freqs = [110.0, 164.81, 220.0, 261.63, 329.63, 392.0, 493.88];
     for (let i = 0; i < N; i++) {
       const t = i / SR;
       let sl = 0, sr_ = 0;
-      const lfo = 1.0 + 0.12 * Math.sin(2 * Math.PI * 0.45 * t);
       for (let f = 0; f < freqs.length; f++) {
         const base = freqs[f];
-        const amp = (0.20 / Math.sqrt(f + 1)) * lfo;
-        sl += amp * (Math.sin(2 * Math.PI * (base * 0.9985) * t + f) + 0.35 * Math.sin(4 * Math.PI * base * t));
-        sr_ += amp * (Math.sin(2 * Math.PI * (base * 1.0015) * t + f * 1.3) + 0.35 * Math.sin(4 * Math.PI * base * t));
+        const amp = 0.19 / Math.sqrt(f + 1);
+        const ph = 2 * Math.PI * base * t + f * 0.7;
+        const stereoOff = (f % 2 === 0 ? 0.35 : -0.35);
+        sl += amp * (Math.sin(ph) + 0.30 * Math.sin(2 * ph));
+        sr_ += amp * (Math.sin(ph + stereoOff) + 0.30 * Math.sin(2 * (ph + stereoOff)));
       }
       L[i] = sl * 0.55;
       R[i] = sr_ * 0.55;
     }
     return {
       id: 'pad', title: 'Sustained Chord Pad (Am9)',
-      sub: '419.6 ms loop · sustained harmonics that cancel heavily on crossfades',
-      sr: SR, L, R, loopStart: SR, loopFrames: 18503, durSec: 3.4
+      sub: '419.6 ms loop · sustained harmonics that cancel on crossfades',
+      sr: SR, L, R, loopStart: SR, loopFrames: 18503
     };
   }
 
   function genVocalFormant() {
-    // Synthetic vowel-formant phrase (sawtooth excitation -> 3 resonant formants) for −15% / ±40% clarity tests
+    // Sustained synthetic vocal-formant tone with non-periodic loop length (483.4 ms)
+    // so loop start & end have realistic phase mismatch at 1.00x as well as stretched tempos.
     const N = SR * 5;
     const L = new Float32Array(N), R = new Float32Array(N);
-    // Simple 2-pole resonators
     const bq = () => ({ y1: 0, y2: 0 });
     const f1 = bq(), f2 = bq(), f3 = bq();
     let ph = 0;
@@ -126,22 +128,21 @@
     };
     for (let i = 0; i < N; i++) {
       const t = i / SR;
-      // Gentle vibrato around 196 Hz (G3)
-      const f0 = 196.0 * (1 + 0.012 * Math.sin(2 * Math.PI * 5.2 * t));
+      // Gentle vibrato around 196 Hz (G3) + subtle formant swell
+      const f0 = 196.0 * (1 + 0.008 * Math.sin(2 * Math.PI * 4.3 * t));
       ph = (ph + f0 / SR) % 1.0;
       const glottal = (2 * ph - 1) * 0.6;
-      // Vowel morph ("ah" <-> "oo")
-      const m = 0.5 + 0.5 * Math.sin(2 * Math.PI * 0.8 * t);
-      const y = procRes(f1, glottal, 520 + 220 * m, 80) * 1.0
-              + procRes(f2, glottal, 950 + 550 * m, 110) * 0.7
-              + procRes(f3, glottal, 2450 + 250 * m, 160) * 0.35;
+      const m = 0.5 + 0.5 * Math.sin(2 * Math.PI * 1.73 * t);
+      const y = procRes(f1, glottal, 560 + 90 * m, 85) * 1.0
+              + procRes(f2, glottal, 1080 + 200 * m, 115) * 0.7
+              + procRes(f3, glottal, 2500 + 120 * m, 165) * 0.35;
       L[i] = Math.tanh(y * 1.4) * 0.45;
       R[i] = Math.tanh(y * 1.4) * 0.45;
     }
     return {
-      id: 'vocal', title: 'Vocal-Formant Phrase (120 BPM)',
-      sub: '500 ms loop · stresses −15% tremolo / ±40% formant smoothness',
-      sr: SR, L, R, loopStart: SR, loopFrames: 22050, durSec: 3.4
+      id: 'vocal', title: 'Vocal-Formant Phrase',
+      sub: '483.4 ms loop · stresses tonal phase continuity & −15% / ±40% formant clarity',
+      sr: SR, L, R, loopStart: SR, loopFrames: 21317
     };
   }
 
@@ -158,13 +159,13 @@
     return {
       id: 'clicks', title: 'Impulse Click Train',
       sub: '333.3 ms loop · exposes transient smearing, pre-echo & timing offset',
-      sr: SR, L, R, loopStart: beat * 2, loopFrames: beat, durSec: 2.8
+      sr: SR, L, R, loopStart: beat * 2, loopFrames: beat
     };
   }
 
   const PRESETS = [genSine180(), genDrumGroove(), genWarmPad(), genVocalFormant(), genClickTrain()];
 
-  // ---------------- WASM Render Wrapper & Analysis ----------------
+  // ---------------- WASM Render & Stateful Stream Wrappers ----------------
   function wasmRender(track, loopStart, loopFrames, tempo, cbFrames, mode, outFrames) {
     const t0 = performance.now();
     const inN = track.L.length;
@@ -178,6 +179,40 @@
     const jumpOff = M._get_last_jump_offset();
     M._free(pInL); M._free(pInR); M._free(pOutL); M._free(pOutR);
     return { L: outL, R: outR, jumpOff, renderMs: performance.now() - t0 };
+  }
+
+  function wasmStreamCreate(track, loopStart, loopFrames, tempo, cbFrames, mode) {
+    const inN = track.L.length;
+    const pInL = M._malloc(inN * 4), pInR = M._malloc(inN * 4);
+    M.HEAPF32.set(track.L, pInL >> 2);
+    M.HEAPF32.set(track.R, pInR >> 2);
+    const handle = M._stream_create(pInL, pInR, inN, track.sr, loopStart, loopFrames, tempo, cbFrames, mode);
+    M._free(pInL); M._free(pInR);
+    return handle;
+  }
+
+  function wasmStreamRender(handle, frames) {
+    const pOutL = M._malloc(frames * 4), pOutR = M._malloc(frames * 4);
+    const got = M._stream_render(handle, pOutL, pOutR, frames);
+    const n = Math.max(0, got);
+    const L = new Float32Array(M.HEAPF32.buffer, pOutL, n).slice();
+    const R = new Float32Array(M.HEAPF32.buffer, pOutR, n).slice();
+    M._free(pOutL); M._free(pOutR);
+    return { L, R };
+  }
+
+  function wasmStreamDestroy(handle) {
+    if (handle > 0 && M && M._stream_destroy) M._stream_destroy(handle);
+  }
+
+  function stereoPeak(L, R) {
+    let pk = 1e-6;
+    for (let i = 0; i < L.length; i++) {
+      const a = Math.abs(L[i]), b = Math.abs(R[i]);
+      if (a > pk) pk = a;
+      if (b > pk) pk = b;
+    }
+    return pk;
   }
 
   function toMono(L, R) {
@@ -266,7 +301,7 @@
     return { min, max, env };
   }
 
-  function analyzeRendered(track, loopStart, loopFrames, tempo, rendered, refMono, refBands, refBodyRms, refVizScale) {
+  function analyzeRendered(track, loopStart, loopFrames, tempo, cbFrames, rendered, refMono, refBands, refBodyRms, refVizScale) {
     const sr = track.sr;
     const Lout = Math.max(64, Math.round(loopFrames / tempo));
     const mono = toMono(rendered.L, rendered.R);
@@ -293,94 +328,292 @@
     }
     const pkDb = +(20 * Math.log10((pkC + 1e-12) / (pkR + 1e-12)) - rmsDelta).toFixed(2);
 
-    // Worst 4 ms dip in [-15 ms .. +15 ms]
+    // Measure worst dip near the join across wraps 1..4 over the full possible fade window,
+    // comparing each window against the corresponding unlooped source segment (or own steady RMS for sine180).
+    // Returns null ("n/a") if the wrap region is silent (e.g. click train shifted into silence).
+    const srcMono = toMono(track.L, track.R);
+    const isSine = track.id === 'sine180';
+    const dipW = Math.round((isSine ? 0.004 : 0.020) * sr);
+    const backMs = Math.min(
+      Math.floor((Lout / sr) * 450),
+      Math.ceil((Math.max(256, cbFrames) / sr) * 1000) + 5
+    );
+    const maxWrap = Math.min(4, Math.floor((mono.length - Math.round(0.02 * sr) - dipW) / Lout));
     let worstDip = 0;
-    const dipW = Math.round(0.004 * sr);
-    for (let ms = -15; ms <= 15; ms += 2) {
-      const p = wrapIdx + Math.round(ms * sr / 1000);
-      const rc = calcRms(mono, p, dipW);
-      const rr = (track.id === 'sine180') ? curRms : calcRms(refMono, p, dipW);
-      const dd = 20 * Math.log10((rc + 1e-12) / (rr + 1e-12)) - (track.id === 'sine180' ? 0 : rmsDelta);
-      if (dd < worstDip) worstDip = dd;
+    let measuredAny = false;
+    for (let k = 1; k <= Math.max(1, maxWrap); k++) {
+      const wIdx = Math.round(k * (loopFrames / tempo));
+      for (let ms = -backMs; ms <= 15; ms += 2) {
+        const p = wIdx + Math.round(ms * sr / 1000) - (dipW >> 1);
+        if (p < 0 || p + dipW > mono.length) continue;
+        let rr, dd;
+        if (isSine) {
+          rr = curRms;
+          const rc = calcRms(mono, p, dipW);
+          dd = 20 * Math.log10((rc + 1e-12) / (rr + 1e-12));
+        } else {
+          const srcWin = Math.max(16, Math.round(dipW * tempo));
+          const c0 = Math.round((ms * sr * tempo) / 1000 - srcWin / 2);
+          let q = 0;
+          for (let j = 0; j < srcWin; j++) {
+            const o = (((c0 + j) % loopFrames) + loopFrames) % loopFrames;
+            const v = srcMono[loopStart + o] || 0;
+            q += v * v;
+          }
+          rr = Math.sqrt(q / srcWin);
+          if (rr < 0.02 * refBodyRms) continue;
+          const rc = calcRms(mono, p, dipW);
+          dd = 20 * Math.log10((rc + 1e-12) / (rr + 1e-12)) - rmsDelta;
+        }
+        measuredAny = true;
+        if (dd < worstDip) worstDip = dd;
+      }
     }
 
+    const fullPeak = stereoPeak(rendered.L, rendered.R);
     const gainNorm = refBodyRms / Math.max(curRms, 1e-9);
     const viz = extractJoinViz(mono, sr, wrapIdx, refVizScale * gainNorm);
     return {
-      viz, bandDiff, atkDb, pkDb, dipDb: +worstDip.toFixed(2),
-      jumpOff: rendered.jumpOff, renderMs: +rendered.renderMs.toFixed(1), gainNorm
+      viz, bandDiff, atkDb, pkDb, dipDb: measuredAny ? +worstDip.toFixed(2) : null,
+      jumpOff: rendered.jumpOff, renderMs: +rendered.renderMs.toFixed(1), gainNorm, fullPeak
     };
   }
 
-  function computeLoopPlan(loopFrames, tempo, sr) {
-    const LoutFloat = Math.max(64, loopFrames / tempo);
-    // Render an even number of steady-state loop passes so Web Audio loops on an exact
-    // beat boundary (no rhythmic glitch after N wraps) and 180° phase-continued loops
-    // (e.g. 440 Hz opposite-phase sine on Bungee spliceGrain) return in phase.
-    const minPasses = LoutFloat > 2.0 * sr ? 2 : 4;
-    let loopPasses = Math.max(minPasses, Math.min(16, Math.round((3.8 * sr) / LoutFloat)));
-    if (loopPasses % 2 !== 0) loopPasses += 1;
-    // Place the Web Audio loop seam away from Mixxx loop wraps (k * Lout) and off-beat 8ths (0.5).
-    const loopStartFrame = Math.round(1.65 * LoutFloat);
-    const loopLenFrames = Math.round(loopPasses * LoutFloat);
-    const loopEndFrame = loopStartFrame + loopLenFrames;
-    const spliceFrames = Math.min(256, Math.max(32, Math.floor(LoutFloat * 0.15)));
-    const outFrames = loopEndFrame + 64;
-    return {
-      LoutFloat,
-      loopPasses,
-      loopStartFrame,
-      loopEndFrame,
-      spliceFrames,
-      outFrames,
-      loopStartSec: loopStartFrame / sr,
-      loopEndSec: loopEndFrame / sr,
-    };
+  function origPlaybackFrames(track, loopStart, tempo) {
+    // Full playback length for Original (capped so 192 kHz fits cleanly inside worklet's 1M ring buffer)
+    const avail = Math.floor((track.L.length - loopStart - 2) / tempo);
+    return Math.max(128, Math.min(Math.round(track.sr * 5.0), 900000, avail));
   }
 
-  function wrapLoopOffset(posSec, loopStartSec, loopEndSec) {
-    if (loopEndSec > loopStartSec && posSec >= loopEndSec) {
-      return loopStartSec + ((posSec - loopStartSec) % (loopEndSec - loopStartSec));
-    }
-    return Math.max(0, posSec);
+  function analysisFramesFor(loopFrames, tempo, sr) {
+    const Lout = Math.max(64, Math.round(loopFrames / tempo));
+    // Enough passes for wrap 3 waveform inspection + multi-wrap dip analysis
+    return Math.max(Math.round(sr * 2.4), Lout * 4 + Math.round(sr * 0.12));
   }
 
-  function makeAudioBuffer(L, R, sr, gain, loopPlan = null) {
+  // ---------------- Gapless Infinite Streaming Player (AudioWorklet + Fallback) ----------------
+  let workletNode = null;
+  let workletPromise = null;
+  let activeStream = null;
+  let streamGen = 0;
+
+  async function ensureWorklet() {
     actx = actx || new AudioContext();
-    const clamp = v => Math.max(-0.98, Math.min(0.98, v));
-    if (loopPlan) {
-      const len = Math.min(L.length, loopPlan.loopEndFrame);
-      const buf = actx.createBuffer(2, len, sr);
-      const bL = buf.getChannelData(0), bR = buf.getChannelData(1);
-      const fadeIn = Math.min(64, Math.max(1, loopPlan.loopStartFrame - loopPlan.spliceFrames));
-      for (let i = 0; i < len; i++) {
-        const e = i < fadeIn ? (i / fadeIn) : 1;
-        bL[i] = clamp(L[i] * gain * e);
-        bR[i] = clamp(R[i] * gain * e);
-      }
-      // Smoothly crossfade the last spliceFrames before loopEndFrame into the identical
-      // musical position leading up to loopStartFrame so Web Audio's wrap is click-free.
-      const sp = Math.min(loopPlan.spliceFrames, loopPlan.loopStartFrame, len - loopPlan.loopStartFrame);
-      for (let i = 0; i < sp; i++) {
-        const w = 0.5 - 0.5 * Math.cos(Math.PI * (i + 1) / (sp + 1));
-        const dst = len - sp + i;
-        const src = loopPlan.loopStartFrame - sp + i;
-        bL[dst] = bL[dst] * (1 - w) + clamp(L[src] * gain) * w;
-        bR[dst] = bR[dst] * (1 - w) + clamp(R[src] * gain) * w;
-      }
-      return buf;
+    if (actx.state !== 'running') await actx.resume();
+    if (workletNode) return true;
+    if (!workletPromise) {
+      workletPromise = (async () => {
+        if (actx.audioWorklet && typeof AudioWorkletNode !== 'undefined') {
+          try {
+            await actx.audioWorklet.addModule('worklet.js?v=4');
+            const node = new AudioWorkletNode(actx, 'stream-player', {
+              numberOfInputs: 0,
+              numberOfOutputs: 1,
+              outputChannelCount: [2],
+            });
+            node.connect(actx.destination);
+            node.port.onmessage = e => {
+              const d = e.data;
+              if (!activeStream || (d.id || 0) !== activeStream.id) return;
+              if (d.type === 'need') {
+                feedActiveStreamChunk();
+              } else if (d.type === 'ended') {
+                const cb = activeStream.onEnd;
+                stopActiveStream(false);
+                if (cb) cb();
+              }
+            };
+            workletNode = node;
+            return true;
+          } catch (err) {
+            console.warn('AudioWorklet unavailable, using chunked AudioBuffer fallback:', err);
+          }
+        }
+        return false;
+      })();
     }
-    const buf = actx.createBuffer(2, L.length, sr);
+    return await workletPromise;
+  }
+
+  function stopActiveStream(notifyWorklet = true) {
+    streamGen++;
+    if (!activeStream) {
+      if (notifyWorklet && workletNode) workletNode.port.postMessage({ type: 'stop', id: streamGen });
+      return;
+    }
+    const s = activeStream;
+    activeStream = null;
+    if (s.handle > 0) wasmStreamDestroy(s.handle);
+    if (s.fbTimer) clearInterval(s.fbTimer);
+    if (s.fbNodes) {
+      s.fbNodes.forEach(n => { n.onended = null; try { n.stop(); } catch (_) {} });
+    }
+    if (notifyWorklet && workletNode) {
+      workletNode.port.postMessage({ type: 'stop', id: streamGen });
+    }
+  }
+
+  function getActiveStreamFrames() {
+    if (!activeStream) return 0;
+    return activeStream.startFrames + (performance.now() / 1000 - activeStream.startT) * activeStream.sr * activeStream.rate;
+  }
+
+  function setActiveStreamRate(newRate) {
+    if (!activeStream || !actx) return;
+    const s = activeStream;
+    s.startFrames = getActiveStreamFrames();
+    s.startT = performance.now() / 1000;
+    s.rate = newRate;
+    if (workletNode) {
+      workletNode.port.postMessage({ type: 'rate', id: s.id, rate: newRate });
+    } else if (s.fbNodes) {
+      // Fallback mode: cancel future queued chunks at old rate and reschedule cleanly from current position
+      s.fbNodes.forEach(n => { n.onended = null; try { n.stop(); } catch (_) {} });
+      s.fbNodes = [];
+      s.fbNextT = actx.currentTime;
+      if (s.isOrig && s.origL) {
+        const off = Math.min(s.origL.length - 1, Math.max(0, Math.round(s.startFrames)));
+        if (off < s.origL.length - 16) {
+          scheduleFallbackChunk(s, s.origL.subarray(off), s.origR.subarray(off), true);
+        }
+      } else if (s.handle > 0) {
+        const c = wasmStreamRender(s.handle, Math.round(s.sr * 1.2));
+        scheduleFallbackChunk(s, c.L, c.R, false);
+      }
+    }
+  }
+
+  function feedActiveStreamChunk() {
+    if (!activeStream || activeStream.handle <= 0 || activeStream.isOrig) return;
+    const id = activeStream.id;
+    const chunkFrames = Math.round(activeStream.sr * 1.0);
+    const { L, R } = wasmStreamRender(activeStream.handle, chunkFrames);
+    if (workletNode && activeStream && activeStream.id === id) {
+      workletNode.port.postMessage({ type: 'chunk', id, L, R, eof: false }, [L.buffer, R.buffer]);
+    }
+  }
+
+  function scheduleFallbackChunk(s, L, R, isFinal) {
+    const buf = actx.createBuffer(2, L.length, s.sr);
     const bL = buf.getChannelData(0), bR = buf.getChannelData(1);
-    const fadeIn = Math.min(256, L.length >> 3), fadeOut = Math.min(1024, L.length >> 2);
+    const clamp = v => Math.max(-0.98, Math.min(0.98, v));
+    const g = s.gain;
     for (let i = 0; i < L.length; i++) {
-      let e = 1;
-      if (i < fadeIn) e = i / fadeIn;
-      else if (i >= L.length - fadeOut) e = (L.length - 1 - i) / fadeOut;
-      bL[i] = clamp(L[i] * gain * e);
-      bR[i] = clamp(R[i] * gain * e);
+      bL[i] = clamp(L[i] * g);
+      bR[i] = clamp(R[i] * g);
     }
-    return buf;
+    const src = actx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.value = s.rate;
+    src.connect(actx.destination);
+    const now = actx.currentTime;
+    const startAt = Math.max(now, s.fbNextT);
+    src.start(startAt);
+    s.fbNextT = startAt + (L.length / s.sr) / s.rate;
+    s.fbNodes.push(src);
+    src.onended = () => {
+      const idx = s.fbNodes.indexOf(src);
+      if (idx >= 0) s.fbNodes.splice(idx, 1);
+      if (isFinal && activeStream === s) {
+        const cb = s.onEnd;
+        stopActiveStream(false);
+        if (cb) cb();
+      }
+    };
+  }
+
+  async function startStreamingPlayback({ track, loopStart, loopFrames, tempo, cb, mode, gain, rate, isOrig, hotSwap, onEnd }) {
+    const myGen = ++streamGen;
+    const useWorklet = await ensureWorklet();
+    if (myGen !== streamGen) return false;
+
+    const sr = track.sr;
+    const LoutFloat = Math.max(64, loopFrames / tempo);
+    const canSwap = !!(hotSwap && !isOrig && activeStream && !activeStream.isOrig);
+    const baseStartFrames = canSwap ? getActiveStreamFrames() : 0;
+    const renderT0 = performance.now() / 1000;
+
+    let handle = 0;
+    let initL, initR;
+
+    if (isOrig) {
+      const origFrames = origPlaybackFrames(track, loopStart, tempo);
+      const rend = wasmRender(track, loopStart, loopFrames, tempo, 1024, 7, origFrames);
+      initL = rend.L; initR = rend.R;
+      const fadeOut = Math.min(1024, initL.length >> 2);
+      for (let i = 0; i < fadeOut; i++) {
+        const e = (fadeOut - 1 - i) / fadeOut;
+        initL[initL.length - fadeOut + i] *= e;
+        initR[initR.length - fadeOut + i] *= e;
+      }
+    } else {
+      handle = wasmStreamCreate(track, loopStart, loopFrames, tempo, cb, mode);
+      let skip = 0;
+      if (baseStartFrames > 0) {
+        skip = baseStartFrames > sr * 6
+          ? Math.round(2 * LoutFloat + (baseStartFrames % LoutFloat))
+          : Math.round(baseStartFrames);
+      }
+      if (skip > 0) wasmStreamRender(handle, skip);
+      const initFrames = Math.round(sr * 2.5);
+      const chunk = wasmStreamRender(handle, initFrames);
+      initL = chunk.L; initR = chunk.R;
+    }
+
+    if (myGen !== streamGen) {
+      if (handle > 0) wasmStreamDestroy(handle);
+      return false;
+    }
+
+    // Compensate for elapsed wall-clock render time (using performance.now() because Firefox
+    // freezes actx.currentTime during synchronous JS) so hot-switching never jumps backward!
+    const nowT = performance.now() / 1000;
+    const renderDriftFrames = canSwap
+      ? Math.min(initL.length - 1024, Math.max(0, (nowT - renderT0) * sr * rate))
+      : 0;
+
+    // Tear down previous stream without bumping streamGen
+    if (activeStream) {
+      const prev = activeStream;
+      activeStream = null;
+      if (prev.handle > 0) wasmStreamDestroy(prev.handle);
+      if (prev.fbTimer) clearInterval(prev.fbTimer);
+      if (prev.fbNodes) prev.fbNodes.forEach(n => { n.onended = null; try { n.stop(); } catch (_) {} });
+    }
+
+    const s = {
+      id: myGen,
+      handle, sr, gain, rate, isOrig, onEnd,
+      startT: nowT,
+      startFrames: isOrig ? 0 : (baseStartFrames + renderDriftFrames),
+      origL: (!useWorklet && isOrig) ? initL : null,
+      origR: (!useWorklet && isOrig) ? initR : null,
+      fbTimer: null, fbNextT: actx.currentTime, fbNodes: []
+    };
+    activeStream = s;
+
+    if (useWorklet && workletNode) {
+      workletNode.port.postMessage(
+        {
+          type: 'start', id: myGen, L: initL, R: initR, srcSr: sr, rate, gain,
+          startOffset: renderDriftFrames, crossfade: canSwap, eof: !!isOrig
+        },
+        [initL.buffer, initR.buffer]
+      );
+    } else {
+      const off = Math.floor(renderDriftFrames);
+      scheduleFallbackChunk(s, off > 0 ? initL.subarray(off) : initL, off > 0 ? initR.subarray(off) : initR, isOrig);
+      if (!isOrig) {
+        s.fbTimer = setInterval(() => {
+          if (activeStream !== s || s.handle <= 0) return;
+          while (s.fbNextT - actx.currentTime < 1.2) {
+            const c = wasmStreamRender(s.handle, Math.round(s.sr * 1.0));
+            scheduleFallbackChunk(s, c.L, c.R, false);
+          }
+        }, 250);
+      }
+    }
+    return true;
   }
 
   async function decodeUploadedFile(file) {
@@ -519,8 +752,7 @@
   // ---------------- TAB 1: BLIND A/B/C/D TEST ----------------
   const blindTracks = PRESETS.slice();
   let blindRows = []; // [{track, shuffledIds, cache:{}, ref:{}, pickedLetter}]
-  let blindSrc = null, blindToken = 0, blindCurRow = -1, blindCurKey = null;
-  let blindStartT = 0, blindStartOff = 0, blindCurLoopStart = 0, blindCurLoopEnd = 0;
+  let blindToken = 0, blindCurRow = -1, blindCurKey = null;
   let blindSlow = false, blindRevealed = false, blindHideClips = false;
   let blindZoomL = 0, blindZoomR = 220, blindSelRow = 0, blindSelSlot = 0;
 
@@ -535,7 +767,7 @@
 
   function stopBlind() {
     blindToken++;
-    if (blindSrc) { blindSrc.onended = null; try { blindSrc.stop(); } catch (_) {} blindSrc = null; }
+    stopActiveStream(true);
     document.querySelectorAll('#blind-rows button[aria-pressed]').forEach(b => b.setAttribute('aria-pressed', 'false'));
     blindCurKey = null;
   }
@@ -600,41 +832,44 @@
     if (row.ref) return row.ref;
     const t = row.track;
     const tempo = parseFloat($('blind-tempo').value);
-    const plan = computeLoopPlan(t.loopFrames, tempo, t.sr);
-    const outF = plan.outFrames;
-    const Lout = Math.max(64, Math.round(plan.LoutFloat));
-    const origOutF = Math.min(outF, Math.max(128, Math.floor((t.L.length - t.loopStart - 2) / tempo)));
+    const outF = analysisFramesFor(t.loopFrames, tempo, t.sr);
+    const Lout = Math.max(64, Math.round(t.loopFrames / tempo));
+    const origOutF = origPlaybackFrames(t, t.loopStart, tempo);
     const origOut = wasmRender(t, t.loopStart, t.loopFrames, tempo, 1024, 7, origOutF);
-    // Ideal beat reference for metrics/ghost waveform: at 1.0x repeat untouched loop segment; otherwise use linear fixed 5.8ms
-    let refMono;
+    let refMono, fullPk;
     if (Math.abs(tempo - 1.0) < 1e-4) {
       refMono = new Float32Array(outF);
+      fullPk = 1e-6;
       for (let i = 0; i < outF; i++) {
         const idx = t.loopStart + (i % t.loopFrames);
-        refMono[i] = idx < t.L.length ? 0.5 * (t.L[idx] + t.R[idx]) : 0;
+        const lv = idx < t.L.length ? t.L[idx] : 0;
+        const rv = idx < t.R.length ? t.R[idx] : 0;
+        refMono[i] = 0.5 * (lv + rv);
+        fullPk = Math.max(fullPk, Math.abs(lv), Math.abs(rv));
       }
     } else {
       const lin = wasmRender(t, t.loopStart, t.loopFrames, tempo, 1024, 1, outF);
       refMono = toMono(lin.L, lin.R);
+      fullPk = stereoPeak(lin.L, lin.R);
     }
     const wrapK = (3 * Lout + Math.round(0.07 * t.sr) < outF) ? 3 : 1;
     const wrapIdx = wrapK * Lout;
-    let pk = 1e-6;
-    for (let i = Math.max(0, wrapIdx - 2000); i < Math.min(outF, wrapIdx + 3000); i++) pk = Math.max(pk, Math.abs(refMono[i]));
-    const vizScale = 0.95 / pk;
+    let vizPk = 1e-6;
+    for (let i = Math.max(0, wrapIdx - 2000); i < Math.min(outF, wrapIdx + 3000); i++) vizPk = Math.max(vizPk, Math.abs(refMono[i]));
+    const vizScale = 0.95 / Math.max(vizPk, fullPk * 0.25);
     const bodyStart = Math.min(Lout, Math.max(0, outF - Lout));
     const bodyLen = Math.min(outF - bodyStart - 1024, 3 * Lout);
     const refBodyRms = calcRms(refMono, bodyStart, Math.max(512, bodyLen));
-    // Compute refBands from continuous unlooped source segment to avoid raw hard-cut sub-bass artifacts
     const srcMono = toMono(t.L, t.R);
     const refBands = Math.abs(tempo - 1.0) < 1e-4
       ? calcBandDb(srcMono, t.sr, t.loopStart, t.loopFrames)
       : calcBandDb(refMono, t.sr, bodyStart, Math.max(2048, bodyLen));
     const origRms = calcRms(toMono(origOut.L, origOut.R), 0, Math.min(origOutF, 2 * Lout));
-    const masterGain = Math.min(0.82 / pk, 0.16 / Math.max(refBodyRms, 1e-6));
-    const origBuf = makeAudioBuffer(origOut.L, origOut.R, t.sr, masterGain * (refBodyRms / Math.max(origRms, 1e-9)));
+    const origPk = stereoPeak(origOut.L, origOut.R);
+    const masterGain = Math.min(0.82 / fullPk, 0.16 / Math.max(refBodyRms, 1e-6));
+    const origGain = Math.min(0.90 / origPk, masterGain * (refBodyRms / Math.max(origRms, 1e-9)));
     row.ref = {
-      plan, refMono, refBands, refBodyRms, vizScale, masterGain, origBuf,
+      outF, refMono, refBands, refBodyRms, vizScale, masterGain, origGain,
       viz: extractJoinViz(refMono, t.sr, wrapIdx, vizScale)
     };
     return row.ref;
@@ -648,10 +883,10 @@
     const t = row.track;
     const tempo = parseFloat($('blind-tempo').value);
     const cb = parseInt($('blind-cb').value, 10);
-    const rend = wasmRender(t, t.loopStart, t.loopFrames, tempo, cb, eid, ref.plan.outFrames);
-    const info = analyzeRendered(t, t.loopStart, t.loopFrames, tempo, rend, ref.refMono, ref.refBands, ref.refBodyRms, ref.vizScale);
-    const buf = makeAudioBuffer(rend.L, rend.R, t.sr, ref.masterGain * info.gainNorm, ref.plan);
-    row.cache[key] = { buf, info, eid, plan: ref.plan };
+    const rend = wasmRender(t, t.loopStart, t.loopFrames, tempo, cb, eid, ref.outF);
+    const info = analyzeRendered(t, t.loopStart, t.loopFrames, tempo, cb, rend, ref.refMono, ref.refBands, ref.refBodyRms, ref.vizScale);
+    const playGain = Math.min(0.90 / Math.max(info.fullPeak, 1e-6), ref.masterGain * info.gainNorm);
+    row.cache[key] = { info, eid, playGain };
     return row.cache[key];
   }
 
@@ -671,7 +906,7 @@
       const L = 'ABCDEFGH'[blindSelSlot];
       const vLbl = blindRevealed ? `${L} (${ENGINES[item.eid].name})` : `Version ${L}`;
       $('blind-viz-title').textContent = `${clipLbl} — ${vLbl}`;
-      const fmt = v => (v >= 0 ? '+' : '') + v.toFixed(2) + ' dB';
+      const fmt = v => v === null ? 'n/a' : ((v >= 0 ? '+' : '') + v.toFixed(2) + ' dB');
       $('bm-dip').textContent = fmt(item.info.dipDb);
       $('bm-atk').textContent = fmt(item.info.atkDb);
       $('bm-pk').textContent = fmt(item.info.pkDb);
@@ -699,59 +934,52 @@
     const ref = ensureBlindRef(row);
     const isOrig = slot === 'orig';
     const item = isOrig ? null : ensureBlindSlot(row, blindSelSlot);
-    const buf = isOrig ? ref.origBuf : item.buf;
     updateBlindViz();
 
     const rate = blindSlow ? 0.5 : 1.0;
-    let offset = 0;
-    if (blindSrc && blindCurRow === rIdx && !isOrig && blindCurKey !== 'orig') {
-      offset = wrapLoopOffset(
-        blindStartOff + (actx.currentTime - blindStartT) * rate,
-        blindCurLoopStart,
-        blindCurLoopEnd
-      );
-      offset = wrapLoopOffset(offset, item.plan.loopStartSec, item.plan.loopEndSec);
-    }
-    if (blindSrc) { blindSrc.onended = null; try { blindSrc.stop(); } catch (_) {} }
-    document.querySelectorAll('#blind-rows button[aria-pressed]').forEach(b => b.setAttribute('aria-pressed', 'false'));
+    const sameRowHotSwap = !!(activeStream && blindCurRow === rIdx && !isOrig && blindCurKey !== 'orig' && blindCurKey !== null);
 
-    const src = actx.createBufferSource();
-    src.buffer = buf;
-    src.playbackRate.value = rate;
-    src.loop = !isOrig;
-    if (!isOrig) {
-      src.loopStart = item.plan.loopStartSec;
-      src.loopEnd = item.plan.loopEndSec;
-    }
-    src.connect(actx.destination);
-    src.start(0, offset);
-    src.onended = () => {
-      if (tok === blindToken) {
-        btn.setAttribute('aria-pressed', 'false');
-        blindSrc = null;
-        $('blind-status').textContent = 'Finished';
-      }
-    };
-    blindSrc = src; blindCurRow = rIdx; blindCurKey = slot;
-    blindStartT = actx.currentTime; blindStartOff = offset;
-    blindCurLoopStart = isOrig ? 0 : item.plan.loopStartSec;
-    blindCurLoopEnd = isOrig ? 0 : item.plan.loopEndSec;
+    document.querySelectorAll('#blind-rows button[aria-pressed]').forEach(b => b.setAttribute('aria-pressed', 'false'));
+    const tempo = parseFloat($('blind-tempo').value);
+    const cb = parseInt($('blind-cb').value, 10);
+
+    const started = await startStreamingPlayback({
+      track: row.track,
+      loopStart: row.track.loopStart,
+      loopFrames: row.track.loopFrames,
+      tempo,
+      cb,
+      mode: isOrig ? 7 : item.eid,
+      gain: isOrig ? ref.origGain : item.playGain,
+      rate,
+      isOrig,
+      hotSwap: sameRowHotSwap,
+      onEnd: () => {
+        if (tok === blindToken) {
+          btn.setAttribute('aria-pressed', 'false');
+          blindCurKey = null;
+          $('blind-status').textContent = 'Finished';
+        }
+      },
+    });
+    if (!started || tok !== blindToken) return;
+    blindCurRow = rIdx; blindCurKey = slot;
     btn.setAttribute('aria-pressed', 'true');
     const clipLbl = (blindHideClips && !blindRevealed) ? `Mystery Clip ${rIdx + 1}` : row.track.title;
-    $('blind-status').textContent = `${blindSlow ? 'Playing 0.5×: ' : 'Playing: '}${clipLbl} · ${btn.textContent}${item ? ' (rendered in ' + item.info.renderMs + ' ms)' : ''}`;
+    $('blind-status').textContent = `${blindSlow ? 'Streaming 0.5×: ' : 'Streaming: '}${clipLbl} · ${btn.textContent}${item ? ' (live WASM)' : ''}`;
   }
 
   // ---------------- TAB 2: DROP-YOUR-OWN-AUDIO EXPLORER ----------------
   let exTrack = PRESETS[1]; // Drum groove default
   let exStartSec = exTrack.loopStart / exTrack.sr;
   let exEndSec = (exTrack.loopStart + exTrack.loopFrames) / exTrack.sr;
-  let exSrc = null, exPlaying = false, exPlayingOrig = false, exSlow = false;
-  let exStartT = 0, exStartOff = 0, exCurLoopStart = 0, exCurLoopEnd = 0, exRaf = null;
+  let exPlaying = false, exPlayingOrig = false, exSlow = false, exToken = 0, exRaf = null;
   let exCurItem = null, exRef = null, exZoomL = 0, exZoomR = 220;
 
   function stopExplore() {
+    exToken++;
+    stopActiveStream(true);
     exPlaying = false; exPlayingOrig = false;
-    if (exSrc) { exSrc.onended = null; try { exSrc.stop(); } catch (_) {} exSrc = null; }
     if (exRaf) { cancelAnimationFrame(exRaf); exRaf = null; }
     $('ex-play').setAttribute('aria-pressed', 'false'); $('ex-play').textContent = 'Play Loop';
     $('ex-play-orig').setAttribute('aria-pressed', 'false');
@@ -776,54 +1004,60 @@
     const tempo = parseFloat($('ex-tempo').value);
     const cb = parseInt($('ex-cb').value, 10);
     const eid = parseInt($('ex-engine').value, 10);
-    const plan = computeLoopPlan(loopFrames, tempo, sr);
-    const outF = plan.outFrames;
-    const Lout = Math.max(64, Math.round(plan.LoutFloat));
+    const outF = analysisFramesFor(loopFrames, tempo, sr);
+    const Lout = Math.max(64, Math.round(loopFrames / tempo));
 
     $('ex-range').textContent = `${(s0 / sr * 1000).toFixed(0)} → ${(s1 / sr * 1000).toFixed(0)} ms (len ${(loopFrames / sr * 1000).toFixed(1)} ms)`;
 
     // Reference
-    const origOutF = Math.min(outF, Math.max(128, Math.floor((exTrack.L.length - s0 - 2) / tempo)));
+    const origOutF = origPlaybackFrames(exTrack, s0, tempo);
     const origOut = wasmRender(exTrack, s0, loopFrames, tempo, 1024, 7, origOutF);
-    let refMono;
+    let refMono, fullPk;
     if (Math.abs(tempo - 1.0) < 1e-4) {
       refMono = new Float32Array(outF);
+      fullPk = 1e-6;
       for (let i = 0; i < outF; i++) {
         const idx = s0 + (i % loopFrames);
-        refMono[i] = idx < exTrack.L.length ? 0.5 * (exTrack.L[idx] + exTrack.R[idx]) : 0;
+        const lv = idx < exTrack.L.length ? exTrack.L[idx] : 0;
+        const rv = idx < exTrack.R.length ? exTrack.R[idx] : 0;
+        refMono[i] = 0.5 * (lv + rv);
+        fullPk = Math.max(fullPk, Math.abs(lv), Math.abs(rv));
       }
     } else {
       const lin = wasmRender(exTrack, s0, loopFrames, tempo, 1024, 1, outF);
       refMono = toMono(lin.L, lin.R);
+      fullPk = stereoPeak(lin.L, lin.R);
     }
     const wrapK = (3 * Lout + Math.round(0.07 * sr) < outF) ? 3 : 1;
     const wrapIdx = wrapK * Lout;
-    let pk = 1e-6;
-    for (let i = Math.max(0, wrapIdx - 2000); i < Math.min(outF, wrapIdx + 3000); i++) pk = Math.max(pk, Math.abs(refMono[i]));
-    const vizScale = 0.95 / pk;
+    let vizPk = 1e-6;
+    for (let i = Math.max(0, wrapIdx - 2000); i < Math.min(outF, wrapIdx + 3000); i++) vizPk = Math.max(vizPk, Math.abs(refMono[i]));
+    const vizScale = 0.95 / Math.max(vizPk, fullPk * 0.25);
     const bodyStart = Math.min(Lout, Math.max(0, outF - Lout));
     const bodyLen = Math.min(outF - bodyStart - 1024, 3 * Lout);
     const refBodyRms = calcRms(refMono, bodyStart, Math.max(512, bodyLen));
     const refBands = Math.abs(tempo - 1.0) < 1e-4
       ? calcBandDb(toMono(exTrack.L, exTrack.R), sr, s0, loopFrames)
       : calcBandDb(refMono, sr, bodyStart, Math.max(2048, bodyLen));
-    const masterGain = Math.min(0.85 / pk, 0.16 / Math.max(refBodyRms, 1e-6));
+    const masterGain = Math.min(0.85 / fullPk, 0.16 / Math.max(refBodyRms, 1e-6));
     const origRms = calcRms(toMono(origOut.L, origOut.R), 0, Math.min(origOutF, 2 * Lout));
+    const origPk = stereoPeak(origOut.L, origOut.R);
+    const origGain = Math.min(0.90 / origPk, masterGain * (refBodyRms / Math.max(origRms, 1e-9)));
 
     exRef = {
-      plan,
+      outF,
       viz: extractJoinViz(refMono, sr, wrapIdx, vizScale),
-      origBuf: makeAudioBuffer(origOut.L, origOut.R, sr, masterGain * (refBodyRms / Math.max(origRms, 1e-9))),
-      s0, loopFrames, Lout, dur
+      origGain,
+      s0, loopFrames, Lout, dur, tempo, cb
     };
 
     const rend = wasmRender(exTrack, s0, loopFrames, tempo, cb, eid, outF);
-    const info = analyzeRendered(exTrack, s0, loopFrames, tempo, rend, refMono, refBands, refBodyRms, vizScale);
-    const buf = makeAudioBuffer(rend.L, rend.R, sr, masterGain * info.gainNorm, plan);
-    exCurItem = { buf, info, eid, plan };
+    const info = analyzeRendered(exTrack, s0, loopFrames, tempo, cb, rend, refMono, refBands, refBodyRms, vizScale);
+    const playGain = Math.min(0.90 / Math.max(info.fullPeak, 1e-6), masterGain * info.gainNorm);
+    exCurItem = { info, eid, playGain };
 
     $('ex-join-title').textContent = `${exTrack.title} — ${ENGINES[eid].name}`;
-    const fmt = v => (v >= 0 ? '+' : '') + v.toFixed(2) + ' dB';
+    const fmt = v => v === null ? 'n/a' : ((v >= 0 ? '+' : '') + v.toFixed(2) + ' dB');
     $('em-dip').textContent = fmt(info.dipDb);
     $('em-atk').textContent = fmt(info.atkDb);
     $('em-jump').textContent = eid === 6 ? `${info.jumpOff} fr (${(info.jumpOff / sr * 1000).toFixed(1)} ms)` : 'N/A';
@@ -836,42 +1070,30 @@
     if (restartIfPlaying && exPlaying) startExplorePlayback(exPlayingOrig);
   }
 
-  function startExplorePlayback(isOrig) {
+  async function startExplorePlayback(isOrig) {
     if (!M || !exRef || !exCurItem) return;
-    actx = actx || new AudioContext();
-    if (actx.state !== 'running') actx.resume();
-    const buf = isOrig ? exRef.origBuf : exCurItem.buf;
-    const plan = exCurItem.plan;
+    const tok = ++exToken;
     const rate = exSlow ? 0.5 : 1.0;
-    let offset = 0;
-    if (exSrc && exPlaying && !isOrig && !exPlayingOrig) {
-      offset = wrapLoopOffset(
-        exStartOff + (actx.currentTime - exStartT) * rate,
-        exCurLoopStart,
-        exCurLoopEnd
-      );
-      offset = wrapLoopOffset(offset, plan.loopStartSec, plan.loopEndSec);
-    }
-    if (exSrc) { exSrc.onended = null; try { exSrc.stop(); } catch (_) {} }
-    exSrc = actx.createBufferSource();
-    exSrc.buffer = buf;
-    exSrc.playbackRate.value = rate;
-    exSrc.loop = !isOrig;
-    if (!isOrig) {
-      exSrc.loopStart = plan.loopStartSec;
-      exSrc.loopEnd = plan.loopEndSec;
-    }
-    exSrc.connect(actx.destination);
-    exSrc.start(0, offset);
-    exStartT = actx.currentTime;
-    exStartOff = offset;
-    exCurLoopStart = isOrig ? 0 : plan.loopStartSec;
-    exCurLoopEnd = isOrig ? 0 : plan.loopEndSec;
+    const hotSwap = !!(exPlaying && !isOrig && !exPlayingOrig && activeStream);
+
+    const started = await startStreamingPlayback({
+      track: exTrack,
+      loopStart: exRef.s0,
+      loopFrames: exRef.loopFrames,
+      tempo: exRef.tempo,
+      cb: exRef.cb,
+      mode: isOrig ? 7 : exCurItem.eid,
+      gain: isOrig ? exRef.origGain : exCurItem.playGain,
+      rate,
+      isOrig,
+      hotSwap,
+      onEnd: () => { if (tok === exToken && isOrig) stopExplore(); },
+    });
+    if (!started || tok !== exToken) return;
     exPlaying = true; exPlayingOrig = isOrig;
     $('ex-play').setAttribute('aria-pressed', String(!isOrig));
     $('ex-play').textContent = !isOrig ? 'Stop Loop' : 'Play Loop';
     $('ex-play-orig').setAttribute('aria-pressed', String(isOrig));
-    exSrc.onended = () => { if (isOrig) stopExplore(); };
     const tick = () => {
       if (!exPlaying) return;
       drawExploreFull();
@@ -910,13 +1132,9 @@
     ctx.strokeStyle = cAcc; ctx.lineWidth = 2.5;
     ctx.beginPath(); ctx.moveTo(x0, 0); ctx.lineTo(x0, H); ctx.moveTo(x1, 0); ctx.lineTo(x1, H); ctx.stroke();
 
-    if (exPlaying && exRef) {
-      const rate = exSlow ? 0.5 : 1.0;
-      const tempo = parseFloat($('ex-tempo').value);
-      const curSec = exPlayingOrig
-        ? (exStartOff + (actx.currentTime - exStartT) * rate)
-        : wrapLoopOffset(exStartOff + (actx.currentTime - exStartT) * rate, exCurLoopStart, exCurLoopEnd);
-      const elapsed = curSec * tempo;
+    if (exPlaying && exRef && activeStream) {
+      const curSec = getActiveStreamFrames() / exTrack.sr;
+      const elapsed = curSec * exRef.tempo;
       const refStartSec = exRef.s0 / exTrack.sr;
       const loopDur = exRef.loopFrames / exTrack.sr;
       const posSec = exPlayingOrig ? (refStartSec + elapsed) : (refStartSec + (elapsed % loopDur));
@@ -1045,14 +1263,9 @@
   // Blind tab controls
   $('blind-stop').onclick = () => { stopBlind(); $('blind-status').textContent = 'Stopped'; };
   $('blind-slow').onclick = e => {
-    const oldRate = blindSlow ? 0.5 : 1.0;
     blindSlow = !blindSlow;
     e.target.setAttribute('aria-pressed', String(blindSlow));
-    if (blindSrc && actx) {
-      blindStartOff = wrapLoopOffset(blindStartOff + (actx.currentTime - blindStartT) * oldRate, blindCurLoopStart, blindCurLoopEnd);
-      blindStartT = actx.currentTime;
-      blindSrc.playbackRate.value = blindSlow ? 0.5 : 1.0;
-    }
+    if (blindCurKey !== null) setActiveStreamRate(blindSlow ? 0.5 : 1.0);
   };
   $('blind-tempo').onchange = () => { stopBlind(); blindRows.forEach(r => { r.cache = {}; r.ref = null; }); $('blind-status').textContent = 'Tempo updated — click any letter to render & play'; };
   $('blind-cb').onchange = () => { stopBlind(); blindRows.forEach(r => { r.cache = {}; }); $('blind-status').textContent = 'Callback size updated'; };
@@ -1114,14 +1327,9 @@
   $('ex-play').onclick = () => { if (exPlaying && !exPlayingOrig) stopExplore(); else startExplorePlayback(false); };
   $('ex-play-orig').onclick = () => { if (exPlaying && exPlayingOrig) stopExplore(); else startExplorePlayback(true); };
   $('ex-slow').onclick = e => {
-    const oldRate = exSlow ? 0.5 : 1.0;
     exSlow = !exSlow;
     e.target.setAttribute('aria-pressed', String(exSlow));
-    if (exSrc && actx) {
-      exStartOff = wrapLoopOffset(exStartOff + (actx.currentTime - exStartT) * oldRate, exCurLoopStart, exCurLoopEnd);
-      exStartT = actx.currentTime;
-      exSrc.playbackRate.value = exSlow ? 0.5 : 1.0;
-    }
+    if (exPlaying) setActiveStreamRate(exSlow ? 0.5 : 1.0);
   };
   ['ex-engine', 'ex-tempo', 'ex-cb'].forEach(id => $(id).onchange = () => rerenderExplore(true));
   document.querySelectorAll('[data-ex-len]').forEach(b => {
@@ -1166,7 +1374,7 @@
   // Boot WASM!
   (async () => {
     try {
-      M = await createScalerDSP();
+      M = await createScalerDSP({ locateFile: p => p + '?v=4' });
       $('wasm-pill').textContent = 'WASM Ready';
       $('wasm-pill').classList.add('ok');
       rebuildBlindRows();
