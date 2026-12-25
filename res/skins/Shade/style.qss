@@ -1104,3 +1104,20 @@ WRateRange {
   font-size: 10px;
   qproperty-alignment: 'AlignCenter';
 }
+
+#MemoryCueButton {
+  font-size: 11px;
+  font-weight: bold;
+  color: #191919;
+  background-color: #8D98A3;
+  border: 1px solid #4B515F;
+  border-radius: 2px;
+}
+#MemoryCueButton:hover {
+  background-color: #AAB2B7;
+}
+#MemoryCueButton[value="1"] {
+  color: #FFFFFF;
+  background-color: #F90562;
+  border-color: #F90562;
+}

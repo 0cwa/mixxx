@@ -21,6 +21,8 @@ Description:
             <SizePolicy>min,me</SizePolicy>
           </WidgetGroup>
 
+          <Template src="skins:Tango/decks/memory_cues_deck.xml"/>
+
           <WidgetGroup><!-- Intro + Outro -->
             <ObjectName>Spacer0f</ObjectName>
             <Layout>horizontal</Layout>

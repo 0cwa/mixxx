@@ -217,3 +217,17 @@ QPushButton#pushButtonAnalyze:hover {
 WRateRange {
   color: #4B515F;
 }
+
+#MemoryCueButton {
+  color: #EEEEEE;
+  background-color: #706633;
+  border: 1px solid #998A3C;
+}
+#MemoryCueButton:hover {
+  background-color: #998A3C;
+}
+#MemoryCueButton[value="1"] {
+  color: #000000;
+  background-color: #52F904;
+  border-color: #52F904;
+}

@@ -314,3 +314,17 @@ WTrackTableViewHeader::down-arrow {
 WRateRange {
   color: #181319;
 }
+
+#MemoryCueButton {
+  color: #EEEEEE;
+  background-color: #3D3E3F;
+  border: 1px solid #5C5B5D;
+}
+#MemoryCueButton:hover {
+  background-color: #5C5B5D;
+}
+#MemoryCueButton[value="1"] {
+  color: #000000;
+  background-color: #B79E00;
+  border-color: #B79E00;
+}

@@ -140,6 +140,12 @@ Description:
           </Template>
 
           <Template src="skins:Tango/controls/skin_settings_button_2state.xml">
+            <SetVariable name="TooltipId">show_memory_cues</SetVariable>
+            <SetVariable name="text">Memory Cues</SetVariable>
+            <SetVariable name="Setting">[Skin],show_memory_cues</SetVariable>
+          </Template>
+
+          <Template src="skins:Tango/controls/skin_settings_button_2state.xml">
             <SetVariable name="text">Loop / Beatjump Buttons</SetVariable>
             <SetVariable name="Setting">[Skin],show_loop_beatjump_controls</SetVariable>
           </Template>
