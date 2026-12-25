@@ -125,17 +125,21 @@ TEST(RekordboxAnlzWriterTest, RoundTrip) {
     loop.hotCueIndex = 5;
     loop.startMillis = 2000;
     loop.endMillis = 4000;
+    rekordbox::Cue activeLoop;
+    activeLoop.startMillis = 5000.6;
+    activeLoop.endMillis = 6000.4;
+    activeLoop.isActiveLoop = true;
     rekordbox::Cue tooManyCues = hotCue;
     tooManyCues.hotCueIndex = 16;
 
     const auto files = rekordbox::writeAnlz(QStringLiteral("/Contents/a.mp3"),
             {{100, 4, 120}, {600, 1, 120}, {1100, 2, 120}},
-            {memoryCue, hotCue, loop, tooManyCues},
+            {memoryCue, hotCue, loop, activeLoop, tooManyCues},
             std::vector<rekordbox::WaveformColumn>(1500, {200, 100, 50, 220}));
 
     const auto analysis = rekordbox::readAnlz(files.dat, files.ext);
     EXPECT_EQ((std::vector<double>{100, 600, 1100}), analysis.beatMillis);
-    ASSERT_EQ(3u, analysis.cues.size());
+    ASSERT_EQ(4u, analysis.cues.size());
     EXPECT_EQ(hotCue.hotCueIndex, analysis.cues[0].hotCueIndex);
     EXPECT_EQ(hotCue.startMillis, analysis.cues[0].startMillis);
     EXPECT_EQ(hotCue.label, analysis.cues[0].label);
@@ -147,8 +151,11 @@ TEST(RekordboxAnlzWriterTest, RoundTrip) {
     EXPECT_EQ(memoryCue.label, analysis.cues[2].label);
     EXPECT_EQ(memoryCue.color, analysis.cues[2].color);
 
+    EXPECT_FALSE(analysis.cues[1].isActiveLoop);
+    EXPECT_TRUE(analysis.cues[3].isActiveLoop);
+
     // Players that don't know the .EXT file only support the first hot cues
-    EXPECT_EQ(2u, rekordbox::readAnlz(files.dat, {}).cues.size());
+    EXPECT_EQ(3u, rekordbox::readAnlz(files.dat, {}).cues.size());
 }
 
 TEST(RekordboxAnlzWriterTest, ExtendedCueMatchesRekordbox) {

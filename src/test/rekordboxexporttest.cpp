@@ -66,9 +66,14 @@ TEST(RekordboxConverterTest, MemoryCues) {
     }
     const auto pLoop = addCue(CueType::Memory, Cue::kNoHotCue, 22050, 44100);
     pLoop->setLabel(QStringLiteral("Loop"));
+    pLoop->setActiveLoop(true);
     pLoop->setColor(*rekordbox::colorFromId(7));
 
     const auto cues = rekordbox::convertTrack(*pTrack, 0).analysis->cues;
+    EXPECT_EQ(1,
+            std::count_if(cues.cbegin(), cues.cend(), [](const auto& cue) {
+                return cue.isActiveLoop && cue.label == QStringLiteral("Loop");
+            }));
     // 9 memory cues leave room for one of the hot cues. The main cue and the
     // temporary loop are not exported.
     ASSERT_EQ(10u, cues.size());

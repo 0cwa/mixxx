@@ -76,6 +76,8 @@ std::vector<Cue> convertCues(const ::Track& track, double timingOffsetMillis) {
         cue.startMillis = toMillis(position.startPosition);
         cue.label = pCue->getLabel();
         cue.color = pCue->getColor();
+        cue.isActiveLoop = pCue->isActiveLoop() && position.endPosition.isValid() &&
+                pCue->getType() != CueType::HotCue;
         const int index = pCue->getHotCue();
         switch (pCue->getType()) {
         case CueType::MainCue:
