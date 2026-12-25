@@ -44,23 +44,7 @@ void WaveformMarkSet::setup(const QString& group, const QDomNode& node,
         } else if (child.nodeName() == "MemoryCueMark") {
             const QString visibilityControl = context.selectString(child, "VisibilityControl");
             const QString align = context.selectString(child, "Align");
-            m_createMemoryCueMark = [group, visibilityControl, align, signalColors]() {
-                auto mark = WaveformMark::create(group,
-                        QString(),
-                        visibilityControl,
-                        QStringLiteral("#FFFFFF"),
-                        align.isEmpty() ? QStringLiteral("top|right") : align,
-                        QString(),
-                        QString(),
-                        QString(),
-                        mixxx::RgbColor::toQColor(
-                                mixxx::PredefinedColorPalettes::kDefaultMemoryCueColor),
-                        0,
-                        Cue::kNoHotCue,
-                        signalColors);
-                return std::get<WaveformMarkPointer>(mark);
-            };
-            m_pMemoryCueTemplate = m_createMemoryCueMark();
+            setMemoryCueMark(group, visibilityControl, align, signalColors);
         } else if (child.nodeName() == "Mark") {
             auto pMark = WaveformMarkPointer::create(
                     group, child, context, --priority, signalColors);
@@ -145,6 +129,29 @@ WaveformMarkSet::setDefault(const QString& group,
         }
     }
     return {};
+}
+
+void WaveformMarkSet::setMemoryCueMark(const QString& group,
+        const QString& visibilityControl,
+        const QString& align,
+        const WaveformSignalColors& signalColors) {
+    m_createMemoryCueMark = [group, visibilityControl, align, signalColors]() {
+        auto mark = WaveformMark::create(group,
+                QString(),
+                visibilityControl,
+                QStringLiteral("#FFFFFF"),
+                align.isEmpty() ? QStringLiteral("top|right") : align,
+                QString(),
+                QString(),
+                QString(),
+                mixxx::RgbColor::toQColor(
+                        mixxx::PredefinedColorPalettes::kDefaultMemoryCueColor),
+                0,
+                Cue::kNoHotCue,
+                signalColors);
+        return std::get<WaveformMarkPointer>(mark);
+    };
+    m_pMemoryCueTemplate = m_createMemoryCueMark();
 }
 
 WaveformMarkPointer WaveformMarkSet::getHotCueMark(int hotCue) const {

@@ -428,6 +428,12 @@ Rectangle {
         key: "show_intro_outro_cues"
     }
     Mixxx.ControlProxy {
+        id: showMemoryCuesControl
+
+        group: "[Skin]"
+        key: "show_memory_cues"
+    }
+    Mixxx.ControlProxy {
         id: showLoopControlsControl
 
         group: "[Skin]"
@@ -1535,6 +1541,11 @@ Rectangle {
                 visible: root.fullDeckSettingsVisible
                 control: showIntroOutroCuesControl
                 text: "Intro & Outro Cues"
+            }
+            ToolbarMenuToggle {
+                visible: root.fullDeckSettingsVisible
+                control: showMemoryCuesControl
+                text: "Memory Cues"
             }
             ToolbarMenuToggle {
                 visible: root.fullDeckSettingsVisible

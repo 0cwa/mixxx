@@ -103,6 +103,10 @@ Item {
                                                             "minWidth": 520
                                                         },
                                                         {
+                                                            "type": "memoryCues",
+                                                            "minWidth": 650
+                                                        },
+                                                        {
                                                             "type": "beatjump",
                                                             "minWidth": 650
                                                         },
@@ -240,6 +244,23 @@ Item {
                 height: 92
 
                 DeckComponent.Loop {
+                    anchors.fill: parent
+                    group: root.group
+                }
+            }
+        }
+        DelegateChoice {
+            roleValue: "memoryCues"
+
+            LayoutItem {
+                Layout.preferredWidth: 76
+                editLabel.color: Theme.white
+                editLabel.font.capitalization: Font.AllUppercase
+                editLabel.text: "Memory"
+                editOverlay.color: Theme.midGray
+                height: 92
+
+                DeckComponent.MemoryCues {
                     anchors.fill: parent
                     group: root.group
                 }

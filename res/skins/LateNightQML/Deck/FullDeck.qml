@@ -67,6 +67,12 @@ Controls.Panel {
     }
 
     Mixxx.ControlProxy {
+        id: showMemoryCuesProxy
+        group: "[Skin]"
+        key: "show_memory_cues"
+    }
+
+    Mixxx.ControlProxy {
         id: showLoopControlsProxy
         group: "[Skin]"
         key: "show_loop_controls"
@@ -270,6 +276,7 @@ Controls.Panel {
                 showHotcues: root.showHotcues
                 show8Hotcues: root.show8Hotcues
                 showIntroOutroCues: root.showIntroOutroCues
+                showMemoryCues: showMemoryCuesProxy.value > 0
                 showLoopControls: root.showLoopControls
                 showBeatjumpControls: root.showBeatjumpControls
             }

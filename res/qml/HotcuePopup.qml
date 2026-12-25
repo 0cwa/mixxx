@@ -2,19 +2,25 @@ import "." as Skin
 import Mixxx 1.0 as Mixxx
 import QtQuick 2.12
 import QtQuick.Controls 2.12
+import QtQuick.Layouts
 import "Theme"
 
 Popup {
     id: root
 
     required property Hotcue hotcue
+    property Mixxx.Cue cue: null
 
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-    contentHeight: colorGrid.implicitHeight + clearButton.implicitHeight
-    contentWidth: colorGrid.implicitWidth
     dim: false
     focus: true
     modal: true
+
+    onClosed: root.cue = null
+    onOpened: {
+        const player = Mixxx.PlayerManager.getPlayer(root.hotcue.group);
+        root.cue = player?.currentTrack?.getHotcue(root.hotcue.hotcueNumber) ?? null;
+    }
 
     background: BorderImage {
         id: backgroundImage
@@ -48,43 +54,77 @@ Popup {
         }
     }
 
-    Grid {
-        id: colorGrid
+    contentItem: ColumnLayout {
+        spacing: 5
 
-        columns: 4
-        spacing: 2
+        Grid {
+            id: colorGrid
 
-        Repeater {
-            model: Mixxx.Config.hotcueColorPalette
+            columns: 4
+            spacing: 2
 
-            Rectangle {
-                required property color modelData
+            Repeater {
+                model: Mixxx.Config.hotcueColorPalette
 
-                color: modelData
-                height: 24
-                width: 24
+                Rectangle {
+                    required property color modelData
 
-                MouseArea {
-                    anchors.fill: parent
+                    color: modelData
+                    height: 24
+                    width: 24
 
-                    onClicked: {
-                        root.hotcue.setColor(parent.color);
-                        root.close();
+                    MouseArea {
+                        anchors.fill: parent
+
+                        onClicked: {
+                            root.hotcue.setColor(parent.color);
+                            root.close();
+                        }
                     }
                 }
             }
         }
-    }
-    Skin.Button {
-        id: clearButton
+        CheckBox {
+            checked: root.cue?.activeLoop ?? false
+            text: qsTr("Active loop")
+            visible: root.cue?.isLoop ?? false
 
-        activeColor: Theme.deckActiveColor
-        anchors.left: parent.left
-        anchors.top: colorGrid.bottom
-        anchors.topMargin: 5
-        text: "Clear"
+            contentItem: Text {
+                color: Theme.textColor
+                font.pixelSize: 12
+                leftPadding: parent.indicator.width + parent.spacing
+                text: parent.text
+                verticalAlignment: Text.AlignVCenter
+            }
 
-        onPressed: root.hotcue.clear = 1
-        onReleased: root.hotcue.clear = 0
+            onToggled: {
+                if (root.cue) {
+                    root.cue.activeLoop = checked;
+                }
+            }
+        }
+        Skin.Button {
+            Layout.fillWidth: true
+            activeColor: Theme.deckActiveColor
+            text: qsTr("To memory cue")
+            visible: root.cue !== null
+
+            onClicked: {
+                if (root.cue) {
+                    root.cue.copy();
+                }
+                root.close();
+            }
+        }
+        Skin.Button {
+            id: clearButton
+
+            Layout.fillWidth: true
+            activeColor: Theme.deckActiveColor
+            text: qsTr("Clear")
+
+            onPressed: root.hotcue.clear = 1
+            onReleased: root.hotcue.clear = 0
+        }
     }
 }
