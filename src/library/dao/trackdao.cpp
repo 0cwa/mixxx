@@ -40,6 +40,7 @@
 #include "util/logger.h"
 #include "util/math.h"
 #include "util/qt.h"
+#include "util/thread_affinity.h"
 #include "util/timer.h"
 
 namespace {
