@@ -44,7 +44,7 @@ class SoundSourceCoreAudio
             const OpenParams& params) override;
 
     bool m_bFileIsMp3;
-    ExtAudioFileRef m_audioFile;
+    ExtAudioFileRef m_audioFile{nullptr};
     CAStreamBasicDescription m_inputFormat;
     CAStreamBasicDescription m_outputFormat;
     SINT m_leadingFrames;
