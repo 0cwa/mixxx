@@ -75,6 +75,43 @@ TEST(PhraseMeterTest, EdgesResolveAmbiguityButCannotCreateMeter) {
     EXPECT_TRUE(anchors.empty());
 }
 
+TEST(PhraseMeterTest, RequiresIndependentSectionEdgesToIgnoreAShortWeakFill) {
+    Pattern p(4, 0);
+    for (int i = 32; i < 48; ++i) {
+        p.frames[i * 5 + i / 20][3] = i % 4 == 2 ? 0.7f : 0.0f;
+    }
+    const auto markEdge = [&p](int i) {
+        auto& frame = p.frames[i * 5 + i / 20];
+        frame[0] = frame[1] = 6;
+    };
+    markEdge(16);
+    markEdge(20);
+    EXPECT_FALSE(PhraseMeter::estimate(p.frames, p.grid));
+    markEdge(80);
+    std::vector<double> anchors;
+    EXPECT_EQ(PhraseMeter::estimate(p.frames, p.grid, &anchors), (PhraseMeter{4, 0}));
+    ASSERT_EQ(anchors.size(), 25);
+    EXPECT_EQ(anchors[10], p.grid[40]);
+    markEdge(30);
+    markEdge(70);
+    EXPECT_FALSE(PhraseMeter::estimate(p.frames, p.grid));
+}
+
+TEST(PhraseMeterTest, RejectsStrongOrSustainedDisplacementDespiteSectionEdges) {
+    for (const int length : {16, 32}) {
+        Pattern p(4, 0);
+        for (int i : {16, 80}) {
+            auto& frame = p.frames[i * 5 + i / 20];
+            frame[0] = frame[1] = 6;
+        }
+        for (int i = 32; i < 32 + length; ++i) {
+            const float strength = length == 16 ? 4.0f : 0.7f;
+            p.frames[i * 5 + i / 20][3] = i % 4 == 2 ? strength : 0.0f;
+        }
+        EXPECT_FALSE(PhraseMeter::estimate(p.frames, p.grid)) << length;
+    }
+}
+
 TEST(PhraseMeterTest, TracksSustainedDisplacementWithoutOfferingAGlobalChange) {
     Pattern p(4, 0);
     const Pattern shifted(4, 2);
