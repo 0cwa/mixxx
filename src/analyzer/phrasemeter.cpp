@@ -100,7 +100,9 @@ std::vector<double> trackPhase(std::span<const Pulse> pulses, std::span<const do
             times.push_back(grid[i]);
         }
         if (i == 0 || previous[i][phase] != phase) {
-            if (end - i < 16 ||
+            // A vetoed global meter cannot be restored by a path that
+            // never changed phase.
+            if ((i == 0 && end == pulses.size()) || end - i < 16 ||
                     choose(pulses.subspan(i, end - i), static_cast<int>(i)) !=
                             PhraseMeter{kPeriod, phase}) {
                 return {};
@@ -183,6 +185,9 @@ std::optional<PhraseMeter> PhraseMeter::estimate(
     for (size_t start = 0;; start = std::min(start + kWindow, lastWindow)) {
         const auto local = choose(all.subspan(start, kWindow), static_cast<int>(start));
         if (local && local != result) {
+            if (pDownbeats && result->pulses == 4 && local->pulses == 4) {
+                *pDownbeats = trackPhase(all, gridSeconds);
+            }
             return std::nullopt;
         }
         if (start == lastWindow) {

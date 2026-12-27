@@ -92,6 +92,18 @@ TEST(PhraseMeterTest, TracksSustainedDisplacementWithoutOfferingAGlobalChange) {
     EXPECT_TRUE(anchors.empty());
 }
 
+TEST(PhraseMeterTest, RecoversALatePhaseShiftEvenWhenBothHalvesFavorTheEarlierPhase) {
+    Pattern p(4, 1);
+    const Pattern shifted(4, 2);
+    std::copy(shifted.frames.begin() + 400, shifted.frames.end(), p.frames.begin() + 400);
+    std::vector<double> anchors;
+    EXPECT_FALSE(PhraseMeter::estimate(p.frames, p.grid, &anchors));
+    ASSERT_EQ(anchors.size(), 25);
+    EXPECT_EQ(anchors[19], p.grid[77]);
+    EXPECT_EQ(anchors[20], p.grid[82]);
+    EXPECT_EQ(anchors.back(), p.grid[98]);
+}
+
 TEST(PhraseMeterTest, RejectsShortMissingOrBrokenGridAndCorruptScores) {
     Pattern p(4, 0);
     EXPECT_FALSE(PhraseMeter::estimate({}, p.grid));
