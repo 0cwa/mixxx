@@ -53,7 +53,8 @@ TrackStructureDao::WriteStatus TrackStructureDao::save(
         const ReadResult& before, const MusicalTimeline& after) const {
     const auto& identity = after.identity();
     const auto revision = after.editRevision();
-    if (identity.track != before.m_track || revision > std::numeric_limits<qint64>::max()) {
+    constexpr auto kMaxRevision = static_cast<uint64_t>(std::numeric_limits<qint64>::max());
+    if (identity.track != before.m_track || revision > kMaxRevision) {
         return WriteStatus::Invalid;
     }
     if (before.status() != ReadStatus::Found && before.status() != ReadStatus::Missing) {

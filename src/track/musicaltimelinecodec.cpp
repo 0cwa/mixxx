@@ -102,15 +102,16 @@ QByteArray MusicalTimeline::serialize() const {
     if (size > kMaxBytes) {
         return {};
     }
-    QByteArray bytes(size, Qt::Uninitialized);
-    return record.SerializeToArray(bytes.data(), bytes.size()) ? bytes : QByteArray{};
+    const auto byteCount = static_cast<int>(size);
+    QByteArray bytes(byteCount, Qt::Uninitialized);
+    return record.SerializeToArray(bytes.data(), byteCount) ? bytes : QByteArray{};
 }
 
 MusicalTimeline::DecodeResult MusicalTimeline::deserialize(const QByteArray& bytes) {
     const DecodeResult invalid{{}, DecodeError::Invalid};
     Record record;
     if (bytes.isEmpty() || bytes.size() > kMaxBytes ||
-            !record.ParseFromArray(bytes.constData(), bytes.size())) {
+            !record.ParseFromArray(bytes.constData(), static_cast<int>(bytes.size()))) {
         return invalid;
     }
     if (record.format_version() != kVersion && record.format_version() != kMeterVersion) {

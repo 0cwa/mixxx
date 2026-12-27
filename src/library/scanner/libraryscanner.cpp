@@ -417,7 +417,7 @@ void LibraryScanner::slotFinishUnhashedScan() {
     const bool ok = m_scannerGlobal->shouldCancel() ||
             (bScanFinishedCleanly && !m_trackDao.m_addFailed && cleanUpScan(&relocatedTracks));
     const bool committed = m_trackDao.addTracksFinish(!ok);
-    const int numRelocatedTracks = committed ? relocatedTracks.size() : 0;
+    const int numRelocatedTracks = committed ? static_cast<int>(relocatedTracks.size()) : 0;
     if (!committed) {
         kLogger.warning() << "Library scan rolled back the import batch";
     } else if (!relocatedTracks.isEmpty()) {
@@ -448,7 +448,7 @@ void LibraryScanner::slotFinishUnhashedScan() {
     const int numScannedDirs = m_scannerGlobal->numScannedDirectories();
     const int numVerifiedTracks = static_cast<int>(m_scannerGlobal->verifiedTracks().size());
     const int numNewTracks = committed
-            ? m_scannerGlobal->addedTracks().size() - numRelocatedTracks
+            ? static_cast<int>(m_scannerGlobal->addedTracks().size()) - numRelocatedTracks
             : 0;
 
     const QSet<QString> existingTracks = m_trackDao.getAllExistingTrackLocations();
