@@ -1,8 +1,7 @@
 #include <gtest/gtest.h>
 
-#include <limits>
-
 #include "analyzer/phraseboundary.h"
+#include "util/fpclassify.h"
 
 namespace {
 using mixxx::PhraseBoundary;
@@ -50,8 +49,8 @@ TEST(PhraseBoundaryTest, RejectsInvalidScoresAndThresholdsWithoutPartialResults)
     ASSERT_EQ(PhraseBoundary::decode(frames, 0.5f).size(), 1);
     EXPECT_TRUE(PhraseBoundary::decode(frames, 0).empty());
     EXPECT_TRUE(PhraseBoundary::decode(frames, 1).empty());
-    EXPECT_TRUE(PhraseBoundary::decode(frames, std::numeric_limits<float>::quiet_NaN()).empty());
-    frames.back()[9] = std::numeric_limits<float>::infinity();
+    EXPECT_TRUE(PhraseBoundary::decode(frames, util_float_nan()).empty());
+    frames.back()[9] = util_float_infinity();
     EXPECT_TRUE(PhraseBoundary::decode(frames, 0.4f).empty());
 }
 } // namespace

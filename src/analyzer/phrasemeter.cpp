@@ -11,6 +11,7 @@ namespace {
 constexpr int kFps = PhraseFeatures::kFramesPerSecond;
 
 std::optional<PhraseMeter> choose(std::span<const double> strengths, int offset) {
+    const auto count = static_cast<int>(strengths.size());
     double best = 0;
     double runnerUp = 0;
     std::optional<PhraseMeter> result;
@@ -19,7 +20,7 @@ std::optional<PhraseMeter> choose(std::span<const double> strengths, int offset)
             double strong = 0;
             double weak = 0;
             int downbeats = 0;
-            for (int i = 0; i < static_cast<int>(strengths.size()); ++i) {
+            for (int i = 0; i < count; ++i) {
                 if ((i + offset) % pulses == phase) {
                     strong += strengths[i];
                     ++downbeats;
@@ -27,7 +28,10 @@ std::optional<PhraseMeter> choose(std::span<const double> strengths, int offset)
                     weak += strengths[i];
                 }
             }
-            const double contrast = strong / downbeats - weak / (strengths.size() - downbeats);
+            if (downbeats == 0 || downbeats == count) {
+                continue;
+            }
+            const double contrast = strong / downbeats - weak / (count - downbeats);
             if (contrast > best) {
                 runnerUp = best;
                 best = contrast;

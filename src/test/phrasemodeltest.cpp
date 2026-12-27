@@ -4,10 +4,10 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
-#include <limits>
 #include <numbers>
 
 #include "analyzer/phrasemodel.h"
+#include "util/fpclassify.h"
 
 namespace {
 using mixxx::PhraseFeatures;
@@ -51,7 +51,7 @@ TEST(PhraseModelTest, InvalidOrCancelledAnalysisCannotYieldPartialPredictions) {
     EXPECT_TRUE(incomplete.finish().empty());
     PhraseFeatures broken(44100, 1);
     ASSERT_TRUE(broken.append(samples));
-    samples[1] = std::numeric_limits<float>::quiet_NaN();
+    samples[1] = util_float_nan();
     EXPECT_FALSE(broken.append(samples));
     EXPECT_TRUE(broken.finish().empty());
     PhraseFeatures cancelled(44100, 1);
@@ -64,7 +64,7 @@ TEST(PhraseModelTest, InvalidOrCancelledAnalysisCannotYieldPartialPredictions) {
     std::vector<PhraseFeatures::Frame> inputs(32);
     EXPECT_TRUE(missing.predict(inputs).empty());
     EXPECT_TRUE(PhraseModel::embedded().predict(inputs, &stop).empty());
-    inputs.back()[5] = std::numeric_limits<float>::infinity();
+    inputs.back()[5] = util_float_infinity();
     EXPECT_TRUE(PhraseModel::embedded().predict(inputs).empty());
 }
 

@@ -14,7 +14,7 @@ namespace {
 constexpr int kInputs = PhraseFeatures::kInputs;
 constexpr int kWidth = 32;
 constexpr int kLayers = 6;
-constexpr int kOutputs = PhraseModel::Output{}.size();
+constexpr int kOutputs = static_cast<int>(PhraseModel::Output{}.size());
 constexpr size_t kValues = 2 * kInputs + (3 * kInputs + 1) * kWidth +
         (kLayers - 1) * (3 * kWidth + 1) * kWidth + (kWidth + 1) * kOutputs;
 

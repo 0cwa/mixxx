@@ -1,8 +1,7 @@
 #include <gtest/gtest.h>
 
-#include <limits>
-
 #include "analyzer/phrasemeter.h"
+#include "util/fpclassify.h"
 
 namespace {
 using mixxx::PhraseMeter;
@@ -66,10 +65,10 @@ TEST(PhraseMeterTest, RejectsShortMissingOrBrokenGridAndCorruptScores) {
     p.grid.resize(99);
     p.grid[1] = p.grid[0];
     EXPECT_FALSE(PhraseMeter::estimate(p.frames, p.grid));
-    p.grid[1] = std::numeric_limits<double>::quiet_NaN();
+    p.grid[1] = util_double_nan();
     EXPECT_FALSE(PhraseMeter::estimate(p.frames, p.grid));
     p.grid[1] = 0.5;
-    p.frames[5][3] = std::numeric_limits<float>::infinity();
+    p.frames[5][3] = util_float_infinity();
     EXPECT_FALSE(PhraseMeter::estimate(p.frames, p.grid));
 }
 } // namespace
