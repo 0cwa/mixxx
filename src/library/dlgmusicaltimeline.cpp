@@ -685,11 +685,19 @@ void DlgMusicalTimeline::remove() {
             QMessageBox::Yes,
             QMessageBox::No,
             [this, expected, id] {
-                if (!m_original || m_original != m_track->getMusicalTimeline()) {
+                if (!m_editor) {
                     return;
                 }
-                finishEdit(m_editor->remove(expected, id),
-                        tr("The selected marker changed. Select it again."));
+                // The draft and its history are private to the GUI thread.
+                // Validate after the edit, before any signals or repaint can
+                // expose it, so a concurrent grid replacement wins.
+                auto previous = *m_editor;
+                const bool changed = m_editor->remove(expected, id);
+                if (!m_original || m_original != m_track->getMusicalTimeline()) {
+                    *m_editor = std::move(previous);
+                    return;
+                }
+                finishEdit(changed, tr("The selected marker changed. Select it again."));
             });
 }
 
