@@ -517,8 +517,7 @@ void DlgMusicalTimeline::showSuggestions(mixxx::TimelineReader::Result result) {
     };
     const QUuid scope(QStringLiteral("{6dbff52f-8909-4c8c-9c2e-9320f0d9788c}"));
     for (const auto& boundary : result.boundaries) {
-        const Frame frame(static_cast<double>(boundary.step) * identity.rate.value() /
-                mixxx::PhraseFeatures::kFramesPerSecond);
+        const Frame frame(boundary.seconds * identity.rate.value());
         const QByteArray key = identity.audioFingerprint + QByteArray::number(boundary.step);
         const auto id = QUuid::createUuidV5(scope, key);
         m_proposals.push_back({id,

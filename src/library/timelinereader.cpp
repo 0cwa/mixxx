@@ -26,10 +26,8 @@ void TimelineReader::start(QObject* context,
     const auto cancelled = std::make_shared<std::atomic_bool>(false);
     m_cancelled = cancelled;
     auto* watcher = new QFutureWatcher<Result>(context);
-    QObject::connect(watcher,
-            &QFutureWatcher<Result>::finished,
-            context,
-            [watcher, cancelled, finished = std::move(finished)] {
+    QObject::connect(watcher, &QFutureWatcher<Result>::finished,
+            context, [watcher, cancelled, finished = std::move(finished)] {
                 watcher->deleteLater();
                 if (!cancelled->load()) {
                     finished(watcher->result());
@@ -40,13 +38,13 @@ void TimelineReader::start(QObject* context,
         if (!cancelled->load()) {
             std::vector<PhraseModel::Output> scores;
             result.source = TimelineSource::read(path,
-                    request == Request::Waveform ? &result.peaks : nullptr,
-                    cancelled.get(),
+                    request == Request::Waveform ? &result.peaks : nullptr, cancelled.get(),
                     request == Request::Phrases ? &scores : nullptr);
             if (!scores.empty() && !cancelled->load()) {
+                std::vector<double> downbeats;
+                result.meter = PhraseMeter::estimate(scores, grid, &downbeats);
                 result.boundaries = PhraseBoundary::decode(
-                        scores, PhraseModel::embedded().threshold());
-                result.meter = PhraseMeter::estimate(scores, grid);
+                        scores, PhraseModel::embedded().threshold(), downbeats);
             }
         }
         return result;

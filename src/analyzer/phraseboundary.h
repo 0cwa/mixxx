@@ -15,11 +15,15 @@ struct PhraseBoundary final {
         Breakdown,
         Outro,
         Groove };
+    /// Model frame retained as the stable identity across grid corrections.
     int step;
     double confidence;
     std::optional<Role> role;
+    double seconds;
     static std::vector<PhraseBoundary> decode(
-            std::span<const PhraseModel::Output> frames, float threshold);
+            std::span<const PhraseModel::Output> frames,
+            float threshold,
+            std::span<const double> downbeats = {});
 };
 
 } // namespace mixxx
