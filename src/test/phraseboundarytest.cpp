@@ -150,6 +150,24 @@ TEST(PhraseBoundaryTest, PrefersLongerPhrasesOnExtendedRuns) {
     EXPECT_EQ(edges[1].step, 64 * 20);
 }
 
+TEST(PhraseBoundaryTest, SplitsAnUnlabelledGrooveOnSpectralAndSoftEdgeEvidence) {
+    Groove groove(32);
+    for (auto& frame : groove.frames) {
+        frame[9] = 0;
+        frame[0] = -6;
+    }
+    constexpr int kMiddle = 16 * 20;
+    groove.levels[kMiddle].contrast = 0.15f;
+    EXPECT_TRUE(groove.decode().empty());
+    groove.frames[kMiddle][0] = 1;
+    const auto edges = groove.decode();
+    ASSERT_EQ(edges.size(), 1);
+    EXPECT_EQ(edges.front().seconds, 32.0);
+    EXPECT_FALSE(edges.front().role);
+    groove.levels[kMiddle].contrast = 0;
+    EXPECT_TRUE(groove.decode().empty());
+}
+
 TEST(PhraseBoundaryTest, KeepsALateChangeWithoutInventingIntermediateCuts) {
     Groove groove(80);
     for (int i = 64 * 20; i < 80 * 20; ++i) {

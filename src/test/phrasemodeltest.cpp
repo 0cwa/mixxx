@@ -40,6 +40,7 @@ TEST(PhraseModelTest, StreamBoundariesAndChannelPolarityPreserveFeatures) {
     ASSERT_EQ(levels.size(), 40);
     EXPECT_NEAR(levels[12].full, levels[25].full, 0.01);
     EXPECT_GT(levels[12].subBass, levels[25].subBass + 2.0);
+    EXPECT_GT(levels[20].contrast, 0.5f);
     const auto b = split.finish();
     ASSERT_EQ(b.size(), a.size());
     EXPECT_GT(a[20][8], a[14][8] + 0.5f);

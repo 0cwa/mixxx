@@ -76,7 +76,10 @@ double evidence(std::span<const Output> frames,
     };
     // A missing vocal head is constant, so its contribution cancels.
     const double voice = std::abs(coverage(left, center) - coverage(center, right));
-    const double change = std::min(1.0, std::max({full, bass, voice}));
+    // A lasting change of instrumentation can leave both levels unchanged.
+    // A squared distance of 1/8 is about 20 degrees between unit spectra.
+    const double spectral = 8.0 * levels[center].contrast;
+    const double change = std::min(1.0, std::max({full, bass, voice, spectral}));
     const auto edge = std::max({frames[center - 1][0], frames[center][0], frames[center + 1][0]});
     const double soft = 1.0 / (1.0 + std::exp(-static_cast<double>(edge)));
     return 0.5 * soft + 0.5 * change;
@@ -279,7 +282,8 @@ std::vector<PhraseBoundary> PhraseBoundary::decode(
     if (levels.size() != frames.size() || downbeats.size() < 16 ||
             !std::all_of(levels.begin(), levels.end(), [](Levels level) {
                 return util_isfinite(static_cast<double>(level.full)) &&
-                        util_isfinite(static_cast<double>(level.subBass));
+                        util_isfinite(static_cast<double>(level.subBass)) &&
+                        util_isfinite(static_cast<double>(level.contrast));
             })) {
         return result;
     }
