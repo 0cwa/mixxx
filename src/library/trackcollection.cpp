@@ -616,7 +616,7 @@ TrackId TrackCollection::addTrack(
         bool unremove) {
     DEBUG_ASSERT_QOBJECT_THREAD_AFFINITY(this);
 
-    m_trackDao.addTracksPrepare();
+    m_trackDao.addTracksPrepare(/*importingFiles=*/false);
     const auto trackId = m_trackDao.addTracksAddTrack(pTrack, unremove);
     if (!m_trackDao.addTracksFinish(!trackId.isValid())) {
         return {};

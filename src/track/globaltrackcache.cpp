@@ -160,6 +160,19 @@ QSet<TrackId> GlobalTrackCacheLocker::getCachedTrackIds() const {
     return m_pInstance->getCachedTrackIds();
 }
 
+QHash<QString, TrackPointer> GlobalTrackCacheLocker::tracksByCanonicalLocation() const {
+    DEBUG_ASSERT(m_pInstance);
+    // Take the snapshot only after the current metadata load has finished.
+    while (m_pInstance->m_incompleteTrack) {
+        m_pInstance->m_isTrackCompleted.wait(&m_pInstance->m_mutex);
+    }
+    QHash<QString, TrackPointer> tracks;
+    for (const auto& [location, entry] : m_pInstance->m_tracksByCanonicalLocation) {
+        tracks.insert(location, m_pInstance->revive(entry));
+    }
+    return tracks;
+}
+
 GlobalTrackCacheResolver::GlobalTrackCacheResolver(
         mixxx::FileAccess fileAccess,
         bool temporary)

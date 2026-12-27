@@ -608,7 +608,7 @@ void TrackDAO::slotDatabaseTracksRelocated(const QList<RelocatedTrack>& relocate
     }
 }
 
-void TrackDAO::addTracksPrepare() {
+void TrackDAO::addTracksPrepare(bool importingFiles) {
     if (m_pQueryLibraryInsert || m_pQueryTrackLocationInsert ||
             m_pQueryLibrarySelect ||
             m_pTransaction) {
@@ -616,6 +616,11 @@ void TrackDAO::addTracksPrepare() {
                         << "old queries have been left open, rolling back.";
         // true == do a db rollback
         addTracksFinish(true);
+    }
+    if (importingFiles) {
+        // Eviction saves edits while holding the cache mutex. A scanner
+        // holding the SQLite writer must never wait for that mutex.
+        m_loadedTracks = GlobalTrackCacheLocker().tracksByCanonicalLocation();
     }
     // Start the transaction
     m_pTransaction = std::make_unique<SqlTransaction>(m_database);
@@ -626,12 +631,13 @@ void TrackDAO::addTracksPrepare() {
     m_pQueryLibraryUpdate = std::make_unique<QSqlQuery>(m_database);
     m_pQueryLibrarySelect = std::make_unique<QSqlQuery>(m_database);
 
-    m_pQueryTrackLocationInsert->prepare("INSERT INTO track_locations "
+    m_pQueryTrackLocationInsert->prepare(
+            "INSERT INTO track_locations "
             "("
             "location,directory,filename,filesize,fs_deleted,needs_verification"
             ") VALUES ("
             ":location,:directory,:filename,:filesize,:fs_deleted,:needs_verification"
-            ")");
+            ") ON CONFLICT(location) DO NOTHING");
 
     m_pQueryLibraryInsert->prepare(
             "INSERT INTO library "
@@ -744,7 +750,7 @@ void TrackDAO::addTracksPrepare() {
             "WHERE track_locations.location = :location");
 }
 
-bool TrackDAO::addTracksFinish(bool rollback, QList<TrackPointer>* pLoadedTracks) {
+bool TrackDAO::addTracksFinish(bool rollback) {
     const bool saved = !rollback && !m_addFailed && m_pTransaction &&
             *m_pTransaction && m_pTransaction->commit();
     m_addFailed = false;
@@ -755,6 +761,7 @@ bool TrackDAO::addTracksFinish(bool rollback, QList<TrackPointer>* pLoadedTracks
     // Never publish a provisional ID. SQLite may roll back a failed
     // statement itself, freeing the ID before this function runs.
     m_pTransaction.reset();
+    m_loadedTracks.clear();
     const auto added = std::exchange(m_addedTracks, {});
     const auto pending = std::exchange(m_pendingTracks, {});
     if (!saved) {
@@ -770,11 +777,8 @@ bool TrackDAO::addTracksFinish(bool rollback, QList<TrackPointer>* pLoadedTracks
         } else {
             track->initId(entry.id);
         }
-        if (pLoadedTracks) {
-            pLoadedTracks->append(track);
-        }
         QMutexLocker lock(&track->m_qMutex);
-        if (entry.revision == track->m_dirtyRevision) {
+        if (added.contains(entry.id) && entry.revision == track->m_dirtyRevision) {
             track->setDirtyAndUnlock(&lock, false);
         }
     }
@@ -796,13 +800,12 @@ bool insertTrackLocation(
     pTrackLocationInsert->bindValue(":filesize", fileInfo.sizeInBytes());
     pTrackLocationInsert->bindValue(":fs_deleted", 0);
     pTrackLocationInsert->bindValue(":needs_verification", 0);
-    if (pTrackLocationInsert->exec()) {
-        return true;
-    } else {
+    if (!pTrackLocationInsert->exec()) {
         LOG_FAILED_QUERY(*pTrackLocationInsert)
-                << "Skip inserting duplicate track location" << fileInfo.location();
+                << "Failed to insert track location" << fileInfo.location();
         return false;
     }
+    return true;
 }
 
 // Bind common values for insert/update
@@ -967,10 +970,11 @@ TrackId TrackDAO::addTracksAddTrack(
 
     TrackId trackId;
 
-    // Insert the track location into the corresponding table. This will fail
-    // silently if the location is already in the table because it has a UNIQUE
-    // constraint.
     if (!insertTrackLocation(m_pQueryTrackLocationInsert.get(), fileInfo)) {
+        m_addFailed = true;
+        return {};
+    }
+    if (m_pQueryTrackLocationInsert->numRowsAffected() == 0) {
         // A foreground load may have to wait for the scanner to commit
         // this path. Only an existing library row is a benign conflict.
         m_pQueryLibrarySelect->bindValue(":location", fileInfo.location());
@@ -985,9 +989,14 @@ TrackId TrackDAO::addTracksAddTrack(
             // A duplicate location in this batch has no committed ID yet.
             return trackId;
         }
-        pTrack->setDateAdded(mixxx::convertVariantToDateTime(
-                m_pQueryLibrarySelect->value(2)));
-        pTrack->initId(trackId);
+        const auto dateAdded = mixxx::convertVariantToDateTime(m_pQueryLibrarySelect->value(2));
+        if (source == ImportSource::Cached) {
+            // Also index the loaded track by ID once we release the writer.
+            m_pendingTracks.append({pTrack, trackId, dateAdded, {}, source});
+        } else {
+            pTrack->setDateAdded(dateAdded);
+            pTrack->initId(trackId);
+        }
         if (unremove && m_pQueryLibrarySelect->value(1).toBool()) {
             // Set mixxx_deleted back to 0
             m_pQueryLibraryUpdate->bindValue(":id", trackId.toVariant());
@@ -995,6 +1004,7 @@ TrackId TrackDAO::addTracksAddTrack(
                 LOG_FAILED_QUERY(*m_pQueryLibraryUpdate)
                         << "Failed to unremove existing track: "
                         << fileInfo.location();
+                m_addFailed = true;
                 return TrackId();
             }
         }
@@ -1007,6 +1017,7 @@ TrackId TrackDAO::addTracksAddTrack(
         // that track location from the same table. "It shouldn't
         // happen"... unless I screwed up - Albert :)
         VERIFY_OR_DEBUG_ASSERT(trackLocationId.isValid()) {
+            m_addFailed = true;
             return TrackId();
         }
 
@@ -1055,8 +1066,7 @@ TrackId TrackDAO::addTracksAddTrack(
 
 TrackPointer TrackDAO::addTracksAddFile(
         const QString& filePath,
-        bool unremove,
-        bool temporary) {
+        bool unremove) {
     const auto fileAccess = mixxx::FileAccess(mixxx::FileInfo(filePath));
     // Check that track is a supported extension.
     // TODO(uklotzde): The following check can be skipped if
@@ -1069,55 +1079,19 @@ TrackPointer TrackDAO::addTracksAddFile(
         return nullptr;
     }
 
-    // Scans and playlist imports need no global cache entry for a new
-    // file. The temporary resolver still returns an already loaded deck.
-    auto cacheResolver = GlobalTrackCacheResolver(fileAccess, temporary);
-    TrackPointer pTrack = cacheResolver.getTrack();
-    switch (cacheResolver.getLookupResult()) {
-    case GlobalTrackCacheLookupResult::Hit: {
-        VERIFY_OR_DEBUG_ASSERT(pTrack) {
-            kLogger.warning() << "addTracksAddFile:"
-                              << "pTrack is null"
-                              << fileAccess.info().location();
-            return nullptr;
-        }
-        const TrackId oldTrackId = pTrack->getId();
-        if (oldTrackId.isValid()) {
-            kLogger.debug() << "addTracksAddFile:"
-                            << "Track has already been added to the database"
-                            << oldTrackId;
-            DEBUG_ASSERT(pTrack->getDateAdded().isValid());
-            return pTrack;
-        }
-        // The track is cached, but not yet in the database
-        break;
+    auto pTrack = m_loadedTracks.value(fileAccess.info().canonicalLocation());
+    auto source = ImportSource::Cached;
+    if (!pTrack) {
+        pTrack = Track::newTemporary(fileAccess);
+        source = ImportSource::Temporary;
+    } else if (pTrack->getLocation() != fileAccess.info().location()) {
+        // Another path to the same physical file is already loaded.
+        kLogger.warning() << "Ignoring alias of loaded track" << filePath;
+        return {};
     }
-    case GlobalTrackCacheLookupResult::Miss:
-        // An (almost) empty track object
-        DEBUG_ASSERT(pTrack && !pTrack->getId().isValid());
-        // Continue and populate the (almost) empty track object
-        break;
-    case GlobalTrackCacheLookupResult::ConflictCanonicalLocation:
-        // Reject requests that would otherwise cause a caching conflict
-        // by accessing the same, physical file from multiple tracks concurrently.
-        DEBUG_ASSERT(!pTrack);
-        DEBUG_ASSERT(cacheResolver.getTrackRef().hasCanonicalLocation());
-        DEBUG_ASSERT(cacheResolver.getTrackRef().getCanonicalLocation() ==
-                fileAccess.info().canonicalLocation());
-        kLogger.warning()
-                << "Failed to add track"
-                << fileAccess.info().location()
-                << "because track"
-                << cacheResolver.getTrackRef().getLocation()
-                << "with id"
-                << cacheResolver.getTrackRef().getId()
-                << "referencing the same file at"
-                << cacheResolver.getTrackRef().getCanonicalLocation()
-                << "is already loaded.";
-        return {};
-    default:
-        DEBUG_ASSERT(!"unreachable");
-        return {};
+    if (pTrack->getId().isValid()) {
+        DEBUG_ASSERT(pTrack->getDateAdded().isValid());
+        return pTrack;
     }
     // Initially (re-)import the metadata for the newly created track
     // from the file.
@@ -1132,21 +1106,12 @@ TrackPointer TrackDAO::addTracksAddFile(
         // if parsing the metadata from file succeeded or failed.
     }
 
-    const bool cached = !temporary ||
-            cacheResolver.getLookupResult() == GlobalTrackCacheLookupResult::Hit;
-    const TrackId newTrackId = addTracksAddTrack(pTrack,
-            unremove,
-            cached ? ImportSource::Cached : ImportSource::Temporary);
+    const TrackId newTrackId = addTracksAddTrack(pTrack, unremove, source);
     if (!newTrackId.isValid()) {
         kLogger.warning() << "addTracksAddTrack:"
                           << "Failed to add track to database"
                           << pTrack->getLocation();
-        // GlobalTrackCache will be unlocked implicitly
         return {};
-    }
-    if (cached && !m_addedTracks.contains(newTrackId)) {
-        // This row already existed before the current transaction.
-        cacheResolver.initTrackIdAndUnlockCache(newTrackId);
     }
     return pTrack;
 }
@@ -2042,13 +2007,14 @@ int matchStringSuffix(const QString& str1, const QString& str2) {
 // existing metadata that you have in your DB (like cue points, etc.).
 // Returns false if canceled.
 bool TrackDAO::detectMovedTracks(
-        QList<RelocatedTrack> *pRelocatedTracks,
-        const QStringList& addedTracks,
-        volatile const bool* pCancel) const {
-    // This function should not start a transaction on it's own!
-    // When it's called from libraryscanner.cpp, there already is a transaction
-    // started!
-
+        QList<RelocatedTrack>* pRelocatedTracks,
+        QStringList addedTracks,
+        volatile const bool* pCancel) {
+    // Resolve moves inside the import transaction, before a deck can
+    // load a new row by path. Keep tracks already in use before the scan.
+    for (const auto& entry : std::as_const(m_pendingTracks)) {
+        addedTracks.removeAll(entry.track->getLocation());
+    }
     if (addedTracks.isEmpty()) {
         // We have no moved track.
         // We can only guarantee for new tracks that the user has not
@@ -2086,7 +2052,6 @@ bool TrackDAO::detectMovedTracks(
                     .arg(TRACK_ID, LOCATION_ID));
     if (!oldTrackQuery.exec()) {
         LOG_FAILED_QUERY(oldTrackQuery);
-        DEBUG_ASSERT(!"Failed query");
         return false;
     }
     QSqlRecord oldTrackQueryRecord = oldTrackQuery.record();
@@ -2117,8 +2082,7 @@ bool TrackDAO::detectMovedTracks(
         newTrackQuery.bindValue(":duration", duration);
         if (!newTrackQuery.exec()) {
             LOG_FAILED_QUERY(newTrackQuery);
-            DEBUG_ASSERT(!"Failed query");
-            continue;
+            return false;
         }
         const auto newTrackIdColumn = newTrackQuery.record().indexOf(TRACK_ID);
         const auto newTrackLocationIdColumn = newTrackQuery.record().indexOf(LOCATION_ID);
@@ -2197,10 +2161,7 @@ bool TrackDAO::detectMovedTracks(
             query.bindValue(":newid", relocatedTrack.deletedTrackId().toVariant());
             if (!query.exec()) {
                 LOG_FAILED_QUERY(query);
-                // Last chance to skip this entry, i.e. nothing has been
-                // deleted or updated yet!
-                DEBUG_ASSERT(!"Failed query");
-                continue;
+                return false;
             }
             if (query.numRowsAffected() != 1) {
                 continue;
@@ -2217,7 +2178,7 @@ bool TrackDAO::detectMovedTracks(
             query.bindValue(":oldid", relocatedTrack.updatedTrackRef().getId().toVariant());
             if (!query.exec()) {
                 LOG_FAILED_QUERY(query);
-                DEBUG_ASSERT(!"Failed query");
+                return false;
             }
         }
 
@@ -2228,10 +2189,11 @@ bool TrackDAO::detectMovedTracks(
             query.bindValue(":id", oldTrackLocationId.toVariant());
             if (!query.exec()) {
                 LOG_FAILED_QUERY(query);
-                DEBUG_ASSERT(!"Failed query");
+                return false;
             }
         }
 
+        m_addedTracks.remove(relocatedTrack.deletedTrackId());
         if (pRelocatedTracks) {
             pRelocatedTracks->append(std::move(relocatedTrack));
         }
@@ -2460,21 +2422,27 @@ TrackPointer TrackDAO::getOrAddTrack(
     }
 
     addTracksPrepare();
-    bool unremove = true;
-    const TrackPointer pAddedTrack = addTracksAddFile(
-            trackRef.getLocation(), unremove, /*temporary=*/false);
-    if (!addTracksFinish(!pAddedTrack)) {
+    const auto parsed = addTracksAddFile(trackRef.getLocation(), /*unremove=*/true);
+    const bool alreadyInLibrary = m_addedTracks.isEmpty();
+    if (!addTracksFinish(!parsed)) {
+        return {};
+    }
+    // A scanner may have committed a move while we waited to insert the
+    // location. Load the surviving row with its cues, grid and edits.
+    // A missing file has no canonical path, but still has a library ID.
+    const auto pAddedTrack = getTrackById(getTrackIdByLocation(parsed->getLocation()));
+    if (!pAddedTrack) {
         return {};
     }
     if (pAlreadyInLibrary) {
-        *pAlreadyInLibrary = false;
+        *pAlreadyInLibrary = alreadyInLibrary;
     }
     DEBUG_ASSERT(pAddedTrack->getDateAdded().isValid());
     DEBUG_ASSERT(!pTrack || pTrack == pAddedTrack);
 
     // If the track wasn't in the library already then it has not yet
     // been checked for cover art.
-    if (!pAddedTrack->getCoverInfo().hasImage()) {
+    if (!alreadyInLibrary && !pAddedTrack->getCoverInfo().hasImage()) {
         [[maybe_unused]] const auto future = guessTrackCoverInfoConcurrently(pAddedTrack);
         // Don't wait for the result and keep running in the background
     }

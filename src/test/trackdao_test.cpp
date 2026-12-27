@@ -93,14 +93,13 @@ TEST_F(TrackDAOTest, UnloadEditedTrackDuringBatchImport) {
     ASSERT_EQ(dao.addTracksAddFile(path, false), pTrack);
     pTrack->setTitle("edit before unload");
     pTrack.reset();
-    QList<TrackPointer> loaded;
-    ASSERT_TRUE(dao.addTracksFinish(false, &loaded));
-    ASSERT_EQ(loaded.size(), 1);
-    const auto id = loaded.front()->getId();
+    QSignalSpy added(&dao, &TrackDAO::tracksAdded);
+    ASSERT_TRUE(dao.addTracksFinish());
+    ASSERT_EQ(added.size(), 1);
+    const auto ids = qvariant_cast<QSet<TrackId>>(added.front().front());
+    ASSERT_EQ(ids.size(), 1);
+    const auto id = *ids.begin();
     ASSERT_TRUE(id.isValid());
-    EXPECT_TRUE(loaded.front()->isDirty());
-    // Cleanup has finished. The last reference may now save the edit.
-    loaded.clear();
     EXPECT_TRUE(GlobalTrackCacheLocker().isEmpty());
 
     // Another scan of the same path must recognize the committed row.
@@ -109,8 +108,8 @@ TEST_F(TrackDAOTest, UnloadEditedTrackDuringBatchImport) {
     ASSERT_TRUE(existing);
     EXPECT_EQ(existing->getId(), id);
     EXPECT_TRUE(existing->getDateAdded().isValid());
-    ASSERT_TRUE(dao.addTracksFinish(false, &loaded));
-    EXPECT_TRUE(loaded.isEmpty());
+    ASSERT_TRUE(dao.addTracksFinish());
+    EXPECT_EQ(added.size(), 1);
     QSqlQuery query(dbConnection());
     ASSERT_TRUE(query.exec("SELECT title FROM library"));
     ASSERT_TRUE(query.next());
@@ -136,8 +135,6 @@ TEST_F(TrackDAOTest, detectMovedTracks) {
     pOtherTrack->setDuration(135.7);
 
     TrackId oldId = internalCollection()->addTrack(pOldTrack, false);
-    TrackId newId = internalCollection()->addTrack(pNewTrack, false);
-    internalCollection()->addTrack(pOtherTrack, false);
 
     // Mark as missing
     QSqlQuery query(dbConnection());
@@ -145,10 +142,23 @@ TEST_F(TrackDAOTest, detectMovedTracks) {
     query.bindValue(":location", oldFile.location());
     query.exec();
 
+    // Both files arrive during the same scan. Only the surviving new
+    // track may be announced to consumers after move detection.
+    QSignalSpy added(&trackDAO, &TrackDAO::tracksAdded);
+    trackDAO.addTracksPrepare();
+    const auto newId = trackDAO.addTracksAddTrack(
+            pNewTrack, false, TrackDAO::ImportSource::Temporary);
+    const auto otherId = trackDAO.addTracksAddTrack(
+            pOtherTrack, false, TrackDAO::ImportSource::Temporary);
+    ASSERT_TRUE(newId.isValid() && otherId.isValid());
     QList<RelocatedTrack> relocatedTracks;
     QStringList addedTracks(newFile.location());
     bool cancel = false;
-    trackDAO.detectMovedTracks(&relocatedTracks, addedTracks, &cancel);
+    ASSERT_TRUE(trackDAO.detectMovedTracks(&relocatedTracks, addedTracks, &cancel));
+    EXPECT_TRUE(added.isEmpty());
+    ASSERT_TRUE(trackDAO.addTracksFinish());
+    ASSERT_EQ(added.size(), 1);
+    EXPECT_THAT(qvariant_cast<QSet<TrackId>>(added.front().front()), UnorderedElementsAre(otherId));
 
     QSet<TrackId> updatedTrackIds;
     QSet<TrackId> removedTrackIds;

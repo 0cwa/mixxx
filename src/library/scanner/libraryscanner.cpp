@@ -104,7 +104,6 @@ LibraryScanner::LibraryScanner(
           m_trackDao(m_cueDao, m_playlistDao, m_analysisDao, m_libraryHashDao, pConfig),
           m_stateSema(1), // only one transaction is possible at a time
           m_state(IDLE),
-          m_numRelocatedTracks(0),
           m_pProgressDlg(std::make_unique<LibraryScannerDlg>()),
           m_canceled(false),
           m_manualScan(true) {
@@ -230,7 +229,6 @@ void LibraryScanner::slotStartScan() {
             QRegularExpression(CoverArtUtils::supportedCoverArtExtensionsRegex(),
                     QRegularExpression::CaseInsensitiveOption);
     QStringList directoryBlacklist = ScannerUtil::getDirectoryBlacklist();
-    m_numRelocatedTracks = 0;
 
     m_scannerGlobal = ScannerGlobalPointer(
             new ScannerGlobal(trackLocations, directoryHashes, extensionFilter,
@@ -332,20 +330,10 @@ void LibraryScanner::slotFinishHashedScan() {
     pWatcher->taskDone();
 }
 
-// Quick hack: return number of relocated tracks
-void LibraryScanner::cleanUpScan(const QList<TrackPointer>& loadedTracks) {
-    // At the end of a scan, mark all tracks and directories that weren't
-    // "verified" as "deleted" (as long as the scan wasn't canceled half way
-    // through). This condition is important because our rescanning algorithm
-    // starts by marking all tracks and dirs as unverified, so a canceled scan
-    // might leave half of your library as unverified. Don't want to mark those
-    // tracks/dirs as deleted in that case) :)
-
-    // Start a transaction for all the library hashing (moved file
-    // detection) stuff.
-    QSqlDatabase dbConnection = mixxx::DbConnectionPooled(m_pDbConnectionPool);
-    ScopedTransaction transaction(dbConnection);
-
+bool LibraryScanner::cleanUpScan(QList<RelocatedTrack>* pRelocatedTracks) {
+    // Only a complete scan can mark unverified locations as missing.
+    // Keep this work in the import transaction so move detection never
+    // deletes a row that was visible to another connection.
     // verifiedTracks() now contains both:
     // - tracks emitted by ImportFilesTask for changed-hash directories, and
     // - tracks observed by RecursiveScanDirectoryTask in unchanged-hash
@@ -372,8 +360,7 @@ void LibraryScanner::cleanUpScan(const QList<TrackPointer>& loadedTracks) {
     if (!m_trackDao.verifyRemainingTracks(
             m_libraryRootDirs,
             m_scannerGlobal->shouldCancelPointer())) {
-        // canceled
-        return;
+        return false;
     }
 
     kLogger.debug() << "Marking unverified tracks as deleted";
@@ -385,30 +372,12 @@ void LibraryScanner::cleanUpScan(const QList<TrackPointer>& loadedTracks) {
     // Check to see if the "deleted" tracks showed up in another location,
     // and if so, do some magic to update all our tables.
     kLogger.debug() << "Detecting moved files";
-    {
-        QList<RelocatedTrack> relocatedTracks;
-        // An open deck may have edited the new row. Never discard it as
-        // a duplicate of a missing file with the same name and duration.
-        auto candidates = m_scannerGlobal->addedTracks();
-        for (const auto& track : loadedTracks) {
-            candidates.removeAll(track->getLocation());
-        }
-        if (!m_trackDao.detectMovedTracks(
-                    &relocatedTracks,
-                    candidates,
-                    m_scannerGlobal->shouldCancelPointer())) {
-            kLogger.info()
-                    << "Detecting moved files has been canceled or aborted";
-            return;
-        }
-        if (!relocatedTracks.isEmpty()) {
-            m_numRelocatedTracks = relocatedTracks.size();
-            kLogger.info()
-                    << "Found"
-                    << m_numRelocatedTracks
-                    << "moved track(s)";
-            emit tracksRelocated(relocatedTracks);
-        }
+    if (!m_trackDao.detectMovedTracks(
+                pRelocatedTracks,
+                m_scannerGlobal->addedTracks(),
+                m_scannerGlobal->shouldCancelPointer())) {
+        kLogger.info() << "Detecting moved files has been canceled or aborted";
+        return false;
     }
 
     // Remove the hashes for any directories that have been marked as
@@ -417,8 +386,10 @@ void LibraryScanner::cleanUpScan(const QList<TrackPointer>& loadedTracks) {
     // A.
     m_libraryHashDao.removeDeletedDirectoryHashes();
 
-    transaction.commit();
+    return true;
+}
 
+void LibraryScanner::detectCoverArt() {
     kLogger.debug() << "Detecting cover art for unscanned files";
     QSet<TrackId> coverArtTracksChanged;
     m_trackDao.detectCoverArtForTracksWithoutCover(
@@ -446,21 +417,21 @@ void LibraryScanner::slotFinishUnhashedScan() {
         kLogger.debug() << "Recursive scanning interrupted by the user";
     }
 
-    // Finish adding the tracks -- rollback the transaction if the scan did not
-    // finish cleanly and the user did not cancel the transaction.
-    // Delay eviction of loaded tracks until cleanup has released its
-    // write transaction. An edit made after the INSERT needs its own save.
-    QList<TrackPointer> loadedTracks;
-    const bool committed = m_trackDao.addTracksFinish(
-            !m_scannerGlobal->shouldCancel() && !bScanFinishedCleanly, &loadedTracks);
-
+    // A canceled directory walk may keep the tracks parsed so far.
+    // Once cleanup starts its changes and the new rows must commit together.
+    QList<RelocatedTrack> relocatedTracks;
+    const bool ok = m_scannerGlobal->shouldCancel() ||
+            (bScanFinishedCleanly && !m_trackDao.m_addFailed && cleanUpScan(&relocatedTracks));
+    const bool committed = m_trackDao.addTracksFinish(!ok);
+    const int numRelocatedTracks = committed ? relocatedTracks.size() : 0;
     if (!committed) {
         kLogger.warning() << "Library scan rolled back the import batch";
-    } else if (!m_scannerGlobal->shouldCancel() && bScanFinishedCleanly) {
-        cleanUpScan(loadedTracks);
+    } else if (!relocatedTracks.isEmpty()) {
+        emit tracksRelocated(relocatedTracks);
     }
 
     if (committed && !m_scannerGlobal->shouldCancel() && bScanFinishedCleanly) {
+        detectCoverArt();
         const auto dbConnection = mixxx::DbConnectionPooled(m_pDbConnectionPool);
         updateQueryPlannerStatisticsForDatabase(dbConnection);
         kLogger.debug() << "Scan finished cleanly";
@@ -483,7 +454,7 @@ void LibraryScanner::slotFinishUnhashedScan() {
     const int numScannedDirs = m_scannerGlobal->numScannedDirectories();
     const int numVerifiedTracks = static_cast<int>(m_scannerGlobal->verifiedTracks().size());
     const int numNewTracks = committed
-            ? m_scannerGlobal->addedTracks().size() - m_numRelocatedTracks
+            ? m_scannerGlobal->addedTracks().size() - numRelocatedTracks
             : 0;
 
     const QSet<QString> existingTracks = m_trackDao.getAllExistingTrackLocations();
@@ -509,7 +480,7 @@ void LibraryScanner::slotFinishUnhashedScan() {
     qInfo(" %d scanned directories", numScannedDirs);
     qInfo(" %d tracks verified from changed/added directories", numVerifiedTracks);
     qInfo(" %d new tracks", numNewTracks);
-    qInfo(" %d moved tracks", m_numRelocatedTracks);
+    qInfo(" %d moved tracks", numRelocatedTracks);
     qInfo(" %d new missing tracks", numNewMissingTracks);
     qInfo(" %d missing tracks total", numMissingTracks);
     qInfo(" %d rediscovered tracks", numRediscoveredTracks);
@@ -519,7 +490,7 @@ void LibraryScanner::slotFinishUnhashedScan() {
     LibraryScanResultSummary result;
     result.durationString = durationString;
     result.numNewTracks = numNewTracks;
-    result.numMovedTracks = m_numRelocatedTracks;
+    result.numMovedTracks = numRelocatedTracks;
     result.numNewMissingTracks = numNewMissingTracks;
     result.numMissingTracks = numMissingTracks;
     result.numRediscoveredTracks = numRediscoveredTracks;
@@ -632,6 +603,11 @@ void LibraryScanner::queueTask(ScannerTask* pTask) {
 void LibraryScanner::slotDirectoryHashedAndScanned(const QString& directoryPath,
                                                bool newDirectory, mixxx::cache_key_t hash) {
     ScopedTimer timer(QStringLiteral("LibraryScanner::slotDirectoryHashedAndScanned"));
+    // SQLite may already have rolled back the import. Writing the new
+    // hash outside the transaction would make a retry skip this folder.
+    if (m_trackDao.m_addFailed) {
+        return;
+    }
     // kLogger.debug() << "sloDirectoryHashedAndScanned" << directoryPath
     //           << newDirectory << hash;
     // Don't write dir hashes after the scan has been canceled!
@@ -694,7 +670,7 @@ void LibraryScanner::slotTrackExists(const QString& trackPath) {
 // triggered by ScannerTask::addNewTrack / in ImportFilesTask::run()
 void LibraryScanner::slotAddNewTrack(const QString& trackPath) {
     // kLogger.debug() << "slotAddNewTrack" << trackPath;
-    if (!m_scannerGlobal || m_scannerGlobal->shouldCancel()) {
+    if (!m_scannerGlobal || m_scannerGlobal->shouldCancel() || m_trackDao.m_addFailed) {
         // Fix/workaround for Cancel not cancelling the entire scan process
         // https://github.com/mixxxdj/mixxx/issues/14940
         // Pretty quickly after starting the scan, many ImportFilesTask queue

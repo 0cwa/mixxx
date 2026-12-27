@@ -100,7 +100,8 @@ class LibraryScanner : public QThread {
     // CANCELING -> IDLE
     bool changeScannerState(LibraryScanner::ScannerState newState);
 
-    void cleanUpScan(const QList<TrackPointer>& loadedTracks);
+    bool cleanUpScan(QList<RelocatedTrack>* pRelocatedTracks);
+    void detectCoverArt();
 
     mixxx::DbConnectionPoolPtr m_pDbConnectionPool;
 
@@ -126,7 +127,6 @@ class LibraryScanner : public QThread {
     volatile ScannerState m_state;
 
     QSet<QString> m_previouslyMissingTracks;
-    int m_numRelocatedTracks;
 
     QList<mixxx::FileInfo> m_libraryRootDirs;
     std::unique_ptr<LibraryScannerDlg> m_pProgressDlg;

@@ -3,6 +3,7 @@
 #include <gtest/gtest_prod.h>
 
 #include <QDateTime>
+#include <QHash>
 #include <QList>
 #include <QObject>
 #include <QSet>
@@ -79,8 +80,8 @@ class TrackDAO : public QObject, public virtual DAO, public virtual GlobalTrackC
     // Only used by friend class LibraryScanner, but public for testing!
     bool detectMovedTracks(
             QList<RelocatedTrack>* pRelocatedTracks,
-            const QStringList& addedTracks,
-            volatile const bool* pCancel) const;
+            QStringList addedTracks,
+            volatile const bool* pCancel);
 
     // Only used by friend class TrackCollection, but public for testing!
     bool saveTrack(Track* pTrack, mixxx::TimelineEditor* pEditor = nullptr) const;
@@ -151,6 +152,7 @@ class TrackDAO : public QObject, public virtual DAO, public virtual GlobalTrackC
     FRIEND_TEST(TrackDAOTest, markTrackLocationsAsVerifiedRecoversPresentFilesOnly);
     FRIEND_TEST(TrackDAOTest, BatchImportAcknowledgesOnlyCommittedTrackRevisions);
     FRIEND_TEST(TrackDAOTest, UnloadEditedTrackDuringBatchImport);
+    FRIEND_TEST(TrackDAOTest, detectMovedTracks);
 
     QString findLastTimeAddedToHistory(TrackId trackId) const;
 
@@ -172,7 +174,7 @@ class TrackDAO : public QObject, public virtual DAO, public virtual GlobalTrackC
             const TrackRef& trackRef,
             bool* pAlreadyInLibrary = nullptr);
 
-    void addTracksPrepare();
+    void addTracksPrepare(bool importingFiles = true);
     enum class ImportSource { Provided,
         Cached,
         Temporary };
@@ -182,10 +184,8 @@ class TrackDAO : public QObject, public virtual DAO, public virtual GlobalTrackC
             ImportSource source = ImportSource::Provided);
     TrackPointer addTracksAddFile(
             const QString& filePath,
-            bool unremove,
-            bool temporary = true);
-    bool addTracksFinish(bool rollback = false,
-            QList<TrackPointer>* pLoadedTracks = nullptr);
+            bool unremove);
+    bool addTracksFinish(bool rollback = false);
 
     bool updateTrack(const Track& track, CueDAO::PendingSaves* pPending) const;
 
@@ -234,6 +234,7 @@ class TrackDAO : public QObject, public virtual DAO, public virtual GlobalTrackC
     std::unique_ptr<SqlTransaction> m_pTransaction;
 
     QSet<TrackId> m_addedTracks;
+    QHash<QString, TrackPointer> m_loadedTracks;
     // Keep only tracks that have a life outside the import batch.
     // The scanner can release each temporary track as soon as it is parsed.
     struct PendingTrack {

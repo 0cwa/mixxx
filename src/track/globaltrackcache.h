@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QHash>
 #include <QMutex>
 #include <QWaitCondition>
 #include <map>
@@ -114,6 +115,7 @@ public:
     TrackPointer lookupTrackByRef(
             const TrackRef& trackRef) const;
     QSet<TrackId> getCachedTrackIds() const;
+    QHash<QString, TrackPointer> tracksByCanonicalLocation() const;
 
   private:
     void lockCache();
