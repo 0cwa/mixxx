@@ -25,8 +25,9 @@ float level(float value) {
 }
 } // namespace
 
-PhraseFeatures::PhraseFeatures(int rate, int channels)
-        : m_rate(rate),
+PhraseFeatures::PhraseFeatures(int rate, int channels, Layout layout)
+        : m_layout(layout),
+          m_rate(rate),
           m_channels(channels) {
     if (rate < 8000 || rate > 192000 || channels < 1 || channels > 8) {
         return;
@@ -64,12 +65,12 @@ bool PhraseFeatures::append(std::span<const float> samples) {
     }
     m_pending.insert(m_pending.end(), samples.begin(), samples.end());
     while (static_cast<size_t>((m_offset + m_size) * m_channels) <= m_pending.size()) {
-        if (m_frames.size() >= kMaxFrames) {
+        if (m_spectra.size() >= kMaxFrames) {
             m_fft.reset();
             return false;
         }
         analyze(m_pending.data() + m_offset * m_channels);
-        const auto n = static_cast<int64_t>(m_frames.size());
+        const auto n = static_cast<int64_t>(m_spectra.size());
         m_offset += static_cast<int>(n * m_rate / kFramesPerSecond -
                 (n - 1) * m_rate / kFramesPerSecond);
     }
@@ -94,6 +95,7 @@ void PhraseFeatures::analyze(const float* samples) {
             spectrum[band] += channel[band];
         }
     }
+    auto* context = m_layout == Layout::Context ? &m_context.emplace_back() : nullptr;
     Frame f{};
     float subBass = 0;
     for (int band = 0; band < kBands; ++band) {
@@ -102,20 +104,27 @@ void PhraseFeatures::analyze(const float* samples) {
         if (band < 5) {
             subBass += power;
         }
+        if (context) {
+            (*context)[band] = 0.5f * std::log(std::max(power, 1.0e-10f));
+        }
         f[0] += power;
         f[1 + (band >= 8) + (band >= 20)] += power;
         spectrum[band] = std::sqrt(std::sqrt(power));
     }
     m_levels.push_back({0.5f * std::log(std::max(f[0], 1.0e-10f)),
             0.5f * std::log(std::max(subBass, 1.0e-10f))});
-    for (int j = 0; j < 4; ++j) {
-        f[j] = 0.5f * level(f[j] + 1.0e-10f);
-    }
     const auto norm = std::sqrt(dot(spectrum, spectrum));
     if (norm > 0.001f) {
         for (auto& x : spectrum) {
             x /= norm;
         }
+    }
+    if (context) {
+        m_spectra.push_back(spectrum);
+        return;
+    }
+    for (int j = 0; j < 4; ++j) {
+        f[j] = 0.5f * level(f[j] + 1.0e-10f);
     }
     if (!m_frames.empty()) {
         f[4] = f[0] - m_frames.back()[0];
@@ -220,4 +229,61 @@ std::vector<PhraseFeatures::Frame> PhraseFeatures::finish(
     }
     return std::move(m_frames);
 }
+std::vector<PhraseFeatures::ContextFrame> PhraseFeatures::finishContext(
+        const std::atomic_bool* cancel, std::vector<Levels>* pLevels) {
+    if (pLevels) {
+        pLevels->clear();
+    }
+    if (!m_fft || m_context.size() < 2) {
+        return {};
+    }
+    m_fft.reset();
+    const int count = static_cast<int>(m_context.size());
+    std::vector<float> levels;
+    levels.reserve(count);
+    for (const auto& frame : m_levels) {
+        levels.push_back(frame.full);
+    }
+    const auto loud = levels.begin() + count * 9 / 10;
+    std::nth_element(levels.begin(), loud, levels.end());
+    for (int i = 0; i < count; ++i) {
+        auto& frame = m_context[i];
+        for (int band = 0; band < kBands; ++band) {
+            frame[band] -= *loud;
+        }
+        // Unavailable history has distance one. The final two inputs
+        // retain overall dynamics independent of the normalized shape.
+        std::fill(frame.begin() + kBands, frame.end() - 2, 1.0f);
+        frame[94] = m_levels[i].full - *loud;
+        frame[95] = m_levels[i].subBass - *loud;
+    }
+
+    // Near lags reach 16 seconds in 0.5 s steps, far lags reach 60 seconds
+    // in 2 s steps. Store only a rolling window, never a square matrix.
+    int column = kBands;
+    for (const auto& [width, steps] : {std::pair{5, 32}, std::pair{20, 30}}) {
+        for (int n = 1; n <= steps; ++n, ++column) {
+            if (cancel && cancel->load()) {
+                return {};
+            }
+            const int lag = n * width;
+            std::array<float, 20> window{};
+            double sum = 0;
+            for (int i = lag; i < count; ++i) {
+                auto& distance = window[i % width];
+                sum -= distance;
+                distance = std::max(0.0f, 1 - dot(m_spectra[i], m_spectra[i - lag]));
+                sum += distance;
+                if (i >= lag + width - 1) {
+                    m_context[i][column] = static_cast<float>(sum / width);
+                }
+            }
+        }
+    }
+    if (pLevels) {
+        *pLevels = std::move(m_levels);
+    }
+    return std::move(m_context);
+}
+
 } // namespace mixxx

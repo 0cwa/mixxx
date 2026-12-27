@@ -3344,14 +3344,57 @@ endif() # BUILD_TESTING
 # calls that are not present at the moment. Further information can be found
 # at: https://doc.qt.io/qt5/resources.html#using-resources-in-a-library
 option(EMBED_PHRASE_MODEL "Bundle the offline phrase analysis model" ON)
+set(
+  PHRASE_MODEL_FILE
+  ""
+  CACHE FILEPATH
+  "Optional local MXPHR002 model in place of the bundled detector"
+)
 if(EMBED_PHRASE_MODEL)
-  target_sources(mixxx PRIVATE res/phrase.qrc)
+  set(phrase_targets mixxx)
   if(BUILD_TESTING)
-    target_sources(mixxx-test PRIVATE res/phrase.qrc)
+    list(APPEND phrase_targets mixxx-test)
     set_source_files_properties(
       src/test/phrasemodeltest.cpp
       PROPERTIES COMPILE_DEFINITIONS EMBED_PHRASE_MODEL
     )
+  endif()
+  if(PHRASE_MODEL_FILE)
+    file(SIZE "${PHRASE_MODEL_FILE}" phrase_bytes)
+    file(READ "${PHRASE_MODEL_FILE}" phrase_magic LIMIT 8 HEX)
+    if(
+      NOT phrase_bytes EQUAL 1230008
+      OR NOT phrase_magic STREQUAL "4d58504852303032"
+    )
+      message(FATAL_ERROR "PHRASE_MODEL_FILE must be a complete MXPHR002 file")
+    endif()
+    set_property(
+      DIRECTORY
+      APPEND
+      PROPERTY CMAKE_CONFIGURE_DEPENDS "${PHRASE_MODEL_FILE}"
+    )
+    file(SHA256 "${PHRASE_MODEL_FILE}" phrase_digest)
+    set_source_files_properties(
+      src/analyzer/phrasesource.cpp
+      PROPERTIES
+        COMPILE_DEFINITIONS "MIXXX_PHRASE_MODEL_SHA256=\"${phrase_digest}\""
+    )
+    set_source_files_properties(
+      "${PHRASE_MODEL_FILE}"
+      PROPERTIES QT_RESOURCE_ALIAS phrase-v2.bin
+    )
+    foreach(target IN LISTS phrase_targets)
+      qt_add_resources(
+        ${target}
+        "${target}_phrase_model"
+        PREFIX "/models"
+        FILES "${PHRASE_MODEL_FILE}"
+      )
+    endforeach()
+  else()
+    foreach(target IN LISTS phrase_targets)
+      target_sources(${target} PRIVATE res/phrase.qrc)
+    endforeach()
   endif()
 endif()
 target_sources(mixxx PRIVATE res/mixxx.qrc)

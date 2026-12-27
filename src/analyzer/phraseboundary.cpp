@@ -67,7 +67,16 @@ double evidence(std::span<const Output> frames,
     // About 6 dB full-band or 12 dB below 83 Hz is a substantial change.
     const double full = std::abs(a.full - b.full) / std::log(2.0);
     const double bass = std::abs(a.subBass - b.subBass) / std::log(4.0);
-    const double change = std::min(1.0, std::max(full, bass));
+    const auto coverage = [&](int start, int end) {
+        double active = 0;
+        for (int i = start; i < end; ++i) {
+            active += 1.0 / (1.0 + std::exp(-static_cast<double>(frames[i][10])));
+        }
+        return active / (end - start);
+    };
+    // A missing vocal head is constant, so its contribution cancels.
+    const double voice = std::abs(coverage(left, center) - coverage(center, right));
+    const double change = std::min(1.0, std::max({full, bass, voice}));
     const auto edge = std::max({frames[center - 1][0], frames[center][0], frames[center + 1][0]});
     const double soft = 1.0 / (1.0 + std::exp(-static_cast<double>(edge)));
     return 0.5 * soft + 0.5 * change;
@@ -164,7 +173,8 @@ std::vector<PhraseBoundary> PhraseBoundary::decode(
         std::span<const PhraseModel::Output> frames,
         float threshold,
         std::span<const double> downbeats,
-        std::span<const Levels> levels) {
+        std::span<const Levels> levels,
+        PhraseModel::Layout layout) {
     if (frames.size() < 2 * kMargin + 1 || frames.size() > 2 * 60 * 60 * kFps ||
             !util_isfinite(static_cast<double>(threshold)) || threshold <= 0 || threshold >= 1) {
         return {};
@@ -179,7 +189,11 @@ std::vector<PhraseBoundary> PhraseBoundary::decode(
             return {};
         }
         const auto sigmoid = [](double x) { return 1.0 / (1.0 + std::exp(-x)); };
-        scores.push_back(std::sqrt(sigmoid(frame[0]) * sigmoid(frame[1])));
+        // MXPHR002 is calibrated on the soft head. Its hard head
+        // distinguishes major changes from subdivisions of the same role.
+        scores.push_back(layout == PhraseModel::Layout::Context
+                        ? sigmoid(frame[0])
+                        : std::sqrt(sigmoid(frame[0]) * sigmoid(frame[1])));
     }
     std::vector<int> peaks;
     for (int i = 1; i < count - 1; ++i) {

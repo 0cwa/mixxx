@@ -64,7 +64,7 @@ TimelineSource TimelineSource::read(const QString& path,
                 total > static_cast<SINT>(result.m_rate.value()) * 2 * 60 * 60) {
             return {};
         }
-        analysis.emplace(result.m_rate.value(), channels);
+        analysis.emplace(result.m_rate.value(), channels, PhraseModel::embedded().layout());
     }
     const auto binCount = static_cast<size_t>(std::min<SINT>(total, 16384));
     std::vector<float> peaks(pPeaks ? binCount : 0);
@@ -106,8 +106,13 @@ TimelineSource TimelineSource::read(const QString& path,
     }
     Analysis output;
     if (analysis) {
-        output.scores = PhraseModel::embedded().predict(
-                analysis->finish(pCancel, &output.levels), pCancel);
+        const auto& model = PhraseModel::embedded();
+        if (model.layout() == PhraseModel::Layout::Context) {
+            output.scores = model.predict(
+                    analysis->finishContext(pCancel, &output.levels), pCancel);
+        } else {
+            output.scores = model.predict(analysis->finish(pCancel, &output.levels), pCancel);
+        }
         if (output.scores.empty()) {
             return {};
         }
