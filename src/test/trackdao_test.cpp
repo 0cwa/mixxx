@@ -283,7 +283,7 @@ TEST_F(TrackDAOTest, markTrackLocationsAsVerifiedRecoversPresentFilesOnly) {
     // The recursive scanner only feeds locations whose file is currently
     // present in the directory into markTrackLocationsAsVerified. Simulate
     // that for a delete-then-rescan: only `presentFile` is in the list.
-    trackDAO.markTrackLocationsAsVerified(QStringList{presentFile.location()});
+    ASSERT_TRUE(trackDAO.markTrackLocationsAsVerified(QStringList{presentFile.location()}));
 
     QSqlQuery readQuery(dbConnection());
     readQuery.prepare(

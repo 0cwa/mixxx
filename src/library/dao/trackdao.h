@@ -206,10 +206,9 @@ class TrackDAO : public QObject, public virtual DAO, public virtual GlobalTrackC
             const QList<TrackId>& trackIds);
 
     // Scanning related calls.
-    void markTrackLocationsAsVerified(const QStringList& locations) const;
-    void cleanupTrackLocationsDirectory() const;
-    void invalidateTrackLocationsInLibrary() const;
-    void markUnverifiedTracksAsDeleted();
+    bool markTrackLocationsAsVerified(const QStringList& locations) const;
+    bool cleanupTrackLocationsDirectory() const;
+    bool invalidateTrackLocationsInLibrary() const;
 
     bool verifyRemainingTracks(
             const QList<mixxx::FileInfo>& libraryRootDirs,

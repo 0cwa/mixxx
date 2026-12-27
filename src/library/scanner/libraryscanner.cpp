@@ -238,21 +238,15 @@ void LibraryScanner::slotStartScan() {
 
     emit scanStarted();
 
-    // First, we're going to mark all the directories that we've previously
-    // hashed as needing verification. As we search through the directory tree
-    // when we rescan, we'll mark any directory that does still exist as
-    // verified.
-    m_libraryHashDao.invalidateAllDirectories();
-
-    // Make sure that `directory` in in track_locations table is indeed a
-    // directory path. This works around / removes residues of a bug where tracks
-    // are falsely marked missing because `directory` == `location`.
-    m_trackDao.cleanupTrackLocationsDirectory();
-
-    // Mark all the tracks in the library as needing verification of their
-    // existence. (ie. we want to check they're still on your hard drive where
-    // we think they are)
-    m_trackDao.invalidateTrackLocationsInLibrary();
+    // Only a successful walk can decide which locations are missing.
+    // Leave the SQLite writer available while the scanner walks the tree.
+    if (!m_libraryHashDao.invalidateAllDirectories() ||
+            !m_trackDao.cleanupTrackLocationsDirectory() ||
+            !m_trackDao.invalidateTrackLocationsInLibrary()) {
+        m_trackDao.m_addFailed = true;
+        slotFinishUnhashedScan();
+        return;
+    }
 
     kLogger.debug() << "Recursively scanning library.";
 
@@ -343,13 +337,15 @@ bool LibraryScanner::cleanUpScan(QList<RelocatedTrack>* pRelocatedTracks) {
     // before the saved directory hash was last updated stays fs_deleted=1
     // (its location is not in the present-files list).
     kLogger.debug() << "Marking verified track locations as present";
-    m_trackDao.markTrackLocationsAsVerified(m_scannerGlobal->verifiedTracks());
+    if (!m_trackDao.markTrackLocationsAsVerified(m_scannerGlobal->verifiedTracks())) {
+        return false;
+    }
 
     kLogger.debug() << "Marking unchanged directories as verified";
-    m_libraryHashDao.updateDirectoryStatuses(
-            m_scannerGlobal->verifiedDirectories(),
-            false,
-            true);
+    if (!m_libraryHashDao.updateDirectoryStatuses(
+                m_scannerGlobal->verifiedDirectories(), false, true)) {
+        return false;
+    }
 
     // After verifying tracks and directories via recursive scanning of the
     // library directories the only unverified tracks will be files that are
@@ -363,11 +359,11 @@ bool LibraryScanner::cleanUpScan(QList<RelocatedTrack>* pRelocatedTracks) {
         return false;
     }
 
-    kLogger.debug() << "Marking unverified tracks as deleted";
-    m_trackDao.markUnverifiedTracksAsDeleted();
-
+    // verifyRemainingTracks has resolved every remaining location.
     kLogger.debug() << "Marking unverified directories as deleted";
-    m_libraryHashDao.markUnverifiedDirectoriesAsDeleted();
+    if (!m_libraryHashDao.markUnverifiedDirectoriesAsDeleted()) {
+        return false;
+    }
 
     // Check to see if the "deleted" tracks showed up in another location,
     // and if so, do some magic to update all our tables.
@@ -384,9 +380,7 @@ bool LibraryScanner::cleanUpScan(QList<RelocatedTrack>* pRelocatedTracks) {
     // deleted to clean up. We need to do this otherwise we can skip over
     // songs if you move a set of songs from directory A to B, then back to
     // A.
-    m_libraryHashDao.removeDeletedDirectoryHashes();
-
-    return true;
+    return m_libraryHashDao.removeDeletedDirectoryHashes();
 }
 
 void LibraryScanner::detectCoverArt() {
@@ -605,7 +599,7 @@ void LibraryScanner::slotDirectoryHashedAndScanned(const QString& directoryPath,
     ScopedTimer timer(QStringLiteral("LibraryScanner::slotDirectoryHashedAndScanned"));
     // SQLite may already have rolled back the import. Writing the new
     // hash outside the transaction would make a retry skip this folder.
-    if (m_trackDao.m_addFailed) {
+    if (!m_scannerGlobal || m_trackDao.m_addFailed) {
         return;
     }
     // kLogger.debug() << "sloDirectoryHashedAndScanned" << directoryPath
@@ -618,25 +612,20 @@ void LibraryScanner::slotDirectoryHashedAndScanned(const QString& directoryPath,
     // (see slotAddNewTrack) and prevent the directoryHashedAndScanned() signal
     // from undoing this (what we'd do in this slot by saving a valid hash).
 
-    if (!m_scannerGlobal || m_scannerGlobal->shouldCancel()) {
+    if (m_scannerGlobal->shouldCancel()) {
         kLogger.warning() << "--> should cancel --> clear hash for" << directoryPath;
         // Clearing the hash is not strictly required but let's keep it as
         // safety net in case signals get mixed up?
-        m_libraryHashDao.clearDirectoryHash(directoryPath);
+        m_trackDao.m_addFailed = !m_libraryHashDao.clearDirectoryHash(directoryPath);
         return;
     }
 
     // For statistics tracking -- if we hashed a directory then we scanned it
     // (it was changed or new).
-    if (m_scannerGlobal) {
-        m_scannerGlobal->directoryScanned();
-    }
-
-    if (newDirectory) {
-        m_libraryHashDao.saveDirectoryHash(directoryPath, hash);
-    } else {
-        m_libraryHashDao.updateDirectoryHash(directoryPath, hash, 0);
-    }
+    m_scannerGlobal->directoryScanned();
+    m_trackDao.m_addFailed = !(newDirectory
+                    ? m_libraryHashDao.saveDirectoryHash(directoryPath, hash)
+                    : m_libraryHashDao.updateDirectoryHash(directoryPath, hash, 0));
     emit progressHashing(directoryPath);
 }
 

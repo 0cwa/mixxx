@@ -26,6 +26,7 @@ struct LibraryScanResultSummary;
 
 class LibraryScanner : public QThread {
     FRIEND_TEST(LibraryScannerTest, ScannerRoundtrip);
+    FRIEND_TEST(LibraryScannerTest, DirectoryRollbackKeepsVerifiedTrackPresent);
     Q_OBJECT
   public:
     LibraryScanner(

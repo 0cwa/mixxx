@@ -1913,7 +1913,7 @@ bool TrackDAO::updateTrack(const Track& track, CueDAO::PendingSaves* pPending) c
 // directory path. This works around / removes residues of a bug where tracks
 // are falsely marked missing because `directory` == `location`.
 // See https://github.com/mixxxdj/mixxx/issues/14513
-void TrackDAO::cleanupTrackLocationsDirectory() const {
+bool TrackDAO::cleanupTrackLocationsDirectory() const {
     kLogger.debug() << "cleanupTrackLocationsDirectory"
                     << QThread::currentThread() << m_database.connectionName();
     QSqlQuery query(m_database);
@@ -1928,14 +1928,15 @@ void TrackDAO::cleanupTrackLocationsDirectory() const {
     if (!query.exec()) {
         LOG_FAILED_QUERY(query)
                 << "Couldn't clean up track directories.";
-        DEBUG_ASSERT(!"Failed query");
+        return false;
     }
+    return true;
 }
 
 // Mark all the tracks in the library as invalid.
 // That means we'll need to later check that those tracks actually
 // (still) exist as part of the library scanning procedure.
-void TrackDAO::invalidateTrackLocationsInLibrary() const {
+bool TrackDAO::invalidateTrackLocationsInLibrary() const {
     // kLogger.debug()<< "invalidateTrackLocations" <<
     // QThread::currentThread() << m_database.connectionName();
     QSqlQuery query(m_database);
@@ -1943,11 +1944,12 @@ void TrackDAO::invalidateTrackLocationsInLibrary() const {
     if (!query.exec()) {
         LOG_FAILED_QUERY(query)
                 << "Couldn't mark tracks in library as needing verification.";
-        DEBUG_ASSERT(!"Failed query");
+        return false;
     }
+    return true;
 }
 
-void TrackDAO::markTrackLocationsAsVerified(const QStringList& locations) const {
+bool TrackDAO::markTrackLocationsAsVerified(const QStringList& locations) const {
     // kLogger.debug()<< "markTrackLocationsAsVerified" <<
     // QThread::currentThread() << m_database.connectionName();
 
@@ -1959,34 +1961,9 @@ void TrackDAO::markTrackLocationsAsVerified(const QStringList& locations) const 
     if (!query.exec()) {
         LOG_FAILED_QUERY(query)
                 << "Couldn't mark track locations as verified.";
-        DEBUG_ASSERT(!"Failed query");
+        return false;
     }
-}
-
-void TrackDAO::markUnverifiedTracksAsDeleted() {
-    // kLogger.debug()<< "markUnverifiedTracksAsDeleted" <<
-    // QThread::currentThread() << m_database.connectionName();
-    QSqlQuery query(m_database);
-    query.prepare("SELECT library.id as id FROM library INNER JOIN track_locations ON "
-                  "track_locations.id=library.location WHERE "
-                  "track_locations.needs_verification=1");
-    QSet<TrackId> trackIds;
-    if (!query.exec()) {
-        LOG_FAILED_QUERY(query) << "Couldn't find unverified tracks";
-        DEBUG_ASSERT(!"Failed query");
-    }
-    while (query.next()) {
-        trackIds.insert(TrackId(query.value(query.record().indexOf(LIBRARYTABLE_MIXXXDELETED))));
-    }
-    emit tracksRemoved(trackIds);
-    query.prepare("UPDATE track_locations "
-                  "SET fs_deleted=1, needs_verification=0 "
-                  "WHERE needs_verification=1");
-    if (!query.exec()) {
-        LOG_FAILED_QUERY(query)
-                << "Couldn't mark unverified tracks as deleted.";
-        DEBUG_ASSERT(!"Failed query");
-    }
+    return true;
 }
 
 namespace {
@@ -2120,6 +2097,10 @@ bool TrackDAO::detectMovedTracks(
                 newTrackLocation = nextTrackLocation;
             }
         }
+        if (newTrackQuery.lastError().isValid()) {
+            LOG_FAILED_QUERY(newTrackQuery);
+            return false;
+        }
         if (newTrackLocation.isEmpty()) {
             kLogger.info()
                     << "Found no substitute for missing track location"
@@ -2203,7 +2184,7 @@ bool TrackDAO::detectMovedTracks(
             pRelocatedTracks->append(std::move(relocatedTrack));
         }
     }
-    return true;
+    return !oldTrackQuery.lastError().isValid();
 }
 
 bool TrackDAO::verifyRemainingTracks(
@@ -2225,7 +2206,6 @@ bool TrackDAO::verifyRemainingTracks(
             "WHERE needs_verification = 1");
     if (!query.exec()) {
         LOG_FAILED_QUERY(query);
-        DEBUG_ASSERT(!"Failed query");
         return false;
     }
 
@@ -2259,6 +2239,7 @@ bool TrackDAO::verifyRemainingTracks(
         query2.bindValue(":location", trackLocation);
         if (!query2.exec()) {
             LOG_FAILED_QUERY(query2);
+            return false;
         }
         emit progressVerifyTracksOutside(trackLocation);
         if (fs_deleted != old_fs_deleded) {
@@ -2275,7 +2256,7 @@ bool TrackDAO::verifyRemainingTracks(
             return false;
         }
     }
-    return true;
+    return !query.lastError().isValid();
 }
 
 struct TrackWithoutCover {
