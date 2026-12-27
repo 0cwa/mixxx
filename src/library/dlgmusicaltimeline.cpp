@@ -36,7 +36,7 @@ enum Meter { Four,
     Compound,
     Seven,
     Custom,
-    Unknown };
+    UnknownMeter };
 
 QPushButton* button(QWidget* parent, const QString& text, const char* name) {
     auto* result = new QPushButton(text, parent);
@@ -245,12 +245,12 @@ DlgMusicalTimeline::DlgMusicalTimeline(
     connect(m_removeMeter, &QPushButton::clicked, this, &DlgMusicalTimeline::removeMeter);
     connect(m_meter, &QComboBox::currentIndexChanged, this, [this](int index) {
         m_pulses->setEnabled(index == Custom);
-        m_first->setEnabled(index != Unknown);
-        m_restart->setEnabled(index != Unknown);
+        m_first->setEnabled(index != UnknownMeter);
+        m_restart->setEnabled(index != UnknownMeter);
         if (index != Custom) {
             m_pulses->setValue(index == Four ? 4 : index == Compound ? 2
                                                                      : 3);
-            m_pulses->setVisible(index != Unknown);
+            m_pulses->setVisible(index != UnknownMeter);
         } else {
             m_pulses->setVisible(true);
         }
@@ -592,7 +592,7 @@ void DlgMusicalTimeline::selectRow(QTreeWidgetItem* item) {
         m_role->setText(point->role);
     } else if (m_meterIndex >= 0) {
         const auto& section = m_editor->snapshot()->meter().at(m_meterIndex);
-        int preset = section.pulses ? Custom : Unknown;
+        int preset = section.pulses ? Custom : UnknownMeter;
         if (section.denominator == 4 && section.groups == std::vector<uint32_t>{1, 1, 1, 1}) {
             preset = Four;
         } else if (section.denominator == 4 && section.groups == std::vector<uint32_t>{1, 1, 1}) {
