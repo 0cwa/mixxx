@@ -301,11 +301,12 @@ QmlLibraryTrackListModel* QmlLibraryProxy::model() const {
             QList<QmlLibraryTrackListColumn*>{}, s_pLibrary->trackTableModel())
             .get();
 }
-void QmlLibraryProxy::prepareTimeline(const QmlTrackProxy* track) const {
-    if (s_pLibrary && track && track->internal()) {
+void QmlLibraryProxy::prepareTimeline(const QmlTrackProxy* track, QWindow* window) const {
+    if (s_pLibrary && track && track->internal() && window) {
         DlgMusicalTimeline::showFor(s_pLibrary->trackCollectionManager(),
                 track->internal(),
-                QApplication::activeWindow());
+                nullptr,
+                window);
     }
 }
 

@@ -14,6 +14,8 @@
 #include <QTimer>
 #include <QTreeWidget>
 
+#include "control/controlpushbutton.h"
+#include "controllers/keyboard/keyboardeventfilter.h"
 #include "library/dlgmusicaltimeline.h"
 #include "test/librarytest.h"
 #include "track/track.h"
@@ -59,7 +61,7 @@ class TimelineDialogTest : public LibraryTest {
         QTest::mouseClick(button, Qt::LeftButton);
     }
 
-    void confirm(QMessageBox::StandardButton choice) {
+    void confirm(QMessageBox::StandardButton choice, const char* action = "remove") {
         QTimer::singleShot(0, dialog.get(), [this, choice] {
             auto* box = dialog->findChild<QMessageBox*>();
             if (box && box->button(choice)) {
@@ -68,10 +70,10 @@ class TimelineDialogTest : public LibraryTest {
                 if (box) {
                     box->reject();
                 }
-                ADD_FAILURE() << "Missing merge preview";
+                ADD_FAILURE() << "Missing confirmation";
             }
         });
-        click("remove");
+        click(action);
     }
 
     void save() {
@@ -207,6 +209,50 @@ TEST_F(TimelineDialogTest, DragScreensNeighborsAndGrabLossThenCancelDiscardsEver
     ASSERT_NO_FATAL_FAILURE(reload());
     EXPECT_EQ(list->topLevelItemCount(), 0);
     EXPECT_EQ(track->getMainCuePosition(), Frame(1337));
+}
+
+TEST_F(TimelineDialogTest, DeckShortcutsDoNotConsumeEditorKeys) {
+    ControlPushButton play(ConfigKey("[Channel1]", "play"));
+    ControlPushButton back(ConfigKey("[PreviewDeck1]", "back"));
+    KeyboardEventFilter shortcuts(config(), QLocale(QStringLiteral("en_US")));
+    shortcuts.setEnabled(true);
+    application()->installEventFilter(&shortcuts);
+    frame->setValue(12000);
+    ASSERT_NO_FATAL_FAILURE(click("cut"));
+    strip->setFocus();
+    ASSERT_TRUE(QTest::qWaitFor([this] { return strip->hasFocus(); }));
+    QSignalSpy played(&play, &ControlObject::valueChanged);
+    QSignalSpy moved(&back, &ControlObject::valueChanged);
+    QTest::keyClick(strip, Qt::Key_D);
+    QTest::keyClick(strip, Qt::Key_Left, Qt::AltModifier);
+    EXPECT_EQ(frame->value(), 11999);
+    EXPECT_TRUE(played.isEmpty());
+    EXPECT_TRUE(moved.isEmpty());
+}
+
+TEST_F(TimelineDialogTest, GridReplacementOffersToReloadBeforeSnappingOrSaving) {
+    frame->setValue(12345);
+    ASSERT_NO_FATAL_FAILURE(click("cut"));
+    track->setBpmLocked(false);
+    ASSERT_TRUE(track->trySetBeats(mixxx::Beats::fromConstTempo(
+            track->getSampleRate(), Frame(2345), mixxx::Bpm(120))));
+    EXPECT_FALSE(frame->isEnabled());
+    EXPECT_FALSE(dialog->findChild<QPushButton*>("saveTimeline")->isEnabled());
+    EXPECT_TRUE(status->font().bold());
+    for (auto choice : {QMessageBox::Cancel, QMessageBox::Discard}) {
+        EXPECT_EQ(list->topLevelItemCount(), 1);
+        ASSERT_NO_FATAL_FAILURE(confirm(choice, "reloadTimeline"));
+    }
+    ASSERT_TRUE(QTest::qWaitFor([this] { return frame->isEnabled(); }, 5000))
+            << status->text().toStdString();
+    EXPECT_EQ(list->topLevelItemCount(), 0);
+    snap->setCurrentIndex(1);
+    frame->setValue(2346);
+    ASSERT_NO_FATAL_FAILURE(click("cut"));
+    EXPECT_EQ(frame->value(), 2345);
+    ASSERT_NO_FATAL_FAILURE(save());
+    ASSERT_EQ(track->getMusicalTimeline()->points().size(), 1u);
+    EXPECT_EQ(track->getMusicalTimeline()->points()[0].frame, Frame(2345));
 }
 
 TEST_F(TimelineDialogTest, RefusedWriteKeepsTheDraftForRetry) {

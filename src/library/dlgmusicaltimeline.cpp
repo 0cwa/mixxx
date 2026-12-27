@@ -16,6 +16,7 @@
 #include <QSpinBox>
 #include <QTreeWidget>
 #include <QVBoxLayout>
+#include <QWindow>
 #include <algorithm>
 #include <utility>
 
@@ -44,13 +45,25 @@ QPushButton* button(QWidget* parent, const QString& text, const char* name) {
 }
 } // namespace
 
-void DlgMusicalTimeline::showFor(
-        TrackCollectionManager* manager, const TrackPointer& track, QWidget* parent) {
+void DlgMusicalTimeline::showFor(TrackCollectionManager* manager,
+        const TrackPointer& track,
+        QWidget* parent,
+        QWindow* transientParent) {
     if (!manager || !track || !track->getId().isValid()) {
         return;
     }
     auto* dialog = new DlgMusicalTimeline(manager, track, parent);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
+    if (transientParent) {
+        dialog->winId();
+        dialog->windowHandle()->setTransientParent(transientParent);
+        connect(transientParent, &QWindow::visibleChanged, dialog, [dialog](bool visible) {
+            if (!visible) {
+                dialog->close();
+            }
+        });
+        connect(transientParent, &QObject::destroyed, dialog, &QWidget::close);
+    }
     dialog->show();
 }
 
@@ -237,6 +250,23 @@ DlgMusicalTimeline::DlgMusicalTimeline(
     m_status->setWordWrap(true);
     m_status->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     footer->addWidget(m_status, 1);
+    m_reload = button(this, tr("Reload"), "reloadTimeline");
+    footer->addWidget(m_reload);
+    connect(m_reload, &QPushButton::clicked, this, [this] {
+        if (m_editor && m_editor->modified() &&
+                QMessageBox::question(this,
+                        windowTitle(),
+                        tr("Discard your unsaved edits and reload the current timeline?"),
+                        QMessageBox::Discard | QMessageBox::Cancel,
+                        QMessageBox::Cancel) != QMessageBox::Discard) {
+            return;
+        }
+        m_original.reset();
+        m_editor.reset();
+        m_selection = {};
+        m_meterIndex = -1;
+        read(false);
+    });
     m_save = button(this, tr("Save"), "saveTimeline");
     m_save->setShortcut(QKeySequence::Save);
     auto* cancel = button(this, tr("Cancel"), "cancelTimeline");
@@ -244,6 +274,20 @@ DlgMusicalTimeline::DlgMusicalTimeline(
     connect(cancel, &QPushButton::clicked, this, &DlgMusicalTimeline::reject);
     footer->addWidget(m_save);
     footer->addWidget(cancel);
+    if (m_track) {
+        connect(m_track.get(), &Track::musicalTimelineChanged, this, [this] {
+            const auto published = m_track->getMusicalTimeline();
+            if (!m_original || published == m_original || published == m_editor->snapshot()) {
+                return;
+            }
+            m_reader.cancel();
+            m_busy = false;
+            updateActions();
+            status(tr("The beat grid or timeline changed. Reload to edit the "
+                      "current version."),
+                    true);
+        });
+    }
     read(false);
 }
 
@@ -304,6 +348,8 @@ void DlgMusicalTimeline::read(bool saving) {
                 switch (editor.status()) {
                 case Editor::Status::Ready:
                     m_editor.emplace(std::move(editor));
+                    m_original = m_editor->snapshot();
+                    m_grid = m_track->getBeats();
                     m_strip->setWaveform(std::move(result.peaks));
                     m_frame->setRange(0,
                             m_editor->snapshot()->identity().end.value() -
@@ -354,7 +400,9 @@ const DlgMusicalTimeline::Timeline::Point* DlgMusicalTimeline::selected() const 
 }
 
 void DlgMusicalTimeline::updateActions() {
-    const bool ready = !m_busy && m_editor && m_manager;
+    const bool current = m_original && m_track->getMusicalTimeline() == m_original;
+    const bool ready = !m_busy && current && m_manager;
+    m_reload->setVisible(!m_busy && !current && m_manager && m_track);
     m_body->setEnabled(ready);
     m_undo->setEnabled(ready && m_editor->canUndo());
     m_redo->setEnabled(ready && m_editor->canRedo());
@@ -411,7 +459,7 @@ void DlgMusicalTimeline::cursor(Frame frame) {
 
 void DlgMusicalTimeline::refresh() {
     const auto& state = m_editor->snapshot();
-    m_strip->setLayoutData({state, m_track->getBeats()});
+    m_strip->setLayoutData({state, m_grid});
     const QSignalBlocker blocker(m_list);
     m_list->clear();
     QTreeWidgetItem* current = nullptr;

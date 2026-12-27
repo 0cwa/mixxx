@@ -117,7 +117,7 @@ Item {
 
             MenuItem {
                 text: qsTr("Prepare Timeline…")
-                onTriggered: root.library.prepareTimeline(track)
+                onTriggered: root.library.prepareTimeline(track, root.Window.window)
             }
             MenuSeparator {
             }

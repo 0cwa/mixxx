@@ -2,11 +2,13 @@
 
 #include <QAbstractSpinBox>
 #include <QAction>
+#include <QApplication>
 #include <QEvent>
 #include <QGuiApplication>
 #include <QKeyEvent>
 #include <QtDebug>
 
+#include "library/dlgmusicaltimeline.h"
 #include "moc_keyboardeventfilter.cpp"
 #include "preferences/constants.h"
 #include "util/cmdlineargs.h"
@@ -103,6 +105,13 @@ bool KeyboardEventFilter::eventFilter(QObject*, QEvent* e) {
     } else if (e->type() == QEvent::KeyPress) {
         QKeyEvent* pKE = static_cast<QKeyEvent*>(e);
 
+        // The QML shell filters the entire application, including keys
+        // that move the edit cursor in a separate timeline window.
+        for (auto* window = QApplication::activeWindow(); window; window = window->parentWidget()) {
+            if (qobject_cast<DlgMusicalTimeline*>(window)) {
+                return false;
+            }
+        }
         if (isEditableTextInput(QGuiApplication::focusObject())) {
             return false;
         }

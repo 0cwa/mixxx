@@ -4,6 +4,7 @@
 #include <QObject>
 #include <QQmlEngine>
 #include <QString>
+#include <QWindow>
 #include <Qt>
 #include <memory>
 
@@ -185,7 +186,8 @@ class QmlLibraryProxy : public QObject {
     }
     bool enginePrimeExportAvailable() const;
 
-    Q_INVOKABLE void prepareTimeline(const mixxx::qml::QmlTrackProxy* track) const;
+    Q_INVOKABLE void prepareTimeline(
+            const mixxx::qml::QmlTrackProxy* track, QWindow* window) const;
     Q_INVOKABLE void setTimelineVisible(const mixxx::qml::QmlTrackProxy* track, bool visible) const;
     Q_INVOKABLE void analyze(const mixxx::qml::QmlTrackProxy* track) const;
     Q_INVOKABLE void createCrate();

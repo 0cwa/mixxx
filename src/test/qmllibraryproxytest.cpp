@@ -203,9 +203,11 @@ TEST_F(QmlLibraryProxyTest, PrepareAndReopenFromBothLibrarySurfaces) {
     EXPECT_EQ(dao.timelineVisible(track->getId()), false);
     const auto playing = ControlObject::get(ConfigKey("[Channel1]", "play"));
     const auto position = ControlObject::get(ConfigKey("[Channel1]", "playposition"));
+    QWindow window;
+    window.show();
     auto open = [&](bool qml) -> DlgMusicalTimeline* {
         if (qml) {
-            m_proxy->prepareTimeline(&trackProxy);
+            m_proxy->prepareTimeline(&trackProxy, &window);
         } else {
             prepare->trigger();
         }
@@ -248,6 +250,11 @@ TEST_F(QmlLibraryProxyTest, PrepareAndReopenFromBothLibrarySurfaces) {
     EXPECT_EQ(track->getMusicalTimeline()->points()[0].frame, mixxx::audio::FramePos(12001.25));
     EXPECT_EQ(track->getMusicalTimeline()->points()[1].frame, mixxx::audio::FramePos(25001.25));
     dialog->close();
+    QPointer<DlgMusicalTimeline> transient = open(true);
+    ASSERT_TRUE(transient);
+    EXPECT_EQ(transient->windowHandle()->transientParent(), &window);
+    window.close();
+    ASSERT_TRUE(QTest::qWaitFor([&] { return transient.isNull(); }, 5000));
     m_proxy->setTimelineVisible(&trackProxy, true);
     EXPECT_EQ(dao.timelineVisible(track->getId()), true);
     hide->trigger();

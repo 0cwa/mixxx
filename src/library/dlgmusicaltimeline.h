@@ -28,7 +28,8 @@ class DlgMusicalTimeline final : public QDialog {
             QWidget* parent = nullptr);
     static void showFor(TrackCollectionManager* manager,
             const TrackPointer& track,
-            QWidget* parent);
+            QWidget* parent,
+            QWindow* transientParent = nullptr);
 
   protected:
     void reject() override;
@@ -61,6 +62,8 @@ class DlgMusicalTimeline final : public QDialog {
     QPointer<TrackCollectionManager> m_manager;
     TrackPointer m_track;
     std::optional<Editor> m_editor;
+    Timeline::Snapshot m_original;
+    mixxx::BeatsPointer m_grid;
     mixxx::TimelineReader m_reader;
     bool m_busy{false};
     QUuid m_selection;
@@ -86,4 +89,5 @@ class DlgMusicalTimeline final : public QDialog {
     QPushButton* m_undo;
     QPushButton* m_redo;
     QPushButton* m_save;
+    QPushButton* m_reload;
 };
