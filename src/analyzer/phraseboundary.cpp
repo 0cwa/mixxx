@@ -261,9 +261,12 @@ std::vector<PhraseBoundary> PhraseBoundary::decode(
     }
     // Four consecutive beats, each 0.24–1.5 s apart. This also bounds the
     // one-bar windows used by the median and keeps adjacent steps distinct.
+    const double meanBar = (downbeats.back() - downbeats.front()) / (downbeats.size() - 1);
     for (size_t i = 1; i < downbeats.size(); ++i) {
         const double bar = downbeats[i] - downbeats[i - 1];
-        if (bar < 0.95 || bar > 6.01) {
+        // Allow small tempo drift, but do not count through a missing
+        // downbeat or a large tempo change as if this were a steady grid.
+        if (bar < 0.95 || bar > 6.01 || std::abs(bar - meanBar) > 0.2 * meanBar) {
             return result;
         }
     }

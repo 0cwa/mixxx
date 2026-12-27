@@ -147,9 +147,11 @@ TEST(PhraseBoundaryTest, SkipsFlatSectionsShortTailsAndUnusableBarEvidence) {
         groove.levels[i].full = -1.0f;
     }
     ASSERT_EQ(groove.decode().size(), 1);
-    groove.downbeats[2] += 1.5;
+    groove.downbeats[2] += 0.05;
+    EXPECT_EQ(groove.decode().size(), 1);
+    groove.downbeats[2] = 4.6;
     EXPECT_TRUE(groove.decode().empty());
-    groove.downbeats[2] -= 1.5;
+    groove.downbeats[2] = 4.0;
     groove.levels.back().full = std::numeric_limits<float>::quiet_NaN();
     EXPECT_TRUE(groove.decode().empty());
     groove.levels.resize(15 * 20);
