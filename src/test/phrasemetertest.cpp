@@ -187,6 +187,14 @@ TEST(PhraseMeterTest, RecoversALatePhaseShiftEvenWhenBothHalvesFavorTheEarlierPh
     EXPECT_EQ(anchors[19], p.grid[77]);
     EXPECT_EQ(anchors[20], p.grid[82]);
     EXPECT_EQ(anchors.back(), p.grid[98]);
+
+    // Both shorter grids still contain the same four displaced downbeats.
+    // Only the first has four complete bars from pulse 82.
+    EXPECT_FALSE(PhraseMeter::estimate(p.frames, std::span(p.grid).first(98), &anchors));
+    ASSERT_EQ(anchors.size(), 24);
+    EXPECT_EQ(anchors.back(), p.grid[94]);
+    EXPECT_FALSE(PhraseMeter::estimate(p.frames, std::span(p.grid).first(97), &anchors));
+    EXPECT_TRUE(anchors.empty());
 }
 
 TEST(PhraseMeterTest, RejectsShortMissingOrBrokenGridAndCorruptScores) {
