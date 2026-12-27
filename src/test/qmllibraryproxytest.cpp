@@ -6,6 +6,7 @@
 #include <QFile>
 #include <QFileDialog>
 #include <QLineEdit>
+#include <QMessageBox>
 #include <QPushButton>
 #include <QTemporaryDir>
 #include <QTest>
@@ -253,8 +254,13 @@ TEST_F(QmlLibraryProxyTest, PrepareAndReopenFromBothLibrarySurfaces) {
     QPointer<DlgMusicalTimeline> transient = open(true);
     ASSERT_TRUE(transient);
     EXPECT_EQ(transient->windowHandle()->transientParent(), &window);
+    auto* events = transient->findChild<QTreeWidget*>("events");
+    events->setCurrentItem(events->topLevelItem(0));
+    QTest::mouseClick(transient->findChild<QPushButton*>("remove"), Qt::LeftButton);
+    QPointer<QMessageBox> prompt = transient->findChild<QMessageBox*>();
+    ASSERT_TRUE(prompt && prompt->isVisible());
     window.close();
-    ASSERT_TRUE(QTest::qWaitFor([&] { return transient.isNull(); }, 5000));
+    ASSERT_TRUE(QTest::qWaitFor([&] { return transient.isNull() && prompt.isNull(); }, 5000));
     m_proxy->setTimelineVisible(&trackProxy, true);
     EXPECT_EQ(dao.timelineVisible(track->getId()), true);
     hide->trigger();

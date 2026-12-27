@@ -11,7 +11,6 @@
 #include <QSpinBox>
 #include <QSqlQuery>
 #include <QTest>
-#include <QTimer>
 #include <QTreeWidget>
 
 #include "control/controlpushbutton.h"
@@ -62,18 +61,10 @@ class TimelineDialogTest : public LibraryTest {
     }
 
     void confirm(QMessageBox::StandardButton choice, const char* action = "remove") {
-        QTimer::singleShot(0, dialog.get(), [this, choice] {
-            auto* box = dialog->findChild<QMessageBox*>();
-            if (box && box->button(choice)) {
-                QTest::mouseClick(box->button(choice), Qt::LeftButton);
-            } else {
-                if (box) {
-                    box->reject();
-                }
-                ADD_FAILURE() << "Missing confirmation";
-            }
-        });
-        click(action);
+        ASSERT_NO_FATAL_FAILURE(click(action));
+        auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+        ASSERT_TRUE(box && box->button(choice));
+        QTest::mouseClick(box->button(choice), Qt::LeftButton);
     }
 
     void save() {
@@ -233,9 +224,15 @@ TEST_F(TimelineDialogTest, DeckShortcutsDoNotConsumeEditorKeys) {
 TEST_F(TimelineDialogTest, GridReplacementOffersToReloadBeforeSnappingOrSaving) {
     frame->setValue(12345);
     ASSERT_NO_FATAL_FAILURE(click("cut"));
+    ASSERT_NO_FATAL_FAILURE(click("remove"));
+    auto* question = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+    ASSERT_TRUE(question);
     track->setBpmLocked(false);
     ASSERT_TRUE(track->trySetBeats(mixxx::Beats::fromConstTempo(
             track->getSampleRate(), Frame(2345), mixxx::Bpm(120))));
+    const auto warning = status->text();
+    QTest::mouseClick(question->button(QMessageBox::Yes), Qt::LeftButton);
+    EXPECT_EQ(status->text(), warning);
     EXPECT_FALSE(frame->isEnabled());
     EXPECT_FALSE(dialog->findChild<QPushButton*>("saveTimeline")->isEnabled());
     EXPECT_TRUE(status->font().bold());

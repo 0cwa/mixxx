@@ -18,6 +18,7 @@
 #include <QVBoxLayout>
 #include <QWindow>
 #include <algorithm>
+#include <functional>
 #include <utility>
 
 #include "library/trackcollection.h"
@@ -42,6 +43,27 @@ QPushButton* button(QWidget* parent, const QString& text, const char* name) {
     result->setAutoDefault(false);
     result->setObjectName(name);
     return result;
+}
+
+void confirmEdit(QWidget* owner,
+        const QString& title,
+        const QString& question,
+        QMessageBox::StandardButton confirm,
+        QMessageBox::StandardButton cancel,
+        std::function<void()> apply) {
+    // Closing a Quick window may destroy the editor while this prompt is open.
+    auto* box = new QMessageBox(QMessageBox::Question, title, question, confirm | cancel, owner);
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    box->setDefaultButton(cancel);
+    QObject::connect(box,
+            &QDialog::finished,
+            owner,
+            [confirm, apply = std::move(apply)](int result) {
+                if (result == confirm) {
+                    apply();
+                }
+            });
+    box->open();
 }
 } // namespace
 
@@ -253,19 +275,23 @@ DlgMusicalTimeline::DlgMusicalTimeline(
     m_reload = button(this, tr("Reload"), "reloadTimeline");
     footer->addWidget(m_reload);
     connect(m_reload, &QPushButton::clicked, this, [this] {
-        if (m_editor && m_editor->modified() &&
-                QMessageBox::question(this,
-                        windowTitle(),
-                        tr("Discard your unsaved edits and reload the current timeline?"),
-                        QMessageBox::Discard | QMessageBox::Cancel,
-                        QMessageBox::Cancel) != QMessageBox::Discard) {
-            return;
+        const auto reload = [this] {
+            m_original.reset();
+            m_editor.reset();
+            m_selection = {};
+            m_meterIndex = -1;
+            read(false);
+        };
+        if (m_editor && m_editor->modified()) {
+            confirmEdit(this,
+                    windowTitle(),
+                    tr("Discard your unsaved edits and reload the current timeline?"),
+                    QMessageBox::Discard,
+                    QMessageBox::Cancel,
+                    reload);
+        } else {
+            reload();
         }
-        m_original.reset();
-        m_editor.reset();
-        m_selection = {};
-        m_meterIndex = -1;
-        read(false);
     });
     m_save = button(this, tr("Save"), "saveTimeline");
     m_save->setShortcut(QKeySequence::Save);
@@ -653,14 +679,18 @@ void DlgMusicalTimeline::remove() {
                  "The following section keeps its own boundary. Playable cuts stay in place.")
                       .arg(position)
             : tr("Remove the playable cut at %1? Section boundaries stay in place.").arg(position);
-    if (QMessageBox::question(this,
-                merge ? tr("Merge sections") : tr("Remove cut"),
-                question,
-                QMessageBox::Yes | QMessageBox::No,
-                QMessageBox::No) == QMessageBox::Yes) {
-        finishEdit(m_editor->remove(expected, id),
-                tr("The selected marker changed. Select it again."));
-    }
+    confirmEdit(this,
+            merge ? tr("Merge sections") : tr("Remove cut"),
+            question,
+            QMessageBox::Yes,
+            QMessageBox::No,
+            [this, expected, id] {
+                if (!m_original || m_original != m_track->getMusicalTimeline()) {
+                    return;
+                }
+                finishEdit(m_editor->remove(expected, id),
+                        tr("The selected marker changed. Select it again."));
+            });
 }
 
 void DlgMusicalTimeline::setMeter() {
