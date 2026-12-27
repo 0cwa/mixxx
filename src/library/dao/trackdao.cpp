@@ -541,10 +541,10 @@ bool TrackDAO::saveTrack(Track* pTrack, mixxx::TimelineEditor* pEditor) const {
         if (!written->snapshot() || written->snapshot()->serialize() != pEditor->m_draft->serialize()) {
             return false;
         }
+        // A grid replacement invalidates the draft. Serialize that change
+        // with the final check, database commit and snapshot publication.
         lock.relock();
-        const bool stillCurrent = current();
-        lock.unlock();
-        if (!stillCurrent) {
+        if (!current()) {
             return false;
         }
     }
@@ -552,14 +552,12 @@ bool TrackDAO::saveTrack(Track* pTrack, mixxx::TimelineEditor* pEditor) const {
         return false;
     }
     pending.acknowledgeCommit();
-    lock.relock();
-    const bool publish = pEditor && current();
-    if (publish) {
-        pTrack->m_pMusicalTimeline = pEditor->m_draft;
-    }
     if (pEditor) {
+        pTrack->m_pMusicalTimeline = pEditor->m_draft;
         pEditor->m_before = std::move(written);
         pEditor->m_saved = pEditor->m_draft;
+    } else {
+        lock.relock();
     }
     if (dirty && revision == pTrack->m_dirtyRevision) {
         pTrack->setDirtyAndUnlock(&lock, false);
@@ -569,7 +567,7 @@ bool TrackDAO::saveTrack(Track* pTrack, mixxx::TimelineEditor* pEditor) const {
     } else {
         lock.unlock();
     }
-    if (publish) {
+    if (pEditor) {
         emit pTrack->musicalTimelineChanged();
     }
     return true;
