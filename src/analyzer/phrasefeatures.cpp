@@ -8,7 +8,6 @@
 #include <utility>
 
 #include "dsp/transforms/FFT.h"
-
 #include "util/fpclassify.h"
 
 namespace mixxx {
@@ -24,7 +23,7 @@ float dot(const T& a, const T& b) {
 float level(float value) {
     return std::log(std::max(value, 1.0e-6f));
 }
-}
+} // namespace
 
 PhraseFeatures::PhraseFeatures(int rate, int channels)
         : m_rate(rate),
@@ -56,7 +55,10 @@ PhraseFeatures::~PhraseFeatures() = default;
 bool PhraseFeatures::append(std::span<const float> samples) {
     if (!m_fft || samples.size() % m_channels != 0 ||
             samples.size() > static_cast<size_t>(m_rate) * m_channels * 2 ||
-            !std::all_of(samples.begin(), samples.end(), [](float v) { return util_isfinite(static_cast<double>(v)) && std::abs(v) < 64; })) {
+            !std::all_of(samples.begin(), samples.end(), [](float v) {
+                return util_isfinite(static_cast<double>(v)) &&
+                        std::abs(v) < 64;
+            })) {
         m_fft.reset();
         return false;
     }
@@ -193,7 +195,8 @@ std::vector<PhraseFeatures::Frame> PhraseFeatures::finish(const std::atomic_bool
         for (int i = 0; i + lag < count; ++i) {
             prefix[i + 1] = prefix[i] + std::max(0.0f, 1 - dot(m_spectra[i], m_spectra[i + lag]));
             if (i + 1 >= kMatch) {
-                const auto d = static_cast<float>((prefix[i + 1] - prefix[i + 1 - kMatch]) / kMatch);
+                const auto d = static_cast<float>(
+                        (prefix[i + 1] - prefix[i + 1 - kMatch]) / kMatch);
                 auto& before = m_frames[i + lag][col];
                 auto& after = m_frames[i + 1 - kMatch][col + 1];
                 before = std::min(before, d);
@@ -204,4 +207,4 @@ std::vector<PhraseFeatures::Frame> PhraseFeatures::finish(const std::atomic_bool
     return std::move(m_frames);
 }
 
-}
+} // namespace mixxx

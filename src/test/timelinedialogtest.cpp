@@ -76,7 +76,8 @@ class TimelineDialogTest : public LibraryTest {
                     for (int offset : {12, 16, 19}) {
                         chord += std::sin(kTau * root * std::exp2(offset / 12.0) * time);
                     }
-                    chord *= (interval ? 0.07 : 0.0245) * (1 - std::exp(-70 * time)) * std::exp(-2 * time);
+                    chord *= (interval ? 0.07 : 0.0245) *
+                            (1 - std::exp(-70 * time)) * std::exp(-2 * time);
                     const auto hat = 0.075 * std::exp(-90 * time) * std::sin(kTau * 3389 * time);
                     const auto fade = std::min({1.0, i / 32.0, (kRate / 2 - 1 - i) / 32.0});
                     pcm << static_cast<qint16>(32767 * fade * (kick + bass + chord + hat));
@@ -92,7 +93,8 @@ class TimelineDialogTest : public LibraryTest {
                 track->getSampleRate(), Frame(0), mixxx::Bpm(120))));
         track->setMainCuePosition(Frame(1337));
         track->setBpmLocked(true);
-        ASSERT_EQ(trackCollectionManager()->saveTrack(track), TrackCollectionManager::SaveTrackResult::Saved);
+        ASSERT_EQ(trackCollectionManager()->saveTrack(track),
+                TrackCollectionManager::SaveTrackResult::Saved);
         ASSERT_NO_FATAL_FAILURE(open());
     }
 
@@ -440,7 +442,11 @@ TEST_F(TimelineDialogTest, OfflineDetectorNeverAppliesUnreviewedSectionsOrMovesT
     EXPECT_NEAR(frame->value(), 16.0 * rate, 0.15 * rate);
     auto* pattern = dialog->findChild<QPushButton*>("usePattern");
     ASSERT_TRUE(pattern && pattern->isVisible());
-    EXPECT_TRUE(QTest::qWaitFor([pattern] { return pattern->width() >= pattern->sizeHint().width(); }, 1000));
+    EXPECT_TRUE(QTest::qWaitFor(
+            [pattern] {
+                return pattern->width() >= pattern->sizeHint().width();
+            },
+            1000));
     const auto screenshot = qEnvironmentVariable("MIXXX_TEST_PHRASE_IMAGE");
     if (!screenshot.isEmpty()) {
         ASSERT_TRUE(dialog->grab().save(screenshot));

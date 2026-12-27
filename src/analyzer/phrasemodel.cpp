@@ -23,7 +23,7 @@ float readFloat(const unsigned char* input) {
             (static_cast<uint32_t>(input[1]) << 8) | (static_cast<uint32_t>(input[2]) << 16) |
             (static_cast<uint32_t>(input[3]) << 24));
 }
-}
+} // namespace
 
 PhraseModel::PhraseModel(std::span<const unsigned char> data) {
     constexpr std::string_view kMagic = "MXPHR001";
@@ -127,4 +127,4 @@ std::vector<PhraseModel::Output> PhraseModel::predict(std::span<const PhraseFeat
     return result;
 }
 
-}
+} // namespace mixxx

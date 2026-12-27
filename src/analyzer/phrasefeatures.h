@@ -39,4 +39,4 @@ class PhraseFeatures final {
     std::vector<Frame> m_frames;
 };
 
-}
+} // namespace mixxx

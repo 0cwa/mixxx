@@ -145,7 +145,8 @@ bool TimelineEditor::stage(Snapshot next) {
     return true;
 }
 
-TimelineEditor::Snapshot TimelineEditor::preview(const std::vector<MusicalTimeline::Point>& points) const {
+TimelineEditor::Snapshot TimelineEditor::preview(
+        const std::vector<MusicalTimeline::Point>& points) const {
     if (!m_draft || points.empty()) {
         return m_draft;
     }
@@ -161,9 +162,13 @@ TimelineEditor::Snapshot TimelineEditor::preview(const std::vector<MusicalTimeli
             return {};
         }
         const auto& existing = m_draft->points();
-        if (std::none_of(existing.begin(), existing.end(), [&](const auto& entry) {
-                return point.id == entry.id || (entry.kind == point.kind && std::abs(entry.frame - point.frame) <= radius);
-            })) {
+        if (std::none_of(
+                    existing.begin(), existing.end(), [&](const auto& entry) {
+                        return point.id == entry.id ||
+                                (entry.kind == point.kind &&
+                                        std::abs(entry.frame - point.frame) <=
+                                                radius);
+                    })) {
             candidates.push_back(point);
         }
     }
@@ -175,7 +180,9 @@ bool TimelineEditor::review(uint64_t revision, MusicalTimeline::Point proposal, 
         return false;
     }
     const auto view = preview({proposal});
-    if (!view || std::find(view->points().begin(), view->points().end(), proposal) == view->points().end()) {
+    if (!view ||
+            std::find(view->points().begin(), view->points().end(), proposal) ==
+                    view->points().end()) {
         return false;
     }
     if (decision == Decision::Accept) {
@@ -183,7 +190,11 @@ bool TimelineEditor::review(uint64_t revision, MusicalTimeline::Point proposal, 
         return edit(revision, std::move(proposal));
     }
     const auto radius = view->identity().rate.value() * 0.25;
-    return stage(view->dismiss(revision, {proposal.id, proposal.kind, std::max(audio::kStartFramePos, proposal.frame - radius), std::min(view->identity().end, proposal.frame + radius)}));
+    return stage(view->dismiss(revision,
+            {proposal.id,
+                    proposal.kind,
+                    std::max(audio::kStartFramePos, proposal.frame - radius),
+                    std::min(view->identity().end, proposal.frame + radius)}));
 }
 
 bool TimelineEditor::edit(uint64_t revision, MusicalTimeline::Point point) {

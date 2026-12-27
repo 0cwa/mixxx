@@ -44,7 +44,8 @@ void TimelineReader::start(QObject* context,
                     cancelled.get(),
                     request == Request::Phrases ? &scores : nullptr);
             if (!scores.empty() && !cancelled->load()) {
-                result.boundaries = PhraseBoundary::decode(scores, PhraseModel::embedded().threshold());
+                result.boundaries = PhraseBoundary::decode(
+                        scores, PhraseModel::embedded().threshold());
                 result.meter = PhraseMeter::estimate(scores, grid);
             }
         }

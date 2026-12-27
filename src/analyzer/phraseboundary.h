@@ -18,7 +18,8 @@ struct PhraseBoundary final {
     int step;
     double confidence;
     std::optional<Role> role;
-    static std::vector<PhraseBoundary> decode(std::span<const PhraseModel::Output> frames, float threshold);
+    static std::vector<PhraseBoundary> decode(
+            std::span<const PhraseModel::Output> frames, float threshold);
 };
 
 } // namespace mixxx

@@ -13,7 +13,9 @@ namespace mixxx {
 
 class TimelineReader final {
   public:
-    enum class Request { Fingerprint, Waveform, Phrases };
+    enum class Request { Fingerprint,
+        Waveform,
+        Phrases };
     struct Result {
         TimelineSource source;
         std::vector<float> peaks;

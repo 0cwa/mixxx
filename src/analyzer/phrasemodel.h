@@ -29,4 +29,4 @@ class PhraseModel final {
     std::vector<float> m_weights;
 };
 
-}
+} // namespace mixxx

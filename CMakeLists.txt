@@ -3348,7 +3348,10 @@ if(EMBED_PHRASE_MODEL)
   target_sources(mixxx PRIVATE res/phrase.qrc)
   if(BUILD_TESTING)
     target_sources(mixxx-test PRIVATE res/phrase.qrc)
-    set_source_files_properties(src/test/phrasemodeltest.cpp PROPERTIES COMPILE_DEFINITIONS EMBED_PHRASE_MODEL)
+    set_source_files_properties(
+      src/test/phrasemodeltest.cpp
+      PROPERTIES COMPILE_DEFINITIONS EMBED_PHRASE_MODEL
+    )
   endif()
 endif()
 target_sources(mixxx PRIVATE res/mixxx.qrc)

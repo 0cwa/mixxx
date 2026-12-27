@@ -18,7 +18,9 @@ TEST(PhraseModelTest, StreamBoundariesAndChannelPolarityPreserveFeatures) {
     std::vector<float> mono(4 * kRate);
     std::vector<float> stereo;
     for (size_t i = 0; i < mono.size(); ++i) {
-        mono[i] = static_cast<float>(0.4 * std::sin(i * (i < 2 * kRate ? 86 : 950) * 2 * std::numbers::pi / kRate));
+        mono[i] = static_cast<float>(0.4 *
+                std::sin(i * (i < 2 * kRate ? 86 : 950) * 2 * std::numbers::pi /
+                        kRate));
         stereo.push_back(mono[i]);
         stereo.push_back(-mono[i]);
     }
@@ -27,7 +29,8 @@ TEST(PhraseModelTest, StreamBoundariesAndChannelPolarityPreserveFeatures) {
     ASSERT_TRUE(full.append(std::span(mono).first(2 * kRate)));
     ASSERT_TRUE(full.append(std::span(mono).last(2 * kRate)));
     for (size_t i = 0; i < stereo.size(); i += 622) {
-        ASSERT_TRUE(split.append(std::span(stereo).subspan(i, std::min<size_t>(622, stereo.size() - i))));
+        ASSERT_TRUE(split.append(std::span(stereo).subspan(
+                i, std::min<size_t>(622, stereo.size() - i))));
     }
     const auto a = full.finish();
     const auto b = split.finish();
@@ -72,7 +75,8 @@ TEST(PhraseModelTest, BundledModelChecksFormatAndUsesBothSidesOfEachMoment) {
     QFile file(QStringLiteral(":/models/phrase-v1.bin"));
     ASSERT_TRUE(file.open(QIODevice::ReadOnly));
     auto data = file.readAll();
-    const auto bytes = std::span(reinterpret_cast<unsigned char*>(data.data()), static_cast<size_t>(data.size()));
+    const auto bytes = std::span(reinterpret_cast<unsigned char*>(data.data()),
+            static_cast<size_t>(data.size()));
     ASSERT_EQ(bytes.size(), 85492);
     EXPECT_FALSE(PhraseModel(bytes.first(bytes.size() - 1)).valid());
     bytes[0] ^= 1;
@@ -86,9 +90,16 @@ TEST(PhraseModelTest, BundledModelChecksFormatAndUsesBothSidesOfEachMoment) {
     inputs[80].fill(0.5f);
     const auto changed = model.predict(inputs);
     ASSERT_EQ(changed.size(), inputs.size());
-    constexpr PhraseModel::Output kReference{
-            -11.481105f, -8.276179f, 2.437791f, -2.094121f, -2.281091f,
-            -1.715455f, 3.928622f, -1.883350f, -2.357121f, 0.245862f};
+    constexpr PhraseModel::Output kReference{-11.481105f,
+            -8.276179f,
+            2.437791f,
+            -2.094121f,
+            -2.281091f,
+            -1.715455f,
+            3.928622f,
+            -1.883350f,
+            -2.357121f,
+            0.245862f};
     for (size_t i = 0; i < kReference.size(); ++i) {
         EXPECT_NEAR(changed[80][i], kReference[i], 0.0001f);
     }
@@ -100,4 +111,4 @@ TEST(PhraseModelTest, BundledModelChecksFormatAndUsesBothSidesOfEachMoment) {
     EXPECT_FALSE(model.valid());
 #endif
 }
-}
+} // namespace

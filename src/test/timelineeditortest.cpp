@@ -530,7 +530,11 @@ TEST_F(TimelineEditorTest, SuggestionsStayPrivateAndReviewIsUndoableAcrossRescan
     const auto original = editor.snapshot();
     const auto rate = original->identity().rate.value();
     auto edge = [](double at) {
-        return Timeline::Point{QUuid::createUuid(), FramePos(at), Timeline::Kind::SectionEdge, Timeline::Source::Generated, QStringLiteral("Breakdown")};
+        return Timeline::Point{QUuid::createUuid(),
+                FramePos(at),
+                Timeline::Kind::SectionEdge,
+                Timeline::Source::Generated,
+                QStringLiteral("Breakdown")};
     };
     auto first = edge(2.0 * rate);
     auto next = edge(3.0 * rate);
@@ -594,7 +598,10 @@ TEST_F(TimelineEditorTest, SupersededAudioReadCannotPublishAndPeaksKeepTheSource
     QEventLoop wait;
     bool stale = false;
     bool current = false;
-    reader.start(&wait, m_path, mixxx::TimelineReader::Request::Phrases, [&](auto) { stale = true; });
+    reader.start(
+            &wait, m_path, mixxx::TimelineReader::Request::Phrases, [&](auto) {
+                stale = true;
+            });
     reader.start(&wait, m_path, mixxx::TimelineReader::Request::Waveform, [&](auto result) {
         EXPECT_EQ(result.source, m_source);
         EXPECT_TRUE(result.source.isCurrent(m_path));

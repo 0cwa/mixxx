@@ -69,13 +69,16 @@ std::optional<PhraseMeter> PhraseMeter::estimate(
         }
         double beat = 0;
         double downbeat = 0;
-        for (int i = std::max(0, center - 1); i <= std::min(static_cast<int>(frames.size()) - 1, center + 1); ++i) {
+        for (int i = std::max(0, center - 1);
+                i <= std::min(static_cast<int>(frames.size()) - 1, center + 1);
+                ++i) {
             if (!util_isfinite(static_cast<double>(frames[i][2])) ||
                     !util_isfinite(static_cast<double>(frames[i][3]))) {
                 return std::nullopt;
             }
             beat = std::max(beat, 1.0 / (1.0 + std::exp(-static_cast<double>(frames[i][2]))));
-            downbeat = std::max(downbeat, 1.0 / (1.0 + std::exp(-static_cast<double>(frames[i][3]))));
+            downbeat = std::max(downbeat,
+                    1.0 / (1.0 + std::exp(-static_cast<double>(frames[i][3]))));
         }
         support += beat;
         strengths.push_back(downbeat);

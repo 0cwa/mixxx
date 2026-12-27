@@ -1,7 +1,7 @@
-#include "analyzer/phrasemodel.h"
-
 #include <QCryptographicHash>
 #include <QFile>
+
+#include "analyzer/phrasemodel.h"
 
 namespace mixxx {
 
@@ -12,8 +12,10 @@ const PhraseModel& PhraseModel::embedded() {
             return PhraseModel({});
         }
         const auto blob = file.readAll();
-        if (QCryptographicHash::hash(blob, QCryptographicHash::Sha256).toHex() !=
-                QByteArrayLiteral("74ca6eed864cc5edf7eedaa313f35ffa4a3199aa79005bb0babd332b70b8db9c")) {
+        if (QCryptographicHash::hash(blob, QCryptographicHash::Sha256)
+                        .toHex() !=
+                QByteArrayLiteral("74ca6eed864cc5edf7eedaa313f35ffa4a3199aa7900"
+                                  "5bb0babd332b70b8db9c")) {
             return PhraseModel({});
         }
         return PhraseModel({reinterpret_cast<const unsigned char*>(blob.constData()),
@@ -22,4 +24,4 @@ const PhraseModel& PhraseModel::embedded() {
     return model;
 }
 
-}
+} // namespace mixxx
