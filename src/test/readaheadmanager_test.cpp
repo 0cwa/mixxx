@@ -7,6 +7,7 @@
 
 #include "control/controlobject.h"
 #include "engine/cachingreader/cachingreader.h"
+#include "engine/cachingreader/cachingreaderchunk.h"
 #include "engine/controls/cuecontrol.h"
 #include "engine/controls/loopingcontrol.h"
 #include "test/mixxxtest.h"
@@ -17,6 +18,21 @@
 namespace {
 const QString kGroup = "[test]";
 } // namespace
+
+TEST(CachingReaderChunkTest, DecoderPrimingDoesNotShiftChunkBoundaries) {
+    using mixxx::IndexRange;
+    constexpr auto kBoundary = CachingReaderChunk::kFrames;
+    const auto readable = IndexRange::between(2112, 2 * kBoundary + 100);
+    CachingReaderChunkForOwner chunk{mixxx::SampleBuffer::WritableSlice{}};
+    chunk.init(CachingReaderChunk::indexForFrame(kBoundary - 1));
+    EXPECT_EQ(chunk.frameIndexRange(readable), IndexRange::between(2112, kBoundary));
+    chunk.free();
+    chunk.init(CachingReaderChunk::indexForFrame(kBoundary));
+    EXPECT_EQ(chunk.frameIndexRange(readable), IndexRange::between(kBoundary, 2 * kBoundary));
+    chunk.free();
+    chunk.init(CachingReaderChunk::indexForFrame(2 * kBoundary));
+    EXPECT_EQ(chunk.frameIndexRange(readable), IndexRange::forward(2 * kBoundary, 100));
+}
 
 class StubReader : public CachingReader {
   public:

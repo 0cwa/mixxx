@@ -42,12 +42,13 @@ ReaderStatusUpdate CachingReaderWorker::processReadRequest(
     // Before trying to read any data we need to check if the audio source
     // is available and if any audio data that is needed by the chunk is
     // actually available.
-    auto chunkFrameIndexRange = pChunk->frameIndexRange(m_pAudioSource);
+    const auto readable = m_pAudioSource ? m_pAudioSource->frameIndexRange() : mixxx::IndexRange();
+    auto chunkFrameIndexRange = pChunk->frameIndexRange(readable);
     DEBUG_ASSERT(!m_pAudioSource ||
             chunkFrameIndexRange.isSubrangeOf(m_pAudioSource->frameIndexRange()));
     if (chunkFrameIndexRange.empty()) {
         ReaderStatusUpdate result;
-        result.init(CHUNK_READ_INVALID, pChunk, m_pAudioSource ? m_pAudioSource->frameIndexRange() : mixxx::IndexRange());
+        result.init(CHUNK_READ_INVALID, pChunk, readable);
         return result;
     }
 

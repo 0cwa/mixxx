@@ -28,26 +28,19 @@ void CachingReaderChunk::init(SINT index) {
     m_bufferedSampleFrames.frameIndexRange() = mixxx::IndexRange();
 }
 
-// Frame index range of this chunk for the given audio source.
 mixxx::IndexRange CachingReaderChunk::frameIndexRange(
-        const mixxx::AudioSourcePointer& pAudioSource) const {
+        mixxx::IndexRange readable) const {
     DEBUG_ASSERT(m_index != kInvalidChunkIndex);
-    if (!pAudioSource) {
-        return mixxx::IndexRange();
-    }
-    const SINT minFrameIndex =
-            pAudioSource->frameIndexMin() +
-            frameIndexOffset();
-    return intersect(
-            mixxx::IndexRange::forward(minFrameIndex, kFrames),
-            pAudioSource->frameIndexRange());
+    // indexForFrame() uses absolute frame positions. A nonzero decoder
+    // start shortens the first readable chunk without shifting later ones.
+    return intersect(mixxx::IndexRange::forward(frameIndexOffset(), kFrames), readable);
 }
 
 mixxx::IndexRange CachingReaderChunk::bufferSampleFrames(
         const mixxx::AudioSourcePointer& pAudioSource,
         mixxx::SampleBuffer::WritableSlice tempOutputBuffer) {
     DEBUG_ASSERT(m_index != kInvalidChunkIndex);
-    const auto sourceFrameIndexRange = frameIndexRange(pAudioSource);
+    const auto sourceFrameIndexRange = frameIndexRange(pAudioSource->frameIndexRange());
 
     if (pAudioSource->getSignalInfo().getChannelCount() %
                     mixxx::audio::ChannelCount::stereo() !=

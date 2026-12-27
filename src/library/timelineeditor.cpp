@@ -27,26 +27,40 @@ TimelineSource TimelineSource::read(const QString& path) {
         return {};
     }
     const auto close = qScopeGuard([&source] { source->close(); });
-    auto remaining = source->frameIndexRange();
+    // Match the deck clock. CachingReaderWorker reports the frame count
+    // as the track length and CachingReader pads up to the decoder's
+    // first readable frame with silence. Cue positions use that clock.
+    const auto readable = source->frameIndexRange();
+    auto remaining = IndexRange::forward(0, readable.length());
     const auto channels = source->getSignalInfo().getChannelCount().value();
     result.m_rate = source->getSignalInfo().getSampleRate();
-    if (remaining.empty() || remaining.start() != 0 || !channels || !result.m_rate.isValid()) {
+    if (intersect(remaining, readable).empty() || !channels || !result.m_rate.isValid()) {
         return {};
     }
-    result.m_end = audio::FramePos(static_cast<double>(remaining.end()));
+    result.m_end = audio::FramePos(static_cast<double>(remaining.length()));
     constexpr SINT kChunkFrames = 8192;
     SampleBuffer buffer(kChunkFrames * channels);
     QCryptographicHash hash(QCryptographicHash::Sha256);
     hash.addData(QByteArray::number(channels));
     while (!remaining.empty()) {
-        const auto range = remaining.splitAndShrinkFront(std::min(remaining.length(), kChunkFrames));
-        const auto samples = source->readSampleFrames(
-                WritableSampleFrames(range, SampleBuffer::WritableSlice(buffer)));
-        if (samples.frameIndexRange() != range || samples.readableLength() != range.length() * channels) {
-            return {};
+        const auto range = remaining.splitAndShrinkFront(
+                std::min(remaining.length(), kChunkFrames));
+        const auto expected = intersect(range, readable);
+        if (expected != range) {
+            buffer.clear();
         }
-        hash.addData(QByteArrayView(reinterpret_cast<const char*>(samples.readableData()),
-                static_cast<qsizetype>(samples.readableLength() * sizeof(CSAMPLE))));
+        if (!expected.empty()) {
+            // AudioSource clamps the write into the corresponding buffer slice.
+            const auto decoded = source->readSampleFrames(
+                    WritableSampleFrames(range, SampleBuffer::WritableSlice(buffer)));
+            if (decoded.frameIndexRange() != expected ||
+                    decoded.readableLength() != expected.length() * channels) {
+                return {};
+            }
+        }
+        const auto samples = buffer.span().first(range.length() * channels);
+        hash.addData(QByteArrayView(reinterpret_cast<const char*>(samples.data()),
+                static_cast<qsizetype>(samples.size_bytes())));
     }
     result.m_fingerprint = hash.result();
     return result.isCurrent(path) ? result : TimelineSource{};
@@ -96,7 +110,8 @@ bool TimelineEditor::restore(
     return true;
 }
 
-bool TimelineEditor::setMeter(uint64_t revision, std::vector<MusicalTimeline::MeterSection> sections) {
+bool TimelineEditor::setMeter(uint64_t revision,
+        std::vector<MusicalTimeline::MeterSection> sections) {
     return m_draft && stage(m_draft->setMeter(revision, std::move(sections)));
 }
 
