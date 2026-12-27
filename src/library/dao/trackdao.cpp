@@ -7,6 +7,7 @@
 #include <QFileInfo>
 #include <QThread>
 #include <QtDebug>
+#include <utility>
 
 #ifdef __SQLITE3__
 #include <sqlite3.h>
@@ -46,8 +47,6 @@
 namespace {
 
 mixxx::Logger kLogger("TrackDAO");
-
-enum { UndefinedRecordIndex = -2 };
 
 void markTrackLocationsAsDeleted(const QSqlDatabase& database, const QString& directory) {
     // kLogger.debug()<< "markTrackLocationsAsDeleted" <<
@@ -93,18 +92,15 @@ QSet<QString> collectTrackLocations(FwdSqlQuery& query) {
 } // anonymous namespace
 
 TrackDAO::TrackDAO(CueDAO& cueDao,
-                   PlaylistDAO& playlistDao,
-                   AnalysisDao& analysisDao,
-                   LibraryHashDAO& libraryHashDao,
-                   UserSettingsPointer pConfig)
+        PlaylistDAO& playlistDao,
+        AnalysisDao& analysisDao,
+        LibraryHashDAO& libraryHashDao,
+        UserSettingsPointer pConfig)
         : m_cueDao(cueDao),
           m_playlistDao(playlistDao),
           m_analysisDao(analysisDao),
           m_libraryHashDao(libraryHashDao),
-          m_pConfig(pConfig),
-          m_trackLocationIdColumn(UndefinedRecordIndex),
-          m_queryLibraryIdColumn(UndefinedRecordIndex),
-          m_queryLibraryMixxxDeletedColumn(UndefinedRecordIndex) {
+          m_pConfig(pConfig) {
     connect(&m_playlistDao,
             &PlaylistDAO::tracksRemovedFromPlayedHistory,
             this,
@@ -359,9 +355,10 @@ QString TrackDAO::getTrackLocation(TrackId trackId) const {
 
 std::optional<bool> TrackDAO::timelineVisible(TrackId trackId) const {
     QSqlQuery query(m_database);
-    if (!trackId.isValid() || !query.prepare(
-                "SELECT EXISTS(SELECT 1 FROM track_structure_visible WHERE track_id=library.id) "
-                "FROM library WHERE id=?")) {
+    if (!trackId.isValid() ||
+            !query.prepare("SELECT EXISTS(SELECT 1 FROM "
+                           "track_structure_visible WHERE track_id=library.id) "
+                           "FROM library WHERE id=?")) {
         return std::nullopt;
     }
     query.addBindValue(trackId.toVariant());
@@ -382,8 +379,8 @@ bool TrackDAO::setTimelineVisible(const TrackIdList& tracks, bool visible) {
     }
     QSqlQuery query(m_database);
     if (!query.prepare(visible
-                    ? "INSERT INTO track_structure_visible(track_id) VALUES (?)"
-                    : "DELETE FROM track_structure_visible WHERE track_id=?")) {
+                        ? "INSERT INTO track_structure_visible(track_id) VALUES (?)"
+                        : "DELETE FROM track_structure_visible WHERE track_id=?")) {
         return false;
     }
     QSet<TrackId> changed;
@@ -464,7 +461,12 @@ mixxx::TimelineEditor TrackDAO::openTimeline(
             << static_cast<qint32>(beats->getSampleRate().value()) << beats->toByteArray();
         digest = QCryptographicHash::hash(grid, QCryptographicHash::Sha256);
     }
-    Timeline::Identity identity{trackId, source.m_fingerprint, source.m_rate, source.m_end, digest, generation};
+    Timeline::Identity identity{trackId,
+            source.m_fingerprint,
+            source.m_rate,
+            source.m_end,
+            digest,
+            generation};
     auto snapshot = before.snapshot();
     if (snapshot) {
         const auto& stored = snapshot->identity();
@@ -479,7 +481,8 @@ mixxx::TimelineEditor TrackDAO::openTimeline(
     if (!snapshot) {
         return reject(Editor::Status::Invalid);
     }
-    if (prior && prior->identity() == snapshot->identity() && prior->serialize() == snapshot->serialize()) {
+    if (prior && prior->identity() == snapshot->identity() &&
+            prior->serialize() == snapshot->serialize()) {
         snapshot = prior;
     }
     Editor editor(Editor::Status::Ready);
@@ -538,7 +541,9 @@ bool TrackDAO::saveTrack(Track* pTrack, mixxx::TimelineEditor* pEditor) const {
             return false;
         }
         written = store.load(trackId);
-        if (!written->snapshot() || written->snapshot()->serialize() != pEditor->m_draft->serialize()) {
+        if (!written->snapshot() ||
+                written->snapshot()->serialize() !=
+                        pEditor->m_draft->serialize()) {
             return false;
         }
         // A grid replacement invalidates the draft. Serialize that change
@@ -605,7 +610,7 @@ void TrackDAO::slotDatabaseTracksRelocated(const QList<RelocatedTrack>& relocate
 
 void TrackDAO::addTracksPrepare() {
     if (m_pQueryLibraryInsert || m_pQueryTrackLocationInsert ||
-            m_pQueryLibrarySelect || m_pQueryTrackLocationSelect ||
+            m_pQueryLibrarySelect ||
             m_pTransaction) {
         kLogger.debug() << "addTracksPrepare: PROGRAMMING ERROR"
                         << "old queries have been left open, rolling back.";
@@ -617,7 +622,6 @@ void TrackDAO::addTracksPrepare() {
     m_addFailed = !*m_pTransaction;
 
     m_pQueryTrackLocationInsert = std::make_unique<QSqlQuery>(m_database);
-    m_pQueryTrackLocationSelect = std::make_unique<QSqlQuery>(m_database);
     m_pQueryLibraryInsert = std::make_unique<QSqlQuery>(m_database);
     m_pQueryLibraryUpdate = std::make_unique<QSqlQuery>(m_database);
     m_pQueryLibrarySelect = std::make_unique<QSqlQuery>(m_database);
@@ -628,8 +632,6 @@ void TrackDAO::addTracksPrepare() {
             ") VALUES ("
             ":location,:directory,:filename,:filesize,:fs_deleted,:needs_verification"
             ")");
-
-    m_pQueryTrackLocationSelect->prepare("SELECT id FROM track_locations WHERE location=:location");
 
     m_pQueryLibraryInsert->prepare(
             "INSERT INTO library "
@@ -736,32 +738,50 @@ void TrackDAO::addTracksPrepare() {
     m_pQueryLibraryUpdate->prepare("UPDATE library SET mixxx_deleted = 0 "
             "WHERE id=:id");
 
-    m_pQueryLibrarySelect->prepare("SELECT location, id, mixxx_deleted from library "
-            "WHERE location=:location");
+    m_pQueryLibrarySelect->prepare(
+            "SELECT library.id, mixxx_deleted, datetime_added FROM library "
+            "JOIN track_locations ON library.location = track_locations.id "
+            "WHERE track_locations.location = :location");
 }
 
-bool TrackDAO::addTracksFinish(bool rollback) {
+bool TrackDAO::addTracksFinish(bool rollback, QList<TrackPointer>* pLoadedTracks) {
     const bool saved = !rollback && !m_addFailed && m_pTransaction &&
             *m_pTransaction && m_pTransaction->commit();
-    if (saved) {
-        m_addedCues.acknowledgeCommit();
-    } else {
-        m_addedCues = {};
-        for (const auto& id : std::as_const(m_tracksAddedSet)) {
-            GlobalTrackCacheLocker().purgeTrackId(id);
-        }
-        m_tracksAddedSet.clear();
-    }
     m_addFailed = false;
     m_pQueryTrackLocationInsert.reset();
-    m_pQueryTrackLocationSelect.reset();
     m_pQueryLibraryInsert.reset();
+    m_pQueryLibraryUpdate.reset();
     m_pQueryLibrarySelect.reset();
+    // Never publish a provisional ID. SQLite may roll back a failed
+    // statement itself, freeing the ID before this function runs.
     m_pTransaction.reset();
-
-    emit tracksAdded(m_tracksAddedSet);
-    m_tracksAddedSet.clear();
-    return saved;
+    const auto added = std::exchange(m_addedTracks, {});
+    const auto pending = std::exchange(m_pendingTracks, {});
+    if (!saved) {
+        m_addedCues = {};
+        return false;
+    }
+    m_addedCues.acknowledgeCommit();
+    for (const auto& entry : pending) {
+        const auto& track = entry.track;
+        track->setDateAdded(entry.dateAdded);
+        if (entry.source == ImportSource::Cached) {
+            GlobalTrackCacheLocker().initTrackId(track, entry.id);
+        } else {
+            track->initId(entry.id);
+        }
+        if (pLoadedTracks) {
+            pLoadedTracks->append(track);
+        }
+        QMutexLocker lock(&track->m_qMutex);
+        if (entry.revision == track->m_dirtyRevision) {
+            track->setDirtyAndUnlock(&lock, false);
+        }
+    }
+    if (!added.isEmpty()) {
+        emit tracksAdded(added);
+    }
+    return true;
 }
 
 namespace {
@@ -915,12 +935,9 @@ bool insertTrackLibrary(
     pTrackLibraryInsert->bindValue(":wavesummaryhex", QVariant(QMetaType(QMetaType::QByteArray)));
 
     if (!pTrackLibraryInsert->exec()) {
-        // We failed to insert the track. Maybe it is already in the library
-        // but marked deleted? Skip this track.
         LOG_FAILED_QUERY(*pTrackLibraryInsert)
                 << "Failed to insert new track into library:"
                 << fileInfo;
-        DEBUG_ASSERT(!"Failed query");
         return false;
     }
     return true;
@@ -928,7 +945,8 @@ bool insertTrackLibrary(
 
 } // anonymous namespace
 
-TrackId TrackDAO::addTracksAddTrack(const TrackPointer& pTrack, bool unremove) {
+TrackId TrackDAO::addTracksAddTrack(
+        const TrackPointer& pTrack, bool unremove, ImportSource source) {
     DEBUG_ASSERT(pTrack);
     if (m_addFailed) {
         return {};
@@ -936,7 +954,7 @@ TrackId TrackDAO::addTracksAddTrack(const TrackPointer& pTrack, bool unremove) {
     const mixxx::FileInfo fileInfo = pTrack->getFileInfo();
 
     if (!(m_pQueryLibraryInsert || m_pQueryTrackLocationInsert ||
-                m_pQueryLibrarySelect || m_pQueryTrackLocationSelect)) {
+                m_pQueryLibrarySelect)) {
         kLogger.debug() << "addTracksAddTrack: needed SqlQuerys have not "
                            "been prepared. Skipping track"
                         << fileInfo.location();
@@ -953,56 +971,24 @@ TrackId TrackDAO::addTracksAddTrack(const TrackPointer& pTrack, bool unremove) {
     // silently if the location is already in the table because it has a UNIQUE
     // constraint.
     if (!insertTrackLocation(m_pQueryTrackLocationInsert.get(), fileInfo)) {
-        DEBUG_ASSERT(pTrack->getDateAdded().isValid());
-        // Inserting into track_locations failed, so the file already
-        // exists. Query for its trackLocationId.
-        m_pQueryTrackLocationSelect->bindValue(":location", fileInfo.location());
-        if (!m_pQueryTrackLocationSelect->exec()) {
-            // We can't even select this, something is wrong.
-            LOG_FAILED_QUERY(*m_pQueryTrackLocationSelect)
-                        << "Can't find track location ID after failing to insert. Something is wrong.";
-            return TrackId();
-        }
-        if (m_trackLocationIdColumn == UndefinedRecordIndex) {
-            m_trackLocationIdColumn =
-                    m_pQueryTrackLocationSelect->record().indexOf(
-                            LIBRARYTABLE_MIXXXDELETED);
-        }
-        DbId trackLocationId;
-        while (m_pQueryTrackLocationSelect->next()) {
-            // This loop body is executed at most once
-            DEBUG_ASSERT(!trackLocationId.isValid());
-            trackLocationId = DbId(
-                    m_pQueryTrackLocationSelect->value(m_trackLocationIdColumn));
-            DEBUG_ASSERT(trackLocationId.isValid());
-        }
-
-        m_pQueryLibrarySelect->bindValue(":location", trackLocationId.toVariant());
-        if (!m_pQueryLibrarySelect->exec()) {
+        // A foreground load may have to wait for the scanner to commit
+        // this path. Only an existing library row is a benign conflict.
+        m_pQueryLibrarySelect->bindValue(":location", fileInfo.location());
+        if (!m_pQueryLibrarySelect->exec() || !m_pQueryLibrarySelect->next()) {
             LOG_FAILED_QUERY(*m_pQueryLibrarySelect)
-                    << "Failed to query existing track: "
-                    << fileInfo.location();
-            return TrackId();
+                    << "Failed to add or find track:" << fileInfo.location();
+            m_addFailed = true;
+            return {};
         }
-        if (m_queryLibraryIdColumn == UndefinedRecordIndex) {
-            QSqlRecord queryLibraryRecord = m_pQueryLibrarySelect->record();
-            m_queryLibraryIdColumn = queryLibraryRecord.indexOf(LIBRARYTABLE_ID);
-            m_queryLibraryMixxxDeletedColumn =
-                    queryLibraryRecord.indexOf(LIBRARYTABLE_MIXXXDELETED);
+        trackId = TrackId(m_pQueryLibrarySelect->value(0));
+        if (m_addedTracks.contains(trackId)) {
+            // A duplicate location in this batch has no committed ID yet.
+            return trackId;
         }
-        while (m_pQueryLibrarySelect->next()) {
-            // This loop body is executed at most once
-            DEBUG_ASSERT(!trackId.isValid());
-            trackId = TrackId(m_pQueryLibrarySelect->value(m_queryLibraryIdColumn));
-            DEBUG_ASSERT(trackId.isValid());
-        }
-        VERIFY_OR_DEBUG_ASSERT(trackId.isValid()) {
-            return TrackId();
-        }
+        pTrack->setDateAdded(mixxx::convertVariantToDateTime(
+                m_pQueryLibrarySelect->value(2)));
         pTrack->initId(trackId);
-        // Track already included in library, but maybe marked as deleted
-        bool mixxx_deleted = m_pQueryLibrarySelect->value(m_queryLibraryMixxxDeletedColumn).toBool();
-        if (unremove && mixxx_deleted) {
+        if (unremove && m_pQueryLibrarySelect->value(1).toBool()) {
             // Set mixxx_deleted back to 0
             m_pQueryLibraryUpdate->bindValue(":id", trackId.toVariant());
             if (!m_pQueryLibraryUpdate->exec()) {
@@ -1012,19 +998,7 @@ TrackId TrackDAO::addTracksAddTrack(const TrackPointer& pTrack, bool unremove) {
                 return TrackId();
             }
         }
-        // Regardless of whether we unremoved this track or not -- it's
-        // already in the library and so we need to skip it instead of
-        // adding it to m_tracksAddedSet.
-        //
-        // TODO(XXX) this is a little weird because the track has whatever
-        // metadata the caller supplied and that metadata may differ from
-        // what is already in the database. I'm ignoring this corner case.
-        // rryan 10/2011
-        // NOTE(uklotzde, 01/2016): It doesn't matter if the track metadata
-        // has been modified (dirty=true) or not (dirty=false). By not adding
-        // the track to m_tracksAddedSet we ensure that the track is not
-        // marked as clean (see below). The library will be updated when
-        // the last reference to the track is dropped.
+        // Existing tracks have not been written and must stay dirty.
     } else {
         // Inserting succeeded, so just get the last rowid.
         const DbId trackLocationId(m_pQueryTrackLocationInsert->lastInsertId());
@@ -1038,34 +1012,42 @@ TrackId TrackDAO::addTracksAddTrack(const TrackPointer& pTrack, bool unremove) {
 
         // Time stamps are stored with timezone UTC in the database
         const auto trackDateAdded = QDateTime::currentDateTimeUtc();
+        QMutexLocker lock(&pTrack->m_qMutex);
+        const auto revision = pTrack->m_dirtyRevision;
         const auto trackRecord = pTrack->getRecord();
+        const auto beats = pTrack->getBeats();
+        lock.unlock();
         if (!insertTrackLibrary(
                     m_pQueryLibraryInsert.get(),
                     trackRecord,
-                    pTrack->getBeats(),
+                    beats,
                     trackLocationId,
                     fileInfo,
                     trackDateAdded)) {
-            return TrackId();
+            // The location was already inserted. Committing it without
+            // the library row would prevent a later scan from retrying.
+            m_addFailed = true;
+            return {};
         }
         trackId = TrackId(m_pQueryLibraryInsert->lastInsertId());
         VERIFY_OR_DEBUG_ASSERT(trackId.isValid()) {
-            return TrackId();
+            m_addFailed = true;
+            return {};
         }
         if (!m_cueDao.saveTrackCues(trackId, pTrack->getCuePoints(), &m_addedCues)) {
             m_addFailed = true;
             return {};
         }
-        pTrack->initId(trackId);
-        pTrack->setDateAdded(trackDateAdded);
-
         m_analysisDao.saveTrackAnalyses(
                 trackId,
                 pTrack->getWaveform(),
                 pTrack->getWaveformSummary());
 
-        DEBUG_ASSERT(!m_tracksAddedSet.contains(trackId));
-        m_tracksAddedSet.insert(trackId);
+        DEBUG_ASSERT(!m_addedTracks.contains(trackId));
+        m_addedTracks.insert(trackId);
+        if (source != ImportSource::Temporary) {
+            m_pendingTracks.append({pTrack, trackId, trackDateAdded, revision, source});
+        }
     }
 
     return trackId;
@@ -1073,7 +1055,8 @@ TrackId TrackDAO::addTracksAddTrack(const TrackPointer& pTrack, bool unremove) {
 
 TrackPointer TrackDAO::addTracksAddFile(
         const QString& filePath,
-        bool unremove) {
+        bool unremove,
+        bool temporary) {
     const auto fileAccess = mixxx::FileAccess(mixxx::FileInfo(filePath));
     // Check that track is a supported extension.
     // TODO(uklotzde): The following check can be skipped if
@@ -1086,7 +1069,9 @@ TrackPointer TrackDAO::addTracksAddFile(
         return nullptr;
     }
 
-    auto cacheResolver = GlobalTrackCacheResolver(fileAccess);
+    // Scans and playlist imports need no global cache entry for a new
+    // file. The temporary resolver still returns an already loaded deck.
+    auto cacheResolver = GlobalTrackCacheResolver(fileAccess, temporary);
     TrackPointer pTrack = cacheResolver.getTrack();
     switch (cacheResolver.getLookupResult()) {
     case GlobalTrackCacheLookupResult::Hit: {
@@ -1134,9 +1119,6 @@ TrackPointer TrackDAO::addTracksAddFile(
         DEBUG_ASSERT(!"unreachable");
         return {};
     }
-    // Keep the GlobalTrackCache locked until the id of the Track
-    // object is known and has been updated in the cache.
-
     // Initially (re-)import the metadata for the newly created track
     // from the file.
     SoundSourceProxy(pTrack).updateTrackFromSource(
@@ -1150,7 +1132,11 @@ TrackPointer TrackDAO::addTracksAddFile(
         // if parsing the metadata from file succeeded or failed.
     }
 
-    const TrackId newTrackId = addTracksAddTrack(pTrack, unremove);
+    const bool cached = !temporary ||
+            cacheResolver.getLookupResult() == GlobalTrackCacheLookupResult::Hit;
+    const TrackId newTrackId = addTracksAddTrack(pTrack,
+            unremove,
+            cached ? ImportSource::Cached : ImportSource::Temporary);
     if (!newTrackId.isValid()) {
         kLogger.warning() << "addTracksAddTrack:"
                           << "Failed to add track to database"
@@ -1158,17 +1144,9 @@ TrackPointer TrackDAO::addTracksAddFile(
         // GlobalTrackCache will be unlocked implicitly
         return {};
     }
-    // The track object has already been initialized with the
-    // database id, but the cache is not aware of this yet.
-    // Re-initializing the track object with the same id again
-    // from within the cache scope is allowed.
-    DEBUG_ASSERT(pTrack->getId() == newTrackId);
-    cacheResolver.initTrackIdAndUnlockCache(newTrackId);
-    // Only newly inserted tracks must be marked as clean!
-    // Existing or unremoved tracks have not been added to
-    // m_tracksAddedSet and will keep their dirty flag unchanged.
-    if (m_tracksAddedSet.contains(newTrackId)) {
-        pTrack->markClean();
+    if (cached && !m_addedTracks.contains(newTrackId)) {
+        // This row already existed before the current transaction.
+        cacheResolver.initTrackIdAndUnlockCache(newTrackId);
     }
     return pTrack;
 }
@@ -1300,15 +1278,18 @@ bool TrackDAO::onPurgingTracks(
         }
     }
     {
-        FwdSqlQuery query(m_database, QString(
-                "DELETE FROM track_structure_visible WHERE track_id in (%1)").arg(idListJoined));
+        FwdSqlQuery query(m_database,
+                QString("DELETE FROM track_structure_visible WHERE track_id in "
+                        "(%1)")
+                        .arg(idListJoined));
         if (query.hasError() || !query.execPrepared()) {
             return false;
         }
     }
     {
-        FwdSqlQuery query(m_database, QString(
-                "DELETE FROM track_structure WHERE track_id in (%1)").arg(idListJoined));
+        FwdSqlQuery query(m_database,
+                QString("DELETE FROM track_structure WHERE track_id in (%1)")
+                        .arg(idListJoined));
         if (query.hasError() || !query.execPrepared()) {
             return false;
         }
@@ -2209,9 +2190,10 @@ bool TrackDAO::detectMovedTracks(
         // table for the same track.
         {
             QSqlQuery query(m_database);
-            query.prepare("DELETE FROM library WHERE id=:newid AND "
-                          "NOT EXISTS (SELECT 1 FROM track_structure WHERE track_id=:newid) AND "
-                          "NOT EXISTS (SELECT 1 FROM track_structure_visible WHERE track_id=:newid)");
+            query.prepare(
+                    "DELETE FROM library WHERE id=:newid AND "
+                    "NOT EXISTS (SELECT 1 FROM track_structure WHERE track_id=:newid) AND "
+                    "NOT EXISTS (SELECT 1 FROM track_structure_visible WHERE track_id=:newid)");
             query.bindValue(":newid", relocatedTrack.deletedTrackId().toVariant());
             if (!query.exec()) {
                 LOG_FAILED_QUERY(query);
@@ -2479,7 +2461,8 @@ TrackPointer TrackDAO::getOrAddTrack(
 
     addTracksPrepare();
     bool unremove = true;
-    const TrackPointer pAddedTrack = addTracksAddFile(trackRef.getLocation(), unremove);
+    const TrackPointer pAddedTrack = addTracksAddFile(
+            trackRef.getLocation(), unremove, /*temporary=*/false);
     if (!addTracksFinish(!pAddedTrack)) {
         return {};
     }

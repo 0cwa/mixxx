@@ -118,6 +118,16 @@ void GlobalTrackCacheLocker::relocateCachedTracks(
     m_pInstance->relocateTracks(pRelocator);
 }
 
+void GlobalTrackCacheLocker::initTrackId(const TrackPointer& track, TrackId id) {
+    DEBUG_ASSERT(m_pInstance);
+    const auto ref = createTrackRef(*track);
+    if (!ref.hasId()) {
+        m_pInstance->initTrackId(track, ref, id);
+    } else {
+        DEBUG_ASSERT(ref.getId() == id);
+    }
+}
+
 void GlobalTrackCacheLocker::purgeTrackId(const TrackId& trackId) {
     DEBUG_ASSERT(m_pInstance);
     m_pInstance->purgeTrackId(trackId);

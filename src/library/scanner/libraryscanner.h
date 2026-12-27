@@ -5,6 +5,7 @@
 #include <QList>
 #include <QScopedPointer>
 #include <QSemaphore>
+#include <QSet>
 #include <QThread>
 #include <QThreadPool>
 
@@ -50,7 +51,7 @@ class LibraryScanner : public QThread {
     void progressHashing(const QString&);
     void progressLoading(const QString& path);
     void progressCoverArt(const QString& file);
-    void trackAdded(TrackPointer pTrack);
+    void tracksAdded(const QSet<TrackId>& trackIds);
     void tracksChanged(const QSet<TrackId>& changedTrackIds);
     void tracksRelocated(const QList<RelocatedTrack>& relocatedTracks);
 
@@ -99,7 +100,7 @@ class LibraryScanner : public QThread {
     // CANCELING -> IDLE
     bool changeScannerState(LibraryScanner::ScannerState newState);
 
-    void cleanUpScan();
+    void cleanUpScan(const QList<TrackPointer>& loadedTracks);
 
     mixxx::DbConnectionPoolPtr m_pDbConnectionPool;
 

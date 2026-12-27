@@ -2,6 +2,7 @@
 
 #include <gtest/gtest_prod.h>
 
+#include <QDateTime>
 #include <QList>
 #include <QObject>
 #include <QSet>
@@ -148,6 +149,8 @@ class TrackDAO : public QObject, public virtual DAO, public virtual GlobalTrackC
     friend class TrackCollection;
     friend class TrackAnalysisScheduler;
     FRIEND_TEST(TrackDAOTest, markTrackLocationsAsVerifiedRecoversPresentFilesOnly);
+    FRIEND_TEST(TrackDAOTest, BatchImportAcknowledgesOnlyCommittedTrackRevisions);
+    FRIEND_TEST(TrackDAOTest, UnloadEditedTrackDuringBatchImport);
 
     QString findLastTimeAddedToHistory(TrackId trackId) const;
 
@@ -170,13 +173,19 @@ class TrackDAO : public QObject, public virtual DAO, public virtual GlobalTrackC
             bool* pAlreadyInLibrary = nullptr);
 
     void addTracksPrepare();
+    enum class ImportSource { Provided,
+        Cached,
+        Temporary };
     TrackId addTracksAddTrack(
             const TrackPointer& pTrack,
-            bool unremove);
+            bool unremove,
+            ImportSource source = ImportSource::Provided);
     TrackPointer addTracksAddFile(
             const QString& filePath,
-            bool unremove);
-    bool addTracksFinish(bool rollback = false);
+            bool unremove,
+            bool temporary = true);
+    bool addTracksFinish(bool rollback = false,
+            QList<TrackPointer>* pLoadedTracks = nullptr);
 
     bool updateTrack(const Track& track, CueDAO::PendingSaves* pPending) const;
 
@@ -219,16 +228,22 @@ class TrackDAO : public QObject, public virtual DAO, public virtual GlobalTrackC
     const UserSettingsPointer m_pConfig;
 
     std::unique_ptr<QSqlQuery> m_pQueryTrackLocationInsert;
-    std::unique_ptr<QSqlQuery> m_pQueryTrackLocationSelect;
     std::unique_ptr<QSqlQuery> m_pQueryLibraryInsert;
     std::unique_ptr<QSqlQuery> m_pQueryLibraryUpdate;
     std::unique_ptr<QSqlQuery> m_pQueryLibrarySelect;
     std::unique_ptr<SqlTransaction> m_pTransaction;
-    int m_trackLocationIdColumn;
-    int m_queryLibraryIdColumn;
-    int m_queryLibraryMixxxDeletedColumn;
 
-    QSet<TrackId> m_tracksAddedSet;
+    QSet<TrackId> m_addedTracks;
+    // Keep only tracks that have a life outside the import batch.
+    // The scanner can release each temporary track as soon as it is parsed.
+    struct PendingTrack {
+        TrackPointer track;
+        TrackId id;
+        QDateTime dateAdded;
+        quint64 revision;
+        ImportSource source;
+    };
+    QList<PendingTrack> m_pendingTracks;
     CueDAO::PendingSaves m_addedCues;
     bool m_addFailed{false};
 

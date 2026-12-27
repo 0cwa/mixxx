@@ -1,6 +1,8 @@
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
+#include <QSignalSpy>
+
 #include "test/librarytest.h"
 #include "track/globaltrackcache.h"
 #include "track/track.h"
@@ -10,6 +12,110 @@ using ::testing::UnorderedElementsAre;
 class TrackDAOTest : public LibraryTest {
 };
 
+TEST_F(TrackDAOTest, BatchImportAcknowledgesOnlyCommittedTrackRevisions) {
+    auto& dao = internalCollection()->getTrackDAO();
+    const auto path = getTestDir().filePath(QStringLiteral("sine-30.wav"));
+    const auto pTrack = getOrAddTrackByLocation(path);
+    ASSERT_TRUE(pTrack);
+    trackCollectionManager()->purgeTracks({TrackRef::fromFilePath(path, pTrack->getId())});
+    ASSERT_FALSE(pTrack->getId().isValid());
+    const auto previousDate = pTrack->getDateAdded();
+    pTrack->setTitle("pending");
+    QSignalSpy cleaned(pTrack.get(), &Track::clean);
+    QSignalSpy added(&dao, &TrackDAO::tracksAdded);
+    QSqlQuery query(dbConnection());
+    ASSERT_TRUE(query.exec(
+            "CREATE TEMP TRIGGER fail_second BEFORE INSERT ON library "
+            "WHEN (SELECT count(*) FROM library)=1 "
+            "BEGIN SELECT RAISE(ROLLBACK,'second track'); END"));
+
+    // Keep a reference as a loaded deck would across both import attempts.
+    dao.addTracksPrepare();
+    ASSERT_EQ(dao.addTracksAddFile(path, false), pTrack);
+    EXPECT_FALSE(pTrack->getId().isValid());
+    EXPECT_TRUE(GlobalTrackCacheLocker().getCachedTrackIds().isEmpty());
+    EXPECT_TRUE(pTrack->isDirty());
+    EXPECT_FALSE(dao.addTracksAddFile(
+            getTestDir().filePath(QStringLiteral("stems/stem01/01-drum.wav")), false));
+    ASSERT_FALSE(dao.addTracksFinish());
+    EXPECT_FALSE(pTrack->getId().isValid());
+    EXPECT_EQ(pTrack->getDateAdded(), previousDate);
+    EXPECT_TRUE(pTrack->isDirty());
+    EXPECT_EQ(cleaned.size(), 0);
+    EXPECT_EQ(added.size(), 0);
+    ASSERT_TRUE(query.exec("SELECT count(*) FROM track_locations"));
+    ASSERT_TRUE(query.next());
+    EXPECT_EQ(query.value(0).toInt(), 0);
+    query.finish();
+    ASSERT_TRUE(query.exec("DROP TRIGGER fail_second"));
+
+    dao.addTracksPrepare();
+    ASSERT_EQ(dao.addTracksAddFile(path, false), pTrack);
+    pTrack->setTitle("later edit");
+    ASSERT_TRUE(dao.addTracksFinish());
+    EXPECT_EQ(added.size(), 1);
+    EXPECT_EQ(cleaned.size(), 0);
+    EXPECT_TRUE(pTrack->isDirty());
+    ASSERT_TRUE(query.exec("SELECT title FROM library"));
+    ASSERT_TRUE(query.next());
+    EXPECT_EQ(query.value(0).toString(), "pending");
+    query.finish();
+    ASSERT_TRUE(dao.saveTrack(pTrack.get()));
+    EXPECT_EQ(cleaned.size(), 1);
+    ASSERT_TRUE(query.exec("SELECT title FROM library"));
+    ASSERT_TRUE(query.next());
+    EXPECT_EQ(query.value(0).toString(), "later edit");
+}
+
+TEST_F(TrackDAOTest, UnloadEditedTrackDuringBatchImport) {
+    auto& dao = internalCollection()->getTrackDAO();
+    const auto path = getTestDir().filePath(QStringLiteral("sine-30.wav"));
+
+    // A scanner-only import doesn't need a global cache entry.
+    dao.addTracksPrepare();
+    auto pTrack = dao.addTracksAddFile(path, false);
+    ASSERT_TRUE(pTrack);
+    EXPECT_TRUE(GlobalTrackCacheLocker().isEmpty());
+    EXPECT_FALSE(pTrack->getDateAdded().isValid());
+    EXPECT_EQ(trackCollectionManager()->saveTrack(pTrack),
+            TrackCollectionManager::SaveTrackResult::Skipped);
+    TrackWeakPointer weakTrack = pTrack;
+    pTrack.reset();
+    EXPECT_TRUE(weakTrack.expired());
+    ASSERT_FALSE(dao.addTracksFinish(true));
+
+    // A previously loaded deck, on the other hand, may edit a track after
+    // the INSERT and unload while the scanner is still processing files.
+    pTrack = getOrAddTrackByLocation(path);
+    ASSERT_TRUE(pTrack);
+    trackCollectionManager()->purgeTracks({TrackRef::fromFilePath(path, pTrack->getId())});
+    dao.addTracksPrepare();
+    ASSERT_EQ(dao.addTracksAddFile(path, false), pTrack);
+    pTrack->setTitle("edit before unload");
+    pTrack.reset();
+    QList<TrackPointer> loaded;
+    ASSERT_TRUE(dao.addTracksFinish(false, &loaded));
+    ASSERT_EQ(loaded.size(), 1);
+    const auto id = loaded.front()->getId();
+    ASSERT_TRUE(id.isValid());
+    EXPECT_TRUE(loaded.front()->isDirty());
+    // Cleanup has finished. The last reference may now save the edit.
+    loaded.clear();
+    EXPECT_TRUE(GlobalTrackCacheLocker().isEmpty());
+
+    // Another scan of the same path must recognize the committed row.
+    dao.addTracksPrepare();
+    const auto existing = dao.addTracksAddFile(path, false);
+    ASSERT_TRUE(existing);
+    EXPECT_EQ(existing->getId(), id);
+    EXPECT_TRUE(existing->getDateAdded().isValid());
+    ASSERT_TRUE(dao.addTracksFinish(false, &loaded));
+    EXPECT_TRUE(loaded.isEmpty());
+    QSqlQuery query(dbConnection());
+    ASSERT_TRUE(query.exec("SELECT title FROM library"));
+    ASSERT_TRUE(query.next());
+    EXPECT_EQ(query.value(0).toString(), "edit before unload");
+}
 
 TEST_F(TrackDAOTest, detectMovedTracks) {
     TrackDAO& trackDAO = internalCollection()->getTrackDAO();

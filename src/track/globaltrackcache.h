@@ -99,6 +99,7 @@ public:
     void relocateCachedTracks(
             GlobalTrackCacheRelocator* /*nullable*/ pRelocator) const;
 
+    void initTrackId(const TrackPointer& track, TrackId id);
     void purgeTrackId(const TrackId& trackId);
 
     // Enforces the eviction of all cached tracks including invocation

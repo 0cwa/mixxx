@@ -117,10 +117,17 @@ TrackCollectionManager::TrackCollectionManager(
         // signals are handled within the receiver's and NOT the sender's
         // event loop thread!!!
         connect(m_pScanner.get(),
-                &LibraryScanner::trackAdded,
+                &LibraryScanner::tracksAdded,
                 /*receiver thread context*/ this,
-                [this](const TrackPointer& pTrack) {
-                    afterTrackAdded(pTrack);
+                [this](const QSet<TrackId>& ids) {
+                    if (m_externalCollections.isEmpty()) {
+                        return;
+                    }
+                    for (const auto& id : ids) {
+                        if (auto track = getTrackById(id)) {
+                            afterTrackAdded(track);
+                        }
+                    }
                 });
         connect(m_pScanner.get(),
                 &LibraryScanner::tracksChanged,
@@ -243,8 +250,14 @@ TrackCollectionManager::SaveTrackResult TrackCollectionManager::saveTrack(
     VERIFY_OR_DEBUG_ASSERT(pTrack) {
         return SaveTrackResult::Skipped;
     }
-    if (pEditor && !pTrack->getId().isValid()) {
-        return SaveTrackResult::Failed;
+    if (!pTrack->getId().isValid()) {
+        if (pEditor) {
+            return SaveTrackResult::Failed;
+        }
+        if (!pTrack->getDateAdded().isValid()) {
+            // Failed imports have nothing to export or purge.
+            return SaveTrackResult::Skipped;
+        }
     }
     DEBUG_ASSERT(pTrack->getDateAdded().isValid());
 
