@@ -11,6 +11,7 @@ namespace mixxx {
 namespace {
 
 constexpr int kFps = PhraseFeatures::kFramesPerSecond;
+constexpr double kMinContrast = 0.10;
 constexpr double kSwitchCost = 1.25;
 constexpr size_t kWindow = 16; // Four bars in 4/4.
 
@@ -52,7 +53,7 @@ std::optional<PhraseMeter> choose(std::span<const Pulse> pulses, int offset) {
             // Section edges can break a near-tie between beat one and beat three.
             // They cannot establish a meter without downbeat support.
             const double bonus = total >= 1.5 ? 0.08 * aligned / total : 0;
-            const double score = contrast >= 0.10 ? contrast + bonus : contrast;
+            const double score = contrast >= kMinContrast ? contrast + bonus : contrast;
             if (score > best) {
                 runnerUp = best;
                 best = score;
@@ -62,7 +63,7 @@ std::optional<PhraseMeter> choose(std::span<const Pulse> pulses, int offset) {
             }
         }
     }
-    if (best < 0.10 || best - runnerUp < 0.05) {
+    if (best < kMinContrast || best - runnerUp < 0.05) {
         return std::nullopt;
     }
     return result;
@@ -90,24 +91,28 @@ bool hasSectionSupport(std::span<const Pulse> all, PhraseMeter meter) {
     return last >= first + kWindow && aligned >= 2 * other;
 }
 
+double downbeatSupport(std::span<const Pulse> pulses, size_t offset, PhraseMeter meter) {
+    double sum = 0;
+    int count = 0;
+    for (size_t i = 0; i < pulses.size(); ++i) {
+        if (static_cast<int>(i + offset) % meter.pulses == meter.firstDownbeat) {
+            sum += pulses[i].downbeat;
+            ++count;
+        }
+    }
+    return sum / count;
+}
+
 // Keep a strong local veto. A smaller advantage must persist across
 // neighboring windows to overrule both halves of a track.
 bool contradictsMeter(std::span<const Pulse> all,
         size_t start,
         PhraseMeter meter,
         PhraseMeter local) {
-    const auto support = [&](PhraseMeter candidate) {
-        double sum = 0;
-        int count = 0;
-        for (size_t i = start; i < start + kWindow; ++i) {
-            if (static_cast<int>(i) % candidate.pulses == candidate.firstDownbeat) {
-                sum += all[i].downbeat;
-                ++count;
-            }
-        }
-        return sum / count;
-    };
-    if ((kWindow / 4) * (support(local) - support(meter)) >= kSwitchCost) {
+    const auto window = all.subspan(start, kWindow);
+    const double advantage = downbeatSupport(window, start, local) -
+            downbeatSupport(window, start, meter);
+    if ((kWindow / 4) * advantage >= kSwitchCost) {
         return true;
     }
     const size_t wider = std::min(start < kWindow / 2 ? 0 : start - kWindow / 2,
@@ -257,6 +262,12 @@ std::optional<PhraseMeter> PhraseMeter::estimate(
         if (start == lastWindow) {
             break;
         }
+    }
+    // Winning by contrast alone is misleading if all phases are weak.
+    // Without independent section support, require the same margin above
+    // neutral as above the other beats. Preserve local changes first.
+    if (!anchored && downbeatSupport(all, 0, *result) < 0.5 + kMinContrast) {
+        return std::nullopt;
     }
     if (pDownbeats) {
         for (size_t i = result->firstDownbeat; i < strengths.size(); i += result->pulses) {

@@ -75,6 +75,25 @@ TEST(PhraseMeterTest, EdgesResolveAmbiguityButCannotCreateMeter) {
     EXPECT_TRUE(anchors.empty());
 }
 
+TEST(PhraseMeterTest, AWeakPhaseNeedsMoreThanEvenWeakerAlternatives) {
+    Pattern p(4, 2);
+    for (auto& frame : p.frames) {
+        frame[3] = -4;
+    }
+    for (int i = 2; i < 99; i += 4) {
+        p.frames[i * 5 + i / 20][3] = 0.15f;
+    }
+    std::vector<double> anchors;
+    EXPECT_FALSE(PhraseMeter::estimate(p.frames, p.grid, &anchors));
+    EXPECT_TRUE(anchors.empty());
+
+    for (int i : {18, 82}) {
+        auto& frame = p.frames[i * 5 + i / 20];
+        frame[0] = frame[1] = 6;
+    }
+    EXPECT_EQ(PhraseMeter::estimate(p.frames, p.grid), (PhraseMeter{4, 2}));
+}
+
 TEST(PhraseMeterTest, RequiresIndependentSectionEdgesToIgnoreAShortWeakFill) {
     Pattern p(4, 0);
     for (int i = 32; i < 48; ++i) {
