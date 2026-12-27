@@ -194,9 +194,9 @@ TEST_F(QmlLibraryProxyTest, PrepareAndReopenFromBothLibrarySurfaces) {
     WTrackMenu menu(&parent, config(), library, WTrackMenu::Feature::Properties);
     menu.loadTrack(track, QStringLiteral("[Channel1]"));
     menu.updateMenus();
-    auto prepare = menu.findChild<QAction*>("prepareTimeline");
-    auto show = menu.findChild<QAction*>("showTimeline");
-    auto hide = menu.findChild<QAction*>("hideTimeline");
+    auto* prepare = menu.findChild<QAction*>("prepareTimeline");
+    auto* show = menu.findChild<QAction*>("showTimeline");
+    auto* hide = menu.findChild<QAction*>("hideTimeline");
     ASSERT_TRUE(prepare && show && hide && prepare->isEnabled());
     show->trigger();
     EXPECT_EQ(dao.timelineVisible(track->getId()), true);
