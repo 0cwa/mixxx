@@ -16,8 +16,9 @@ WTimelineStrip::WTimelineStrip(QWidget* parent)
     setMinimumSize(360, 116);
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     setAccessibleName(tr("Timeline waveform"));
-    setToolTip(tr("Click to place the edit cursor. Drag an edge to move it. "
-                  "Use the arrow keys to nudge and the wheel to zoom."));
+    setToolTip(tr(
+            "Click to place the edit cursor. Drag an edge to move it. "
+            "Use the arrow keys to nudge and the wheel to zoom."));
 }
 
 void WTimelineStrip::setWaveform(std::vector<float> peaks) {
@@ -55,7 +56,8 @@ double WTimelineStrip::span() const {
 void WTimelineStrip::center() {
     if (m_view.timeline) {
         m_start = std::clamp(m_cursor.value() - span() / 2,
-                0.0, m_view.timeline->identity().end.value() - span());
+                0.0,
+                m_view.timeline->identity().end.value() - span());
     }
 }
 
@@ -82,8 +84,10 @@ void WTimelineStrip::paintEvent(QPaintEvent*) {
     if (!m_peaks.empty()) {
         const auto scale = m_peaks.size() / end;
         for (int x = 0; x < width(); ++x) {
-            const auto first = std::min(m_peaks.size() - 1, static_cast<size_t>(at(x).value() * scale));
-            const auto last = std::min(m_peaks.size(), static_cast<size_t>(at(x + 1).value() * scale) + 1);
+            const auto first = std::min(m_peaks.size() - 1,
+                    static_cast<size_t>(at(x).value() * scale));
+            const auto last = std::min(m_peaks.size(),
+                    static_cast<size_t>(at(x + 1).value() * scale) + 1);
             const auto value = *std::max_element(m_peaks.begin() + first, m_peaks.begin() + last);
             const auto dy = std::max(1, qRound(std::min(1.0f, value) * amplitude));
             painter.drawLine(x, middle - dy, x, middle + dy);
@@ -105,8 +109,9 @@ void WTimelineStrip::paintEvent(QPaintEvent*) {
             continue;
         }
         const auto x = qRound(xFor(bar.start));
-        const auto text = bar.number ? QString::number(bar.number) :
-                bar.kind == Timeline::Bar::Kind::Pickup ? tr("Pickup") : tr("Unknown");
+        const auto text = bar.number                      ? QString::number(bar.number)
+                : bar.kind == Timeline::Bar::Kind::Pickup ? tr("Pickup")
+                                                          : tr("Unknown");
         const int right = x + fontMetrics().horizontalAdvance(text) + 10;
         painter.setPen(QColor(117, 219, 212));
         if (x >= lastLabel || bar.number <= 1) {
@@ -127,8 +132,10 @@ void WTimelineStrip::paintEvent(QPaintEvent*) {
         }
         const bool cut = point.kind == Timeline::Kind::PlayableCut;
         const QColor color = cut ? QColor(255, 192, 84) : QColor(114, 198, 250);
-        painter.setPen(QPen(color, point.id == m_selected ? 4 : 2,
-                point.source == Timeline::Source::Generated ? Qt::DashLine : Qt::SolidLine));
+        painter.setPen(QPen(color,
+                point.id == m_selected ? 4 : 2,
+                point.source == Timeline::Source::Generated ? Qt::DashLine
+                                                            : Qt::SolidLine));
         painter.drawLine(x, cut ? 22 : middle, x, cut ? middle : height() - 1);
         if (!cut && x >= lastRole) {
             const auto role = fontMetrics().elidedText(point.role, Qt::ElideRight, 130);

@@ -2,8 +2,8 @@
 
 #include <QAbstractItemModel>
 #include <QApplication>
-#include <QMessageBox>
 #include <QLocale>
+#include <QMessageBox>
 #include <QQmlEngine>
 #include <QSqlDatabase>
 #include <QStringList>
@@ -304,7 +304,8 @@ QmlLibraryTrackListModel* QmlLibraryProxy::model() const {
 void QmlLibraryProxy::prepareTimeline(const QmlTrackProxy* track) const {
     if (s_pLibrary && track && track->internal()) {
         DlgMusicalTimeline::showFor(s_pLibrary->trackCollectionManager(),
-                track->internal(), QApplication::activeWindow());
+                track->internal(),
+                QApplication::activeWindow());
     }
 }
 
@@ -314,8 +315,10 @@ void QmlLibraryProxy::setTimelineVisible(const QmlTrackProxy* track, bool visibl
     }
     auto& dao = s_pLibrary->trackCollectionManager()->internalCollection()->getTrackDAO();
     if (!dao.setTimelineVisible({track->internal()->getId()}, visible)) {
-        QMessageBox::warning(QApplication::activeWindow(), tr("Musical Timeline"),
-                tr("Could not change visibility. Check that this track is in the library."));
+        QMessageBox::warning(QApplication::activeWindow(),
+                tr("Musical Timeline"),
+                tr("Could not change visibility. Check that this track is in "
+                   "the library."));
     }
 }
 

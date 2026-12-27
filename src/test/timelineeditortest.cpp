@@ -1,16 +1,16 @@
 #include <QEventLoop>
 #include <QFile>
 #include <QImage>
-#include <QPainter>
-#include <QThread>
-#include <QTimer>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QPainter>
 #include <QProcess>
 #include <QScopeGuard>
 #include <QSignalSpy>
 #include <QSqlError>
 #include <QSqlQuery>
+#include <QThread>
+#include <QTimer>
 
 #include "database/schemamanager.h"
 #include "library/coverartcache.h"
@@ -531,7 +531,8 @@ TEST_F(TimelineEditorTest, SupersededAudioReadCannotPublishAndPeaksKeepTheSource
         EXPECT_TRUE(result.source.isCurrent(m_path));
         EXPECT_FALSE(result.peaks.empty());
         EXPECT_LE(result.peaks.size(), 16384u);
-        EXPECT_TRUE(std::any_of(result.peaks.begin(), result.peaks.end(),
+        EXPECT_TRUE(std::any_of(result.peaks.begin(),
+                result.peaks.end(),
                 [](float value) { return value > 0.1f; }));
         EXPECT_EQ(QThread::currentThread(), wait.thread());
         current = true;
@@ -600,8 +601,12 @@ TEST_F(TimelineEditorTest, OverviewRejectsOtherDeckDataAndUpdatesOnPublication) 
     auto editor = open();
     const auto end = editor.snapshot()->identity().end;
     const auto edge = QUuid::createUuid();
-    ASSERT_TRUE(editor.edit(0, {edge, end * 0.25, Timeline::Kind::SectionEdge,
-                                      Timeline::Source::Manual, "Drop"}));
+    ASSERT_TRUE(editor.edit(0,
+            {edge,
+                    end * 0.25,
+                    Timeline::Kind::SectionEdge,
+                    Timeline::Source::Manual,
+                    "Drop"}));
     ASSERT_EQ(save(editor), Save::Saved);
     int paints = 0;
     mixxx::TimelineOverview view;

@@ -165,15 +165,29 @@ TEST_F(PlayerManagerTest, TimelineSelectionIsDeckLocalAndNeverSeeksOrPlays) {
     const auto first = QUuid::createUuid();
     const auto second = QUuid::createUuid();
     ASSERT_TRUE(editor.setMeter(0, {{Frame(0), 4, 4, {1, 1, 1, 1}}}));
-    ASSERT_TRUE(editor.edit(1, {first, end * 0.25, Timeline::Kind::SectionEdge,
-                                      Timeline::Source::Manual, "Groove"}));
-    ASSERT_TRUE(editor.edit(2, {second, end * 0.5, Timeline::Kind::SectionEdge,
-                                      Timeline::Source::Manual, "Groove"}));
-    ASSERT_TRUE(editor.edit(3, {QUuid::createUuid(), end * 0.375, Timeline::Kind::PlayableCut,
-                                      Timeline::Source::Manual, {}}));
+    ASSERT_TRUE(editor.edit(1,
+            {first,
+                    end * 0.25,
+                    Timeline::Kind::SectionEdge,
+                    Timeline::Source::Manual,
+                    "Groove"}));
+    ASSERT_TRUE(editor.edit(2,
+            {second,
+                    end * 0.5,
+                    Timeline::Kind::SectionEdge,
+                    Timeline::Source::Manual,
+                    "Groove"}));
+    ASSERT_TRUE(editor.edit(3,
+            {QUuid::createUuid(),
+                    end * 0.375,
+                    Timeline::Kind::PlayableCut,
+                    Timeline::Source::Manual,
+                    {}}));
     ASSERT_EQ(m_pTrackCollectionManager->saveTrack(track, &editor),
             TrackCollectionManager::SaveTrackResult::Saved);
-    const auto get = [deck](const QString& name) { return ControlObject::get(ConfigKey(deck->getGroup(), name)); };
+    const auto get = [deck](const QString& name) {
+        return ControlObject::get(ConfigKey(deck->getGroup(), name));
+    };
     const auto set = [deck](const QString& name, double value) {
         ControlObject::set(ConfigKey(deck->getGroup(), name), value);
     };
@@ -183,7 +197,13 @@ TEST_F(PlayerManagerTest, TimelineSelectionIsDeckLocalAndNeverSeeksOrPlays) {
 #endif
             false);
     m_pEngine->process(1024);
-    ASSERT_TRUE(QTest::qWaitFor([&] { return deck->getEngineDeck()->getEngineBuffer()->isTrackLoaded(); }, 5000));
+    ASSERT_TRUE(QTest::qWaitFor(
+            [&] {
+                return deck->getEngineDeck()
+                        ->getEngineBuffer()
+                        ->isTrackLoaded();
+            },
+            5000));
     EXPECT_EQ(get("timeline_visible"), 0);
     EXPECT_EQ(get("phrase_valid"), 0);
     ASSERT_TRUE(dao.setTimelineVisible({track->getId()}, true));
@@ -308,7 +328,8 @@ TEST_F(PlayerManagerTest, RapidReplacementAndEjectCannotPublishAnOldTimeline) {
     ASSERT_TRUE(QTest::qWaitFor([&] {
         m_pEngine->process(1024);
         return !deck->getLoadedTrack();
-    }, 5000));
+    },
+            5000));
     EXPECT_FALSE(visible());
     EXPECT_EQ(ControlObject::get(ConfigKey(deck->getGroup(), "phrase_selected")), 0);
     EXPECT_EQ(ControlObject::get(ConfigKey(deck->getGroup(), "bar_phase_valid")), 0);
@@ -333,7 +354,8 @@ TEST_F(PlayerManagerTest, EjectAfterPrefetchDiscardsPendingChunks) {
     ASSERT_TRUE(QTest::qWaitFor([&] {
         m_pEngine->process(1024);
         return !deck->getLoadedTrack();
-    }, 5000));
+    },
+            5000));
     EXPECT_FALSE(buffer->isTrackLoaded());
     EXPECT_EQ(ControlObject::get(ConfigKey(deck->getGroup(), "play")), 0);
 }

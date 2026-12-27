@@ -14,8 +14,8 @@
 #include "control/controlobject.h"
 #include "library/coverartutils.h"
 #include "library/dao/trackschema.h"
-#include "library/dlgtagfetcher.h"
 #include "library/dlgmusicaltimeline.h"
+#include "library/dlgtagfetcher.h"
 #include "library/dlgtrackinfo.h"
 #include "library/dlgtrackinfomulti.h"
 #include "library/dlgtrackmetadataexport.h"
@@ -375,7 +375,8 @@ void WTrackMenu::createActions() {
             connect(m_pPrepareTimeline, &QAction::triggered, this, [this] {
                 if (getTrackCount() == 1) {
                     DlgMusicalTimeline::showFor(m_pLibrary->trackCollectionManager(),
-                            getFirstTrackPointer(), parentWidget() ? parentWidget()->window() : nullptr);
+                            getFirstTrackPointer(),
+                            parentWidget() ? parentWidget()->window() : nullptr);
                 }
             });
             m_pTimelineMenu->addSeparator();
@@ -385,11 +386,16 @@ void WTrackMenu::createActions() {
                                 : tr("Hide on Decks"));
                 action->setObjectName(visible ? "showTimeline" : "hideTimeline");
                 connect(action, &QAction::triggered, this, [this, visible] {
-                    auto& dao = m_pLibrary->trackCollectionManager()->internalCollection()->getTrackDAO();
+                    auto& dao = m_pLibrary->trackCollectionManager()
+                                        ->internalCollection()
+                                        ->getTrackDAO();
                     const auto ids = getTrackIds();
                     if (ids.size() != getTrackCount() || !dao.setTimelineVisible(ids, visible)) {
-                        QMessageBox::warning(parentWidget(), tr("Musical Timeline"),
-                                tr("Could not change visibility for the selection. Check that all tracks are in the library."));
+                        QMessageBox::warning(parentWidget(),
+                                tr("Musical Timeline"),
+                                tr("Could not change visibility for the "
+                                   "selection. Check that all tracks are in "
+                                   "the library."));
                     }
                 });
             }

@@ -16,10 +16,18 @@ TimelineLayout layout() {
     const auto rate = audio::SampleRate(48000);
     auto state = Timeline::create({TrackId(QVariant(3)), "audio", rate, Frame(192000), "grid", 1});
     state = state->setMeter(0, {{Frame(48000), 4, 4, {1, 1, 1, 1}}});
-    state = state->edit(1, {QUuid::createUuid(), Frame(96000), Timeline::Kind::PlayableCut,
-                                   Timeline::Source::Manual, {}});
-    state = state->edit(2, {QUuid::createUuid(), Frame(96000), Timeline::Kind::SectionEdge,
-                                   Timeline::Source::Manual, "Chorus"});
+    state = state->edit(1,
+            {QUuid::createUuid(),
+                    Frame(96000),
+                    Timeline::Kind::PlayableCut,
+                    Timeline::Source::Manual,
+                    {}});
+    state = state->edit(2,
+            {QUuid::createUuid(),
+                    Frame(96000),
+                    Timeline::Kind::SectionEdge,
+                    Timeline::Source::Manual,
+                    "Chorus"});
     return TimelineLayout(state, Beats::fromConstTempo(rate, Frame(0), Bpm(120)));
 }
 

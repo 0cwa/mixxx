@@ -150,10 +150,12 @@ bool TimelineEditor::move(uint64_t revision, const QUuid& id, audio::FramePos fr
         return false;
     }
     const auto& points = m_draft->points();
-    const auto selected = std::find_if(points.begin(), points.end(),
+    const auto selected = std::find_if(points.begin(),
+            points.end(),
             [&id](const auto& point) { return point.id == id; });
-    if (selected == points.end() || (selected->frame == frame && selected->role == role &&
-            selected->source == MusicalTimeline::Source::Manual)) {
+    if (selected == points.end() ||
+            (selected->frame == frame && selected->role == role &&
+                    selected->source == MusicalTimeline::Source::Manual)) {
         return false;
     }
     for (const auto& point : points) {
@@ -164,7 +166,12 @@ bool TimelineEditor::move(uint64_t revision, const QUuid& id, audio::FramePos fr
             return false;
         }
     }
-    return edit(revision, {id, frame, selected->kind, MusicalTimeline::Source::Manual, std::move(role)});
+    return edit(revision,
+            {id,
+                    frame,
+                    selected->kind,
+                    MusicalTimeline::Source::Manual,
+                    std::move(role)});
 }
 
 bool TimelineEditor::remove(uint64_t revision, const QUuid& id) {
@@ -172,7 +179,8 @@ bool TimelineEditor::remove(uint64_t revision, const QUuid& id) {
         return false;
     }
     const auto& points = m_draft->points();
-    const auto selected = std::find_if(points.begin(), points.end(),
+    const auto selected = std::find_if(points.begin(),
+            points.end(),
             [&id](const auto& point) { return point.id == id; });
     if (selected == points.end()) {
         return false;

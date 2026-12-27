@@ -185,7 +185,10 @@ void PlayerManager::bindToLibrary(Library* pLibrary) {
     // analyzed.
     foreach(Deck* pDeck, m_decks) {
         connect(pDeck, &BaseTrackPlayer::newTrackLoaded, this, &PlayerManager::slotAnalyzeTrack);
-        new mixxx::TimelineDeck(pDeck, &pLibrary->trackCollectionManager()->internalCollection()->getTrackDAO());
+        new mixxx::TimelineDeck(pDeck,
+                &pLibrary->trackCollectionManager()
+                        ->internalCollection()
+                        ->getTrackDAO());
     }
 
     // Connect the player to the analyzer queue so that loaded tracks are
@@ -361,7 +364,10 @@ void PlayerManager::addDeckInner() {
             &PlayerManager::slotSaveEjectedTrack);
 
     if (m_pTrackAnalysisScheduler) {
-        new mixxx::TimelineDeck(pDeck, &m_pLibrary->trackCollectionManager()->internalCollection()->getTrackDAO());
+        new mixxx::TimelineDeck(pDeck,
+                &m_pLibrary->trackCollectionManager()
+                        ->internalCollection()
+                        ->getTrackDAO());
         connect(pDeck,
                 &BaseTrackPlayer::newTrackLoaded,
                 this,

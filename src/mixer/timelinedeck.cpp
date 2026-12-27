@@ -24,21 +24,35 @@ TimelineDeck::TimelineDeck(BaseTrackPlayer* deck, TrackDAO* dao)
           m_previous(ConfigKey(deck->getGroup(), "phrase_select_prev")),
           m_next(ConfigKey(deck->getGroup(), "phrase_select_next")),
           m_position(deck->getGroup(), QStringLiteral("playposition"), this) {
-    for (auto* control : {&m_visible, &m_visibleTrack, &m_valid, &m_count, &m_selected,
-                 &m_selectedPosition, &m_barValid, &m_bar}) {
+    for (auto* control : {&m_visible,
+                 &m_visibleTrack,
+                 &m_valid,
+                 &m_count,
+                 &m_selected,
+                 &m_selectedPosition,
+                 &m_barValid,
+                 &m_bar}) {
         control->setReadOnly();
     }
     connect(deck, &BaseTrackPlayer::loadingTrack, this, [this] { load(nullptr); });
     connect(deck, &BaseTrackPlayer::playerEmpty, this, [this] { load(nullptr); });
     connect(deck, &BaseTrackPlayer::newTrackLoaded, this, &TimelineDeck::load);
     connect(dao, &QObject::destroyed, this, [this] { load(nullptr); });
-    connect(dao, &TrackDAO::timelineVisibilityChanged, this, [this](const QSet<TrackId>& ids, bool visible) {
-        if (m_track && ids.contains(m_track->getId())) {
-            setVisible(visible);
-        }
+    connect(dao,
+            &TrackDAO::timelineVisibilityChanged,
+            this,
+            [this](const QSet<TrackId>& ids, bool visible) {
+                if (m_track && ids.contains(m_track->getId())) {
+                    setVisible(visible);
+                }
+            });
+    connect(&m_previous,
+            &ControlObject::valueChanged,
+            this,
+            [this](double value) { select(-1, value); });
+    connect(&m_next, &ControlObject::valueChanged, this, [this](double value) {
+        select(1, value);
     });
-    connect(&m_previous, &ControlObject::valueChanged, this, [this](double value) { select(-1, value); });
-    connect(&m_next, &ControlObject::valueChanged, this, [this](double value) { select(1, value); });
     m_position.connectValueChanged(this, &TimelineDeck::updateBar);
     load(deck->getLoadedTrack());
 }
@@ -66,18 +80,23 @@ void TimelineDeck::setVisible(bool visible) {
     clear();
     if (visible && m_track) {
         const auto expected = TrackWeakPointer(m_track);
-        m_reader.start(this, m_track->getLocation(), false, [this, expected](TimelineReader::Result result) {
-            if (!m_track || expected.lock() != m_track || m_track != m_deck->getLoadedTrack()) {
-                return;
-            }
-            m_source = std::move(result.source);
-            open();
-        });
+        m_reader.start(this,
+                m_track->getLocation(),
+                false,
+                [this, expected](TimelineReader::Result result) {
+                    if (!m_track || expected.lock() != m_track ||
+                            m_track != m_deck->getLoadedTrack()) {
+                        return;
+                    }
+                    m_source = std::move(result.source);
+                    open();
+                });
     }
 }
 
 void TimelineDeck::open() {
-    if (!m_enabled || !m_track || !m_dao || m_opening || !m_source.isCurrent(m_track->getLocation())) {
+    if (!m_enabled || !m_track || !m_dao || m_opening ||
+            !m_source.isCurrent(m_track->getLocation())) {
         clear();
         return;
     }
@@ -136,8 +155,12 @@ void TimelineDeck::updateBar(double position) {
     if (m_layout.timeline && std::isfinite(position) && position >= 0 && position < 1) {
         const auto frame = m_layout.timeline->identity().end * position;
         const auto& bars = m_layout.bars;
-        auto at = std::upper_bound(bars.begin(), bars.end(), frame,
-                [](audio::FramePos f, const auto& bar) { return f < bar.start; });
+        auto at = std::upper_bound(bars.begin(),
+                bars.end(),
+                frame,
+                [](audio::FramePos f, const auto& bar) {
+                    return f < bar.start;
+                });
         if (at != bars.begin()) {
             --at;
             if (frame < at->end) {
@@ -158,7 +181,8 @@ void TimelineDeck::select(int direction, double value) {
     if (!rising || m_sections.empty()) {
         return;
     }
-    auto it = std::find_if(m_sections.begin(), m_sections.end(),
+    auto it = std::find_if(m_sections.begin(),
+            m_sections.end(),
             [this](const auto& section) { return section.id == m_focus; });
     if (it == m_sections.end()) {
         it = direction > 0 ? m_sections.begin() : std::prev(m_sections.end());
@@ -172,14 +196,17 @@ void TimelineDeck::select(int direction, double value) {
 }
 
 void TimelineDeck::feedback() {
-    const auto it = std::find_if(m_sections.begin(), m_sections.end(),
+    const auto it = std::find_if(m_sections.begin(),
+            m_sections.end(),
             [this](const auto& section) { return section.id == m_focus; });
     const auto found = it != m_sections.end();
     if (!found) {
         m_focus = {};
     }
     m_count.setAndConfirm(static_cast<double>(m_sections.size()));
-    m_selectedPosition.setAndConfirm(found ? it->frame.value() / m_layout.timeline->identity().end.value() : 0);
+    m_selectedPosition.setAndConfirm(found ? it->frame.value() /
+                            m_layout.timeline->identity().end.value()
+                                           : 0);
     m_selected.setAndConfirm(found ? static_cast<double>(it - m_sections.begin() + 1) : 0);
     m_valid.setAndConfirm(!m_sections.empty() ? 1 : 0);
 }

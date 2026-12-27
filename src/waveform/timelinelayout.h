@@ -15,7 +15,9 @@ struct TimelineLayout final {
     using Frame = audio::FramePos;
     using Bar = MusicalTimeline::Bar;
     using Snapshot = MusicalTimeline::Snapshot;
-    enum class Snap { Free, Beat, Bar };
+    enum class Snap { Free,
+        Beat,
+        Bar };
 
     TimelineLayout() = default;
     TimelineLayout(Snapshot snapshot, const BeatsPointer& grid);

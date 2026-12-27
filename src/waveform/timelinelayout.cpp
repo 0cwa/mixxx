@@ -96,8 +96,14 @@ void TimelineLayout::paintOverview(QPainter* painter,
         const auto x = point.frame.value() * scale;
         const auto alpha = point.source == MusicalTimeline::Source::Generated ? 130 : 240;
         if (point.kind == MusicalTimeline::Kind::SectionEdge) {
-            const bool focus = point.source != MusicalTimeline::Source::Generated && ++section == selected;
-            tick(x, height * 0.52, height, focus ? QColor(Qt::white) : QColor(114, 198, 250, alpha), 2);
+            const bool focus =
+                    point.source != MusicalTimeline::Source::Generated &&
+                    ++section == selected;
+            tick(x,
+                    height * 0.52,
+                    height,
+                    focus ? QColor(Qt::white) : QColor(114, 198, 250, alpha),
+                    2);
             if (focus) {
                 tick(x - 2, height * 0.85, height, QColor(114, 198, 250), 6);
             }

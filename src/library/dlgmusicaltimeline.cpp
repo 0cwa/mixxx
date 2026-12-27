@@ -29,7 +29,12 @@ namespace {
 constexpr int kFrame = Qt::UserRole;
 constexpr int kId = Qt::UserRole + 1;
 constexpr int kMeter = Qt::UserRole + 2;
-enum Meter { Four, Three, Compound, Seven, Custom, Unknown };
+enum Meter { Four,
+    Three,
+    Compound,
+    Seven,
+    Custom,
+    Unknown };
 
 QPushButton* button(QWidget* parent, const QString& text, const char* name) {
     auto* result = new QPushButton(text, parent);
@@ -89,7 +94,9 @@ DlgMusicalTimeline::DlgMusicalTimeline(
     frameLabel->setBuddy(m_frame);
     position->addWidget(frameLabel);
     position->addWidget(m_frame);
-    connect(m_frame, &QDoubleSpinBox::valueChanged, this, [this](double value) { cursor(Frame(value)); });
+    connect(m_frame, &QDoubleSpinBox::valueChanged, this, [this](double value) {
+        cursor(Frame(value));
+    });
     m_time = new QLabel(m_body);
     m_time->setObjectName("cursorTime");
     position->addWidget(m_time, 1);
@@ -119,12 +126,18 @@ DlgMusicalTimeline::DlgMusicalTimeline(
     m_list->setRootIsDecorated(false);
     m_list->setAlternatingRowColors(true);
     m_list->setUniformRowHeights(true);
-    m_list->setHeaderLabels({tr("Time"), tr("Bar"), tr("Event"), tr("Role or meter"), tr("Source")});
+    m_list->setHeaderLabels({tr("Time"),
+            tr("Bar"),
+            tr("Event"),
+            tr("Role or meter"),
+            tr("Source")});
     m_list->header()->setStretchLastSection(false);
     m_list->header()->setSectionResizeMode(QHeaderView::ResizeToContents);
     m_list->header()->setSectionResizeMode(3, QHeaderView::Stretch);
     main->addWidget(m_list, 1);
-    connect(m_list, &QTreeWidget::currentItemChanged, this,
+    connect(m_list,
+            &QTreeWidget::currentItemChanged,
+            this,
             [this](QTreeWidgetItem* item) { selectRow(item); });
 
     auto* commands = new QVBoxLayout;
@@ -163,8 +176,12 @@ DlgMusicalTimeline::DlgMusicalTimeline(
     m_meter = new QComboBox(meter);
     m_meter->setObjectName("meter");
     m_meter->setAccessibleName(tr("Meter"));
-    m_meter->addItems({tr("4/4"), tr("3/4"), tr("6/8 (3 + 3)"), tr("7/8 (2 + 2 + 3)"),
-            tr("Custom pulses"), tr("Unknown")});
+    m_meter->addItems({tr("4/4"),
+            tr("3/4"),
+            tr("6/8 (3 + 3)"),
+            tr("7/8 (2 + 2 + 3)"),
+            tr("Custom pulses"),
+            tr("Unknown")});
     grid->addWidget(m_meter, 0, 0);
     m_pulses = new QSpinBox(meter);
     m_pulses->setRange(1, 64);
@@ -196,7 +213,8 @@ DlgMusicalTimeline::DlgMusicalTimeline(
         m_first->setEnabled(index != Unknown);
         m_restart->setEnabled(index != Unknown);
         if (index != Custom) {
-            m_pulses->setValue(index == Four ? 4 : index == Compound ? 2 : 3);
+            m_pulses->setValue(index == Four ? 4 : index == Compound ? 2
+                                                                     : 3);
             m_pulses->setVisible(index != Unknown);
         } else {
             m_pulses->setVisible(true);
@@ -254,7 +272,9 @@ void DlgMusicalTimeline::read(bool saving) {
     m_busy = true;
     updateActions();
     status(saving ? tr("Checking audio before saving…") : tr("Reading the waveform…"));
-    m_reader.start(this, m_track->getLocation(), !saving,
+    m_reader.start(this,
+            m_track->getLocation(),
+            !saving,
             [this, saving](mixxx::TimelineReader::Result result) {
                 m_busy = false;
                 if (!m_manager) {
@@ -264,10 +284,14 @@ void DlgMusicalTimeline::read(bool saving) {
                 }
                 if (saving) {
                     if (!m_editor->matches(result.source)) {
-                        status(tr("Audio changed or could not be read. Your draft is still open."), true);
+                        status(tr("Audio changed or could not be read. Your "
+                                  "draft is still open."),
+                                true);
                     } else if (m_manager->saveTrack(m_track, &*m_editor) !=
                             TrackCollectionManager::SaveTrackResult::Saved) {
-                        status(tr("Could not save. Check the grid and library. Your draft is still open."), true);
+                        status(tr("Could not save. Check the grid and library. "
+                                  "Your draft is still open."),
+                                true);
                     } else {
                         accept();
                         return;
@@ -281,22 +305,34 @@ void DlgMusicalTimeline::read(bool saving) {
                 case Editor::Status::Ready:
                     m_editor.emplace(std::move(editor));
                     m_strip->setWaveform(std::move(result.peaks));
-                    m_frame->setRange(0, m_editor->snapshot()->identity().end.value() - 0.000001);
+                    m_frame->setRange(0,
+                            m_editor->snapshot()->identity().end.value() -
+                                    0.000001);
                     refresh();
                     m_frame->setFocus();
-                    status(tr("Click the waveform or enter a source frame to place a marker."));
+                    status(
+                            tr("Click the waveform or enter a source frame to "
+                               "place a marker."));
                     break;
                 case Editor::Status::Replaced:
-                    status(tr("Different audio at this location. Saved edits have been preserved."), true);
+                    status(tr("Different audio at this location. Saved edits "
+                              "have been preserved."),
+                            true);
                     break;
                 case Editor::Status::Unsupported:
-                    status(tr("A newer timeline format is present. Editing is disabled."), true);
+                    status(tr("A newer timeline format is present. Editing is "
+                              "disabled."),
+                            true);
                     break;
                 case Editor::Status::Invalid:
-                    status(tr("The saved timeline is invalid. No edits were applied."), true);
+                    status(tr("The saved timeline is invalid. No edits were "
+                              "applied."),
+                            true);
                     break;
                 default:
-                    status(tr("Could not open this track. Check the local audio file and library."), true);
+                    status(tr("Could not open this track. Check the local "
+                              "audio file and library."),
+                            true);
                 }
                 updateActions();
             });
@@ -311,7 +347,8 @@ const DlgMusicalTimeline::Timeline::Point* DlgMusicalTimeline::selected() const 
         return nullptr;
     }
     const auto& points = m_editor->snapshot()->points();
-    const auto it = std::find_if(points.begin(), points.end(),
+    const auto it = std::find_if(points.begin(),
+            points.end(),
             [this](const auto& point) { return point.id == m_selection; });
     return it != points.end() ? &*it : nullptr;
 }
@@ -336,14 +373,18 @@ void DlgMusicalTimeline::updateActions() {
 QString DlgMusicalTimeline::timeText(Frame frame) const {
     const auto rate = m_editor->snapshot()->identity().rate.value();
     const auto ms = qRound64(frame.value() * 1000 / rate);
-    return QStringLiteral("%1:%2.%3").arg(ms / 60000).arg(ms / 1000 % 60, 2, 10, QLatin1Char('0'))
+    return QStringLiteral("%1:%2.%3")
+            .arg(ms / 60000)
+            .arg(ms / 1000 % 60, 2, 10, QLatin1Char('0'))
             .arg(ms % 1000, 3, 10, QLatin1Char('0'));
 }
 
 QString DlgMusicalTimeline::barText(Frame frame) const {
     const auto& bars = m_strip->view().bars;
-    auto it = std::upper_bound(bars.begin(), bars.end(), frame,
-            [](Frame f, const auto& bar) { return f < bar.start; });
+    auto it = std::upper_bound(
+            bars.begin(), bars.end(), frame, [](Frame f, const auto& bar) {
+                return f < bar.start;
+            });
     if (it != bars.begin()) {
         --it;
         if (it->number) {
@@ -374,8 +415,12 @@ void DlgMusicalTimeline::refresh() {
     const QSignalBlocker blocker(m_list);
     m_list->clear();
     QTreeWidgetItem* current = nullptr;
-    auto row = [&](Frame frame, const QString& kind, const QString& role, const QString& source) {
-        auto* item = new QTreeWidgetItem(m_list, {timeText(frame), barText(frame), kind, role, source});
+    auto row = [&](Frame frame,
+                       const QString& kind,
+                       const QString& role,
+                       const QString& source) {
+        auto* item = new QTreeWidgetItem(
+                m_list, {timeText(frame), barText(frame), kind, role, source});
         item->setData(0, kFrame, frame.value());
         item->setToolTip(0, tr("Source frame %1").arg(QString::number(frame.value(), 'g', 16)));
         item->setToolTip(3, role);
@@ -391,16 +436,23 @@ void DlgMusicalTimeline::refresh() {
                 for (auto count : segment->groups) {
                     groups.append(QString::number(count));
                 }
-                meter = std::all_of(segment->groups.begin(), segment->groups.end(),
+                meter = std::all_of(segment->groups.begin(),
+                                segment->groups.end(),
                                 [](uint32_t count) { return count == 1; })
-                        ? QStringLiteral("%1/%2").arg(segment->pulses).arg(segment->denominator)
-                        : QStringLiteral("(%1)/%2").arg(groups.join("+")).arg(segment->denominator);
+                        ? QStringLiteral("%1/%2")
+                                  .arg(segment->pulses)
+                                  .arg(segment->denominator)
+                        : QStringLiteral("(%1)/%2")
+                                  .arg(groups.join("+"))
+                                  .arg(segment->denominator);
             }
             if (segment->firstBarPulses) {
                 meter += tr(" · first %1").arg(segment->firstBarPulses);
             }
             auto* item = row(segment->origin.value_or(Frame(0)),
-                    segment->origin ? tr("Downbeat") : tr("Meter only"), meter, tr("Manual"));
+                    segment->origin ? tr("Downbeat") : tr("Meter only"),
+                    meter,
+                    tr("Manual"));
             item->setData(0, kMeter, index);
             if (m_meterIndex == index) {
                 current = item;
@@ -427,7 +479,8 @@ void DlgMusicalTimeline::refresh() {
         }
         auto* item = row(point.frame,
                 point.kind == Timeline::Kind::SectionEdge ? tr("Section") : tr("Cut"),
-                point.role, source);
+                point.role,
+                source);
         item->setData(0, kId, point.id);
         if (m_selection == point.id) {
             current = item;
@@ -482,7 +535,8 @@ void DlgMusicalTimeline::selectRow(QTreeWidgetItem* item) {
 }
 
 DlgMusicalTimeline::Frame DlgMusicalTimeline::snapped(Frame value) const {
-    return m_strip->view().snap(value, static_cast<mixxx::TimelineLayout::Snap>(m_snap->currentIndex()));
+    return m_strip->view().snap(value,
+            static_cast<mixxx::TimelineLayout::Snap>(m_snap->currentIndex()));
 }
 
 void DlgMusicalTimeline::finishEdit(bool changed, const QString& error) {
@@ -502,7 +556,8 @@ void DlgMusicalTimeline::add(Timeline::Kind kind) {
     }
     const auto id = QUuid::createUuid();
     const auto role = kind == Timeline::Kind::SectionEdge ? m_role->text().trimmed() : QString();
-    const auto changed = m_editor->edit(revision(), {id, frame, kind, Timeline::Source::Manual, role});
+    const auto changed = m_editor->edit(
+            revision(), {id, frame, kind, Timeline::Source::Manual, role});
     if (changed) {
         m_selection = id;
         m_meterIndex = -1;
@@ -523,7 +578,9 @@ void DlgMusicalTimeline::move(Frame frame, bool snap) {
             ? m_role->text().trimmed()
             : selected()->role;
     const auto changed = m_editor->move(revision(), m_selection, target, role);
-    finishEdit(changed, tr("Choose a different frame between neighboring markers or change the role."));
+    finishEdit(changed,
+            tr("Choose a different frame between neighboring markers or change "
+               "the role."));
 }
 
 void DlgMusicalTimeline::nudge(double amount) {
@@ -545,18 +602,25 @@ void DlgMusicalTimeline::remove() {
     const auto position = timeText(point->frame);
     const auto question = merge
             ? tr("Remove the boundary at %1 and merge this section into the previous one? "
-                 "The following section keeps its own boundary. Playable cuts stay in place.").arg(position)
+                 "The following section keeps its own boundary. Playable cuts stay in place.")
+                      .arg(position)
             : tr("Remove the playable cut at %1? Section boundaries stay in place.").arg(position);
-    if (QMessageBox::question(this, merge ? tr("Merge sections") : tr("Remove cut"), question,
-                QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::Yes) {
-        finishEdit(m_editor->remove(expected, id), tr("The selected marker changed. Select it again."));
+    if (QMessageBox::question(this,
+                merge ? tr("Merge sections") : tr("Remove cut"),
+                question,
+                QMessageBox::Yes | QMessageBox::No,
+                QMessageBox::No) == QMessageBox::Yes) {
+        finishEdit(m_editor->remove(expected, id),
+                tr("The selected marker changed. Select it again."));
     }
 }
 
 void DlgMusicalTimeline::setMeter() {
     const auto frame = snapped(m_cursor);
     if (!frame.isValid()) {
-        status(tr("No snap target. Use Beat to place a downbeat on the grid, or Free to keep the frame."), true);
+        status(tr("No snap target. Use Beat to place a downbeat on the grid, "
+                  "or Free to keep the frame."),
+                true);
         return;
     }
     Timeline::MeterSection section;
@@ -588,7 +652,9 @@ void DlgMusicalTimeline::setMeter() {
     if (!sections.empty() && !sections.front().origin) {
         sections.clear();
     }
-    auto it = std::lower_bound(sections.begin(), sections.end(), frame,
+    auto it = std::lower_bound(sections.begin(),
+            sections.end(),
+            frame,
             [](const auto& value, Frame f) { return *value.origin < f; });
     const auto index = static_cast<int>(it - sections.begin());
     if (it != sections.end() && it->origin == frame) {
@@ -602,8 +668,10 @@ void DlgMusicalTimeline::setMeter() {
         m_meterIndex = index;
     }
     finishEdit(changed, tr("No meter change at this position."));
-    if (changed && section.pulses && !std::binary_search(
-                m_strip->view().pulses.begin(), m_strip->view().pulses.end(), frame)) {
+    if (changed && section.pulses &&
+            !std::binary_search(m_strip->view().pulses.begin(),
+                    m_strip->view().pulses.end(),
+                    frame)) {
         status(tr("Origin stored off the grid. Use Beat snap to see numbered bars."));
     }
 }
@@ -613,7 +681,8 @@ void DlgMusicalTimeline::removeMeter() {
     if (m_meterIndex >= 0 && static_cast<size_t>(m_meterIndex) < sections.size()) {
         sections.erase(sections.begin() + m_meterIndex);
         m_meterIndex = -1;
-        finishEdit(m_editor->setMeter(revision(), std::move(sections)), tr("Could not clear this origin."));
+        finishEdit(m_editor->setMeter(revision(), std::move(sections)),
+                tr("Could not clear this origin."));
     }
 }
 

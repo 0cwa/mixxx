@@ -23,8 +23,12 @@ class WTimelineStrip;
 class DlgMusicalTimeline final : public QDialog {
     Q_OBJECT
   public:
-    DlgMusicalTimeline(TrackCollectionManager* manager, TrackPointer track, QWidget* parent = nullptr);
-    static void showFor(TrackCollectionManager* manager, const TrackPointer& track, QWidget* parent);
+    DlgMusicalTimeline(TrackCollectionManager* manager,
+            TrackPointer track,
+            QWidget* parent = nullptr);
+    static void showFor(TrackCollectionManager* manager,
+            const TrackPointer& track,
+            QWidget* parent);
 
   protected:
     void reject() override;

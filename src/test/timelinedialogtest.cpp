@@ -33,7 +33,8 @@ class TimelineDialogTest : public LibraryTest {
                 track->getSampleRate(), Frame(0), mixxx::Bpm(120))));
         track->setMainCuePosition(Frame(1337));
         track->setBpmLocked(true);
-        ASSERT_EQ(trackCollectionManager()->saveTrack(track), TrackCollectionManager::SaveTrackResult::Saved);
+        ASSERT_EQ(trackCollectionManager()->saveTrack(track),
+                TrackCollectionManager::SaveTrackResult::Saved);
         ASSERT_NO_FATAL_FAILURE(open());
     }
 
@@ -210,8 +211,9 @@ TEST_F(TimelineDialogTest, DragScreensNeighborsAndGrabLossThenCancelDiscardsEver
 
 TEST_F(TimelineDialogTest, RefusedWriteKeepsTheDraftForRetry) {
     ASSERT_NO_FATAL_FAILURE(click("cut"));
-    ASSERT_NO_FATAL_FAILURE(exec("CREATE TEMP TRIGGER refuse_edit BEFORE INSERT ON track_structure "
-                                  "BEGIN SELECT RAISE(IGNORE); END"));
+    ASSERT_NO_FATAL_FAILURE(exec(
+            "CREATE TEMP TRIGGER refuse_edit BEFORE INSERT ON track_structure "
+            "BEGIN SELECT RAISE(IGNORE); END"));
     ASSERT_NO_FATAL_FAILURE(click("saveTimeline"));
     ASSERT_TRUE(QTest::qWaitFor([this] { return frame->isEnabled(); }, 5000));
     EXPECT_TRUE(dialog->isVisible());

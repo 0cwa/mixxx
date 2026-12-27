@@ -2,15 +2,15 @@
 
 #include <QDialog>
 #include <QDoubleSpinBox>
-#include <QLineEdit>
-#include <QPushButton>
-#include <QTest>
-#include <QTreeWidget>
 #include <QEvent>
 #include <QFile>
 #include <QFileDialog>
+#include <QLineEdit>
+#include <QPushButton>
 #include <QTemporaryDir>
+#include <QTest>
 #include <QTimer>
+#include <QTreeWidget>
 #include <memory>
 #include <vector>
 
@@ -20,16 +20,16 @@
 #include "library/library.h"
 #include "library/trackcollection.h"
 #include "library/trackcollectionmanager.h"
-#include "widget/woverview.h"
-#include "widget/wtrackmenu.h"
-#include "qml/qmlwaveformoverview.h"
 #include "qml/qmllibraryproxy.h"
 #include "qml/qmltrackproxy.h"
+#include "qml/qmlwaveformoverview.h"
 #include "test/mixxxtest.h"
 #include "track/beats.h"
 #include "track/track.h"
 #include "util/cmdlineargs.h"
 #include "util/versionstore.h"
+#include "widget/woverview.h"
+#include "widget/wtrackmenu.h"
 
 namespace {
 
@@ -120,10 +120,18 @@ TEST_F(QmlLibraryProxyTest, LegacyAndQmlOverviewUseTheSameFrameAndRespectVisibil
     auto editor = dao.openTimeline(track.get(), mixxx::TimelineSource::read(path));
     ASSERT_TRUE(editor.snapshot());
     const auto end = editor.snapshot()->identity().end;
-    ASSERT_TRUE(editor.edit(0, {QUuid::createUuid(), end * 0.25, Timeline::Kind::SectionEdge,
-                                      Timeline::Source::Manual, "Break"}));
-    ASSERT_TRUE(editor.edit(1, {QUuid::createUuid(), end * 0.75, Timeline::Kind::PlayableCut,
-                                      Timeline::Source::Manual, {}}));
+    ASSERT_TRUE(editor.edit(0,
+            {QUuid::createUuid(),
+                    end * 0.25,
+                    Timeline::Kind::SectionEdge,
+                    Timeline::Source::Manual,
+                    "Break"}));
+    ASSERT_TRUE(editor.edit(1,
+            {QUuid::createUuid(),
+                    end * 0.75,
+                    Timeline::Kind::PlayableCut,
+                    Timeline::Source::Manual,
+                    {}}));
     ASSERT_EQ(manager->saveTrack(track, &editor), TrackCollectionManager::SaveTrackResult::Saved);
     const QString group("[Channel1]");
     auto* visible = ControlObject::getControl(group, "timeline_visible");
