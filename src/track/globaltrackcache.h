@@ -159,6 +159,8 @@ private:
             TrackPointer&& strongPtr,
             TrackRef&& trackRef);
 
+    void finishLookup();
+
     GlobalTrackCacheLookupResult m_lookupResult;
 
     TrackPointer m_strongPtr;
@@ -258,8 +260,6 @@ class GlobalTrackCache : public QObject {
             const TrackPointer& strongPtr,
             const TrackRef& trackRef,
             TrackId trackId);
-
-    void discardIncompleteTrack();
 
     void purgeTrackId(TrackId trackId);
 

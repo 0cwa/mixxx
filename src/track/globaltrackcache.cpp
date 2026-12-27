@@ -174,15 +174,23 @@ GlobalTrackCacheResolver::GlobalTrackCacheResolver(
 
 GlobalTrackCacheResolver::~GlobalTrackCacheResolver() {
     if (m_pInstance) {
-        // Temporarily obtain the lock to guard access to m_isTrackCompleted.
-        // Will be released by the parent class destructor
-        // ~GlobalTrackCacheLocker().
         m_pInstance->m_mutex.lock();
-        // Only one GlobalTrackCacheResolver has access to the unique
-        // incomplete Track. Others are suspended during construction.
-        // This call wakes them up.
-        m_pInstance->discardIncompleteTrack();
+        finishLookup();
     }
+}
+
+void GlobalTrackCacheResolver::finishLookup() {
+    // Only the resolver that allocated a track owns the pending metadata
+    // load. A cache hit (including a reimport after purge) can complete
+    // while another track is still being loaded.
+    if (m_lookupResult == GlobalTrackCacheLookupResult::Miss) {
+        DEBUG_ASSERT(m_strongPtr == m_pInstance->m_incompleteTrack);
+        m_pInstance->m_incompleteTrack.reset();
+        m_pInstance->m_isTrackCompleted.wakeAll();
+    }
+    // Dropping the last reference in ~GlobalTrackCacheResolver may evict
+    // the track synchronously on the main thread and lock the cache again.
+    unlockCache();
 }
 
 void GlobalTrackCacheResolver::initLookupResult(
@@ -213,7 +221,7 @@ void GlobalTrackCacheResolver::initTrackIdAndUnlockCache(TrackId trackId) {
                 trackId);
         DEBUG_ASSERT(m_trackRef.getId() == trackId);
     }
-    unlockCache();
+    finishLookup();
     DEBUG_ASSERT(m_trackRef == createTrackRef(*m_strongPtr));
 }
 
@@ -776,9 +784,6 @@ TrackRef GlobalTrackCache::initTrackId(
     EvictAndSaveFunctor* pDel = std::get_deleter<EvictAndSaveFunctor>(strongPtr);
     DEBUG_ASSERT(pDel);
 
-    DEBUG_ASSERT(strongPtr == m_incompleteTrack);
-    discardIncompleteTrack();
-
     // Insert item by id
     DEBUG_ASSERT(m_tracksById.find(trackId) == m_tracksById.end());
     m_tracksById.insert(std::make_pair(
@@ -790,11 +795,6 @@ TrackRef GlobalTrackCache::initTrackId(
     DEBUG_ASSERT(m_tracksById.find(trackId) != m_tracksById.end());
 
     return trackRefWithId;
-}
-
-void GlobalTrackCache::discardIncompleteTrack() {
-    m_incompleteTrack = nullptr;
-    m_isTrackCompleted.wakeAll();
 }
 
 void GlobalTrackCache::purgeTrackId(TrackId trackId) {
