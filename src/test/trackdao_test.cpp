@@ -198,11 +198,13 @@ TEST_F(TrackDAOTest, LoadMovedTrackBeforeRelocationNotification) {
     ASSERT_EQ(moved.size(), 1);
     ASSERT_TRUE(dao.addTracksFinish());
 
-    // The scanner's queued notification hasn't reached the GUI thread.
-    EXPECT_EQ(getOrAddTrackByLocation(current), loaded);
+    // Load another deck from the library table before the scanner's
+    // queued notification reaches the GUI thread. The table only has an ID.
+    EXPECT_EQ(trackCollectionManager()->getTrackById(loaded->getId()), loaded);
     EXPECT_EQ(loaded->getLocation(), current);
     EXPECT_EQ(loaded->getTitle(), QStringLiteral("Deck edit"));
     EXPECT_EQ(GlobalTrackCacheLocker().lookupTrackByRef(TrackRef::fromFilePath(current)), loaded);
+    EXPECT_EQ(getOrAddTrackByLocation(current), loaded);
 }
 
 // Regression test for the bug where a BPM-locked track without a beatgrid
