@@ -20,10 +20,12 @@ struct PhraseBoundary final {
     double confidence;
     std::optional<Role> role;
     double seconds;
+    /// Only supply levels for subdivision on a steady four-beat grid.
     static std::vector<PhraseBoundary> decode(
             std::span<const PhraseModel::Output> frames,
             float threshold,
-            std::span<const double> downbeats = {});
+            std::span<const double> downbeats = {},
+            std::span<const PhraseFeatures::Levels> levels = {});
 };
 
 } // namespace mixxx

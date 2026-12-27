@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "dsp/transforms/FFT.h"
+
 #include "util/fpclassify.h"
 
 namespace mixxx {
@@ -23,7 +24,7 @@ float dot(const T& a, const T& b) {
 float level(float value) {
     return std::log(std::max(value, 1.0e-6f));
 }
-} // namespace
+}
 
 PhraseFeatures::PhraseFeatures(int rate, int channels)
         : m_rate(rate),
@@ -55,10 +56,7 @@ PhraseFeatures::~PhraseFeatures() = default;
 bool PhraseFeatures::append(std::span<const float> samples) {
     if (!m_fft || samples.size() % m_channels != 0 ||
             samples.size() > static_cast<size_t>(m_rate) * m_channels * 2 ||
-            !std::all_of(samples.begin(), samples.end(), [](float v) {
-                return util_isfinite(static_cast<double>(v)) &&
-                        std::abs(v) < 64;
-            })) {
+            !std::all_of(samples.begin(), samples.end(), [](float v) { return util_isfinite(static_cast<double>(v)) && std::abs(v) < 64; })) {
         m_fft.reset();
         return false;
     }
@@ -95,12 +93,19 @@ void PhraseFeatures::analyze(const float* samples) {
         }
     }
     Frame f{};
+    float subBass = 0;
     for (int band = 0; band < kBands; ++band) {
         const float power = spectrum[band] / m_channels;
+        // The first five quarter-octave bands extend to about 83 Hz.
+        if (band < 5) {
+            subBass += power;
+        }
         f[0] += power;
         f[1 + (band >= 8) + (band >= 20)] += power;
         spectrum[band] = std::sqrt(std::sqrt(power));
     }
+    m_levels.push_back({0.5f * std::log(std::max(f[0], 1.0e-10f)),
+            0.5f * std::log(std::max(subBass, 1.0e-10f))});
     for (int j = 0; j < 4; ++j) {
         f[j] = 0.5f * level(f[j] + 1.0e-10f);
     }
@@ -120,7 +125,11 @@ void PhraseFeatures::analyze(const float* samples) {
     m_frames.push_back(f);
 }
 
-std::vector<PhraseFeatures::Frame> PhraseFeatures::finish(const std::atomic_bool* cancel) {
+std::vector<PhraseFeatures::Frame> PhraseFeatures::finish(
+        const std::atomic_bool* cancel, std::vector<Levels>* pLevels) {
+    if (pLevels) {
+        pLevels->clear();
+    }
     if (!m_fft || m_frames.size() < 2) {
         return {};
     }
@@ -195,8 +204,7 @@ std::vector<PhraseFeatures::Frame> PhraseFeatures::finish(const std::atomic_bool
         for (int i = 0; i + lag < count; ++i) {
             prefix[i + 1] = prefix[i] + std::max(0.0f, 1 - dot(m_spectra[i], m_spectra[i + lag]));
             if (i + 1 >= kMatch) {
-                const auto d = static_cast<float>(
-                        (prefix[i + 1] - prefix[i + 1 - kMatch]) / kMatch);
+                const auto d = static_cast<float>((prefix[i + 1] - prefix[i + 1 - kMatch]) / kMatch);
                 auto& before = m_frames[i + lag][col];
                 auto& after = m_frames[i + 1 - kMatch][col + 1];
                 before = std::min(before, d);
@@ -204,7 +212,9 @@ std::vector<PhraseFeatures::Frame> PhraseFeatures::finish(const std::atomic_bool
             }
         }
     }
+    if (pLevels) {
+        *pLevels = std::move(m_levels);
+    }
     return std::move(m_frames);
 }
-
-} // namespace mixxx
+}

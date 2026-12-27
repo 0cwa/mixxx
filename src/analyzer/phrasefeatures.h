@@ -15,11 +15,16 @@ class PhraseFeatures final {
     static constexpr int kFramesPerSecond = 10;
     static constexpr int kInputs = 56;
     using Frame = std::array<float, kInputs>;
+    struct Levels {
+        float full;
+        float subBass;
+    };
 
     PhraseFeatures(int rate, int channels);
     ~PhraseFeatures();
     bool append(std::span<const float> samples);
-    std::vector<Frame> finish(const std::atomic_bool* cancel = nullptr);
+    std::vector<Frame> finish(const std::atomic_bool* cancel = nullptr,
+            std::vector<Levels>* pLevels = nullptr);
 
   private:
     static constexpr int kBands = 32;
@@ -37,6 +42,7 @@ class PhraseFeatures final {
     std::vector<float> m_pending;
     std::vector<Spectrum> m_spectra;
     std::vector<Frame> m_frames;
+    std::vector<Levels> m_levels;
 };
 
 } // namespace mixxx

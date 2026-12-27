@@ -14,10 +14,14 @@ namespace mixxx {
 
 class TimelineSource final {
   public:
+    struct Analysis {
+        std::vector<PhraseModel::Output> scores;
+        std::vector<PhraseFeatures::Levels> levels;
+    };
     static TimelineSource read(const QString& path,
             std::vector<float>* pPeaks = nullptr,
             const std::atomic_bool* pCancel = nullptr,
-            std::vector<PhraseModel::Output>* pScores = nullptr);
+            Analysis* pAnalysis = nullptr);
     bool isCurrent(const QString& path) const;
     bool operator==(const TimelineSource&) const = default;
     qint64 summaryStart() const {

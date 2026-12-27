@@ -37,12 +37,134 @@ std::optional<PhraseBoundary::Role> classify(std::span<const PhraseModel::Output
     }
     return static_cast<PhraseBoundary::Role>(strongest - support.begin());
 }
+
+using Levels = PhraseFeatures::Levels;
+using Output = PhraseModel::Output;
+
+// The difference between bar medians in log amplitude is independent of
+// the track's reference level. Isolated kick or snare hits have little sway.
+Levels median(std::span<const Levels> bar) {
+    std::array<float, 6 * kFps + 1> values{};
+    const auto middle = values.begin() + bar.size() / 2;
+    const auto end = values.begin() + bar.size();
+    auto channel = [&](float Levels::* member) {
+        std::transform(bar.begin(), bar.end(), values.begin(), [member](const Levels& level) {
+            return level.*member;
+        });
+        std::nth_element(values.begin(), middle, end);
+        return *middle;
+    };
+    return {channel(&Levels::full), channel(&Levels::subBass)};
+}
+
+double evidence(std::span<const Output> frames,
+        std::span<const Levels> levels,
+        int left,
+        int center,
+        int right) {
+    const auto a = median(levels.subspan(left, center - left));
+    const auto b = median(levels.subspan(center, right - center));
+    // About 6 dB full-band or 12 dB below 83 Hz is a substantial change.
+    const double full = std::abs(a.full - b.full) / std::log(2.0);
+    const double bass = std::abs(a.subBass - b.subBass) / std::log(4.0);
+    const double change = std::min(1.0, std::max(full, bass));
+    const auto edge = std::max({frames[center - 1][0], frames[center][0], frames[center + 1][0]});
+    const double soft = 1.0 / (1.0 + std::exp(-static_cast<double>(edge)));
+    return 0.5 * soft + 0.5 * change;
+}
+
+// Maximize the joint evidence of a chain of cuts, with a small cost for
+// departing from the preferred length. A flat stretch may stay unsplit.
+void subdivide(std::span<const Output> frames,
+        std::span<const Levels> levels,
+        std::span<const double> grid,
+        double begin,
+        double end,
+        std::optional<PhraseBoundary::Role> role,
+        std::vector<PhraseBoundary>* pResult) {
+    using Role = PhraseBoundary::Role;
+    if (role && role != Role::Intro && role != Role::Outro && role != Role::Groove) {
+        return;
+    }
+    const auto first = std::lower_bound(grid.begin(), grid.end(), begin - 0.125);
+    const auto last = std::lower_bound(first, grid.end(), end - 0.125);
+    int bars = static_cast<int>(last - first);
+    if (bars < 16) {
+        return;
+    }
+    // Count only complete bars. A truncated outro or a shortened input
+    // grid must not furnish a full phrase after the last proposed cut.
+    const double barDuration = last[-1] - last[-2];
+    if (end - last[-1] < barDuration - 0.125) {
+        --bars;
+    }
+    const int preferred = bars >= 80 ? 32 : 16;
+    struct Cut {
+        double score = 0;
+        double confidence = 0;
+        int previous = 0;
+        int bestAligned = 0;
+    };
+    std::vector<Cut> cuts(bars);
+    const auto step = [first](int i) { return static_cast<int>(std::round(first[i] * kFps)); };
+    int best = 0;
+    for (int i = 8; i <= bars - 8; ++i) {
+        auto& cut = cuts[i];
+        cut.bestAligned = cuts[i - 8].bestAligned;
+        cut.confidence = evidence(frames, levels, step(i - 1), step(i), step(i + 1));
+        // Require stronger corroboration for an unlabelled section.
+        const double reward = cut.confidence - (role ? 0.48 : 0.65);
+        if (reward <= 0) {
+            continue;
+        }
+        for (int length : {8, 16, 32}) {
+            if (i < length) {
+                continue;
+            }
+            const double cost = length == preferred ? 0 : 0.10;
+            const int start = i - length;
+            // Allow up to seven pickup bars at the start of the chain.
+            const double prefix = start < 8 ? -0.025 * start : cuts[start].score;
+            if (start >= 8 && prefix == 0) {
+                continue;
+            }
+            const double score = prefix + reward - cost;
+            if (score > cut.score) {
+                cut.score = score;
+                cut.previous = start < 8 ? 0 : start;
+            }
+        }
+        // Preserve the eight-bar phase across uneventful stretches. A
+        // missing intermediate edge must not hide a much later change.
+        if (i >= 24) {
+            const int prior = cuts[i - 24].bestAligned;
+            const double score = cuts[prior].score + reward - 0.15 - (prior ? 0 : 0.025 * (i % 8));
+            if (score > cut.score) {
+                cut.score = score;
+                cut.previous = prior;
+            }
+        }
+        if (cut.score > cuts[cut.bestAligned].score) {
+            cut.bestAligned = i;
+        }
+        if (cut.score > cuts[best].score) {
+            best = i;
+        }
+    }
+    const size_t start = pResult->size();
+    while (best > 0) {
+        pResult->push_back({step(best), cuts[best].confidence, role, first[best]});
+        best = cuts[best].previous;
+    }
+    std::reverse(pResult->begin() + start, pResult->end());
+}
 } // namespace
 
 std::vector<PhraseBoundary> PhraseBoundary::decode(
         std::span<const PhraseModel::Output> frames,
         float threshold,
-        std::span<const double> downbeats) {
+        std::span<const double> downbeats,
+        std::span<const Levels> levels) {
     if (frames.size() < 2 * kMargin + 1 || frames.size() > 2 * 60 * 60 * kFps ||
             !util_isfinite(static_cast<double>(threshold)) || threshold <= 0 || threshold >= 1) {
         return {};
@@ -113,10 +235,8 @@ std::vector<PhraseBoundary> PhraseBoundary::decode(
         }
         result.push_back({step, scores[step], std::nullopt, time});
     }
-    if (result.empty()) {
-        return result;
-    }
-    auto previous = classify(frames.first(result.front().step));
+    const auto opening = classify(frames.first(result.empty() ? count : result.front().step));
+    auto previous = opening;
     size_t kept = 0;
     for (size_t i = 0; i < result.size(); ++i) {
         const int step = result[i].step;
@@ -132,7 +252,32 @@ std::vector<PhraseBoundary> PhraseBoundary::decode(
         previous = role;
     }
     result.resize(kept);
-    return result;
+    if (levels.size() != frames.size() || downbeats.size() < 16 ||
+            !std::all_of(levels.begin(), levels.end(), [](Levels level) {
+                return util_isfinite(static_cast<double>(level.full)) &&
+                        util_isfinite(static_cast<double>(level.subBass));
+            })) {
+        return result;
+    }
+    // Four consecutive beats, each 0.24–1.5 s apart. This also bounds the
+    // one-bar windows used by the median and keeps adjacent steps distinct.
+    for (size_t i = 1; i < downbeats.size(); ++i) {
+        const double bar = downbeats[i] - downbeats[i - 1];
+        if (bar < 0.95 || bar > 6.01) {
+            return result;
+        }
+    }
+    std::vector<PhraseBoundary> phrases;
+    double begin = 0;
+    auto role = opening;
+    for (const auto& edge : result) {
+        subdivide(frames, levels, downbeats, begin, edge.seconds, role, &phrases);
+        phrases.push_back(edge);
+        role = edge.role;
+        begin = edge.seconds;
+    }
+    subdivide(frames, levels, downbeats, begin, static_cast<double>(count) / kFps, role, &phrases);
+    return phrases;
 }
 
 } // namespace mixxx

@@ -84,6 +84,96 @@ TEST(PhraseBoundaryTest, SnapsOnlyNearbyEdgesAndPreservesModelIdentity) {
     }
 }
 
+struct Groove {
+    explicit Groove(int bars)
+            : frames(bars * 20),
+              levels(frames.size()) {
+        for (auto& f : frames) {
+            f[9] = 8;
+        }
+        for (int i = 0; i < bars; ++i) {
+            downbeats.push_back(2.0 * i);
+        }
+    }
+
+    std::vector<PhraseBoundary> decode() const {
+        return PhraseBoundary::decode(frames, 0.85f, downbeats, levels);
+    }
+
+    std::vector<PhraseModel::Output> frames;
+    std::vector<mixxx::PhraseFeatures::Levels> levels;
+    std::vector<double> downbeats;
+};
+
+TEST(PhraseBoundaryTest, SubdividesOnSustainedBarChangesAndSkipsThePickup) {
+    Groove groove(50);
+    for (int i = 18 * 20; i < 34 * 20; ++i) {
+        groove.levels[i].subBass = -1.5f;
+    }
+    const auto edges = groove.decode();
+    ASSERT_EQ(edges.size(), 2);
+    EXPECT_EQ(edges[0].seconds, 36.0);
+    EXPECT_EQ(edges[1].seconds, 68.0);
+    EXPECT_EQ(edges[1].role, PhraseBoundary::Role::Groove);
+    EXPECT_TRUE(PhraseBoundary::decode(groove.frames, 0.85f, groove.downbeats).empty());
+}
+
+TEST(PhraseBoundaryTest, PrefersLongerPhrasesOnExtendedRuns) {
+    Groove groove(96);
+    for (int i = 32 * 20; i < 64 * 20; ++i) {
+        groove.levels[i].full = -1.0f;
+    }
+    const auto edges = groove.decode();
+    ASSERT_EQ(edges.size(), 2);
+    EXPECT_EQ(edges[0].step, 32 * 20);
+    EXPECT_EQ(edges[1].step, 64 * 20);
+}
+
+TEST(PhraseBoundaryTest, KeepsALateChangeWithoutInventingIntermediateCuts) {
+    Groove groove(80);
+    for (int i = 64 * 20; i < 80 * 20; ++i) {
+        groove.levels[i].full = -1;
+    }
+    const auto edges = groove.decode();
+    ASSERT_EQ(edges.size(), 1);
+    EXPECT_EQ(edges[0].step, 64 * 20);
+}
+
+TEST(PhraseBoundaryTest, SkipsFlatSectionsShortTailsAndUnusableBarEvidence) {
+    Groove groove(16);
+    groove.levels[8 * 20].full = -4.0f;
+    EXPECT_TRUE(groove.decode().empty());
+    for (int i = 8 * 20; i < 16 * 20; ++i) {
+        groove.levels[i].full = -1.0f;
+    }
+    ASSERT_EQ(groove.decode().size(), 1);
+    groove.downbeats[2] += 1.5;
+    EXPECT_TRUE(groove.decode().empty());
+    groove.downbeats[2] -= 1.5;
+    groove.levels.back().full = std::numeric_limits<float>::quiet_NaN();
+    EXPECT_TRUE(groove.decode().empty());
+    groove.levels.resize(15 * 20);
+    groove.frames.resize(15 * 20);
+    groove.downbeats.resize(15);
+    EXPECT_TRUE(groove.decode().empty());
+}
+
+TEST(PhraseBoundaryTest, PreservesLabelledBreakdownsAndAdjacentSectionEdges) {
+    Groove groove(48);
+    for (int i = 0; i < 48 * 20; ++i) {
+        if (i < 16 * 20) {
+            groove.frames[i][9] = 0;
+            groove.frames[i][7] = 8;
+        }
+        groove.levels[i].full = i < 8 * 20 || i >= 32 * 20 ? -1 : 0;
+    }
+    groove.frames[16 * 20][0] = groove.frames[16 * 20][1] = 8;
+    const auto edges = groove.decode();
+    ASSERT_EQ(edges.size(), 2);
+    EXPECT_EQ(edges[0].step, 16 * 20);
+    EXPECT_EQ(edges[1].step, 32 * 20);
+}
+
 TEST(PhraseBoundaryTest, RejectsInvalidScoresAndThresholdsWithoutPartialResults) {
     std::vector<PhraseModel::Output> frames(110);
     frames[40][0] = frames[40][1] = 8;
