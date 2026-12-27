@@ -1,11 +1,13 @@
 #include "mixer/timelinedeck.h"
 
 #include <algorithm>
-#include <cmath>
+#include <iterator>
+#include <utility>
 
 #include "library/dao/trackdao.h"
 #include "mixer/basetrackplayer.h"
 #include "track/track.h"
+#include "util/fpclassify.h"
 
 namespace mixxx {
 
@@ -156,7 +158,7 @@ void TimelineDeck::refresh() {
 
 void TimelineDeck::updateBar(double position) {
     uint64_t number = 0;
-    if (m_layout.timeline && std::isfinite(position) && position >= 0 && position < 1) {
+    if (m_layout.timeline && util_isfinite(position) && position >= 0 && position < 1) {
         const auto frame = m_layout.timeline->identity().end * position;
         const auto& bars = m_layout.bars;
         auto at = std::upper_bound(bars.begin(),
