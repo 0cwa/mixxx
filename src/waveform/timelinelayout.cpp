@@ -61,6 +61,18 @@ TimelineLayout::Frame TimelineLayout::snap(Frame position, Snap mode) const {
     return closest;
 }
 
+QPointF TimelineLayout::summaryOffset(
+        QSizeF extent, Qt::Orientation orientation, double firstFrame) const {
+    if (!timeline || firstFrame == 0) {
+        return {};
+    }
+    // The stored waveform covers the decoder's range. The playhead,
+    // cue points and timeline markers all use deck frame zero instead.
+    const auto offset = firstFrame / timeline->identity().end.value();
+    return orientation == Qt::Vertical ? QPointF(0, extent.height() * offset)
+                                       : QPointF(extent.width() * offset, 0);
+}
+
 void TimelineLayout::paintOverview(QPainter* painter,
         QSizeF extent,
         Qt::Orientation orientation,

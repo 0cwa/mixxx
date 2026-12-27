@@ -18,6 +18,9 @@ class TimelineSource final {
             const std::atomic_bool* pCancel = nullptr);
     bool isCurrent(const QString& path) const;
     bool operator==(const TimelineSource&) const = default;
+    qint64 summaryStart() const {
+        return m_summaryStart;
+    }
 
   private:
     friend class ::TrackDAO;
@@ -28,6 +31,7 @@ class TimelineSource final {
     QByteArray m_fingerprint;
     audio::SampleRate m_rate;
     audio::FramePos m_end;
+    qint64 m_summaryStart{0};
 };
 
 class TimelineEditor final {

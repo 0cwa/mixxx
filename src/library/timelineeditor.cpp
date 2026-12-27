@@ -47,6 +47,8 @@ TimelineSource TimelineSource::read(const QString& path,
         return {};
     }
     result.m_end = audio::FramePos(static_cast<double>(remaining.length()));
+    // AnalyzerThread starts its waveform at the first readable frame.
+    result.m_summaryStart = readable.start();
     constexpr SINT kChunkFrames = 8192;
     SampleBuffer buffer(kChunkFrames * channels);
     QCryptographicHash hash(QCryptographicHash::Sha256);
@@ -77,7 +79,8 @@ TimelineSource TimelineSource::read(const QString& path,
         if (pPeaks) {
             const auto* sample = samples.data();
             for (auto frame = range.start(); frame < range.end(); ++frame) {
-                const auto bin = static_cast<size_t>(frame) * binCount / total;
+                const auto bin = static_cast<size_t>(
+                        static_cast<uint64_t>(frame) * binCount / total);
                 for (int channel = 0; channel < channels; ++channel, ++sample) {
                     peaks[bin] = std::max(peaks[bin], std::abs(*sample));
                 }

@@ -835,7 +835,10 @@ void WOverview::drawWaveformPixmap(QPainter* pPainter) {
         m_diffGain = diffGain;
     }
 
+    pPainter->save();
+    pPainter->translate(m_timeline.summaryOffset(size(), m_orientation));
     pPainter->drawImage(rect(), m_waveformImageScaled);
+    pPainter->restore();
 }
 
 void WOverview::drawMinuteMarkers(QPainter* pPainter) {

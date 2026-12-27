@@ -15,6 +15,7 @@ TimelineDeck::TimelineDeck(BaseTrackPlayer* deck, TrackDAO* dao)
           m_dao(dao),
           m_visible(ConfigKey(deck->getGroup(), "timeline_visible")),
           m_visibleTrack(ConfigKey(deck->getGroup(), "timeline_track_id")),
+          m_summaryStart(ConfigKey(deck->getGroup(), "timeline_waveform_start")),
           m_valid(ConfigKey(deck->getGroup(), "phrase_valid")),
           m_count(ConfigKey(deck->getGroup(), "phrase_count")),
           m_selected(ConfigKey(deck->getGroup(), "phrase_selected")),
@@ -26,6 +27,7 @@ TimelineDeck::TimelineDeck(BaseTrackPlayer* deck, TrackDAO* dao)
           m_position(deck->getGroup(), QStringLiteral("playposition"), this) {
     for (auto* control : {&m_visible,
                  &m_visibleTrack,
+                 &m_summaryStart,
                  &m_valid,
                  &m_count,
                  &m_selected,
@@ -113,6 +115,7 @@ void TimelineDeck::open() {
 void TimelineDeck::clear() {
     m_visible.setAndConfirm(0);
     m_visibleTrack.setAndConfirm(0);
+    m_summaryStart.setAndConfirm(0);
     m_layout = {};
     m_focus = {};
     m_sections.clear();
@@ -146,6 +149,7 @@ void TimelineDeck::refresh() {
     }
     feedback();
     updateBar(m_position.get());
+    m_summaryStart.setAndConfirm(m_source.summaryStart());
     m_visibleTrack.setAndConfirm(m_track->getId().toVariant().toDouble());
     m_visible.setAndConfirm(1);
 }

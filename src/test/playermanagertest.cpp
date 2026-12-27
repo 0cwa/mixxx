@@ -296,7 +296,6 @@ TEST_F(PlayerManagerTest, RapidReplacementAndEjectCannotPublishAnOldTimeline) {
     auto prepared = getOrAddTrackByLocation(getTestDir().filePath(QStringLiteral("sine-30.wav")));
     auto other = getOrAddTrackByLocation(getTestDir().filePath(kTrackLocationTest1));
     ASSERT_TRUE(prepared && other);
-    ASSERT_TRUE(dao.setTimelineVisible({prepared->getId()}, true));
     const auto visible = [deck] {
         return ControlObject::get(ConfigKey(deck->getGroup(), "timeline_visible")) > 0;
     };
@@ -315,15 +314,20 @@ TEST_F(PlayerManagerTest, RapidReplacementAndEjectCannotPublishAnOldTimeline) {
         }
     };
     ASSERT_NO_FATAL_FAILURE(load(prepared));
-    ASSERT_TRUE(QTest::qWaitFor(visible, 5000));
+    // Start the background read and replace the deck before its queued
+    // completion has a chance to publish the prepared track.
+    ASSERT_TRUE(dao.setTimelineVisible({prepared->getId()}, true));
+    ASSERT_FALSE(visible());
     ASSERT_NO_FATAL_FAILURE(load(other));
     EXPECT_FALSE(visible());
     ASSERT_TRUE(QTest::qWaitFor([&] { return deck->getLoadedTrack() == other; }, 5000));
     EXPECT_FALSE(visible());
+    ASSERT_TRUE(dao.setTimelineVisible({prepared->getId()}, false));
     ASSERT_NO_FATAL_FAILURE(load(prepared));
-    ASSERT_TRUE(QTest::qWaitFor(visible, 5000));
     QTest::qWait(kUnreplaceDelay + 1);
     m_pEngine->process(1024);
+    ASSERT_TRUE(dao.setTimelineVisible({prepared->getId()}, true));
+    ASSERT_FALSE(visible());
     deck->slotEjectTrack(1.0);
     ASSERT_TRUE(QTest::qWaitFor([&] {
         m_pEngine->process(1024);

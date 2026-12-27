@@ -226,6 +226,7 @@ void QmlWaveformOverview::paint(QPainter* pPainter) {
     }
 
     pPainter->save();
+    pPainter->translate(m_timeline.summaryOffset(QSizeF(width(), height()), Qt::Horizontal));
     if (!m_stereo) {
         pPainter->translate(0.0, height());
         pPainter->scale(width() / desiredWidth,

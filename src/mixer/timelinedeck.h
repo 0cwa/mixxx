@@ -42,6 +42,7 @@ class TimelineDeck final : public QObject {
     bool m_prevDown{false};
     ControlObject m_visible;
     ControlObject m_visibleTrack;
+    ControlObject m_summaryStart;
     ControlObject m_valid;
     ControlObject m_count;
     ControlObject m_selected;

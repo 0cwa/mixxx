@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QColor>
+#include <QPointF>
 #include <QSizeF>
 #include <vector>
 
@@ -22,6 +23,7 @@ struct TimelineLayout final {
     TimelineLayout() = default;
     TimelineLayout(Snapshot snapshot, const BeatsPointer& grid);
     Frame snap(Frame position, Snap mode) const;
+    QPointF summaryOffset(QSizeF extent, Qt::Orientation orientation, double firstFrame) const;
     void paintOverview(QPainter* painter,
             QSizeF extent,
             Qt::Orientation orientation,

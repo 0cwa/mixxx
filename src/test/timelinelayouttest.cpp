@@ -46,6 +46,32 @@ TEST(TimelineLayoutTest, SnapTiesPreferEarlierPulseAndNeverSelectTheExclusiveEnd
     EXPECT_EQ(missing.snap(Frame(500.5), Snap::Free), Frame(500.5));
 }
 
+TEST(TimelineLayoutTest, SummaryTransientAndCutShareTheDeckClock) {
+    const auto view = layout();
+    // The cut is at frame 96000. Render one summary pixel per 240 frames.
+    for (auto orientation : {Qt::Horizontal, Qt::Vertical}) {
+        const bool vertical = orientation == Qt::Vertical;
+        for (int firstFrame : {-2160, 0, 2160}) {
+            QImage image(vertical ? 80 : 800, vertical ? 800 : 80, QImage::Format_ARGB32);
+            image.fill(Qt::transparent);
+            QPainter painter(&image);
+            painter.save();
+            painter.translate(view.summaryOffset(image.size(), orientation, firstFrame));
+            const auto peak = (96000 - firstFrame) / 240;
+            painter.fillRect(vertical ? QRect(0, peak, 80, 1) : QRect(peak, 0, 1, 80), Qt::green);
+            painter.restore();
+            view.paintOverview(&painter, image.size(), orientation);
+            painter.end();
+            const auto color = [&](int y) {
+                return vertical ? image.pixelColor(y, 400) : image.pixelColor(400, y);
+            };
+            EXPECT_EQ(color(35), QColor(Qt::green));
+            EXPECT_GT(color(7).red(), 230);
+            EXPECT_GT(color(68).blue(), 220);
+        }
+    }
+}
+
 TEST(TimelineLayoutTest, PickupCutAndSectionStayAlignedAcrossResizeAndOrientation) {
     const auto view = layout();
     for (auto orientation : {Qt::Horizontal, Qt::Vertical}) {

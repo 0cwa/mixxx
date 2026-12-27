@@ -25,6 +25,7 @@ void TimelineOverview::setGroup(const QString& group, std::function<void()> chan
     m_visible = bind(QStringLiteral("timeline_visible"));
     m_id = bind(QStringLiteral("timeline_track_id"));
     m_selected = bind(QStringLiteral("phrase_selected"));
+    m_summaryStart = bind(QStringLiteral("timeline_waveform_start"));
     refresh();
 }
 
@@ -45,13 +46,15 @@ void TimelineOverview::refresh() {
             track->getId().isValid() && track->getId().toVariant().toDouble() == m_id->get();
     const auto state = visible ? track->getMusicalTimeline() : nullptr;
     const auto selected = state && m_selected ? static_cast<int>(m_selected->get()) : 0;
-    if (state == m_layout.timeline && selected == m_focus) {
+    const auto firstFrame = state && m_summaryStart ? m_summaryStart->get() : 0;
+    if (state == m_layout.timeline && selected == m_focus && firstFrame == m_firstFrame) {
         return;
     }
     if (state != m_layout.timeline) {
         m_layout = state ? TimelineLayout(state, track->getBeats()) : TimelineLayout();
     }
     m_focus = selected;
+    m_firstFrame = firstFrame;
     if (m_changed) {
         m_changed();
     }
