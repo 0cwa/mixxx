@@ -588,8 +588,13 @@ void TrackDAO::slotDatabaseTracksRelocated(const QList<RelocatedTrack>& relocate
     QSet<TrackId> removedTrackIds;
     QSet<TrackId> changedTrackIds;
     for (const auto& relocatedTrack : std::as_const(relocatedTracks)) {
-        const auto changedTrackId = relocatedTrack.updatedTrackRef().getId();
+        const auto updated = relocatedTrack.updatedTrackRef();
+        const auto changedTrackId = updated.getId();
         DEBUG_ASSERT(changedTrackId.isValid());
+        const auto cached = GlobalTrackCacheLocker().lookupTrackById(changedTrackId);
+        if (cached && cached->getLocation() == relocatedTrack.deletedTrackLocation()) {
+            GlobalTrackCacheLocker().relocateCachedTrack(cached, updated.getLocation());
+        }
         DEBUG_ASSERT(!removedTrackIds.contains(changedTrackId));
         changedTrackIds.insert(changedTrackId);
         const auto removedTrackId = relocatedTrack.deletedTrackId();
@@ -2402,23 +2407,27 @@ TrackPointer TrackDAO::getOrAddTrack(
     VERIFY_OR_DEBUG_ASSERT(trackRef.hasLocation()) {
         return {};
     }
-    TrackPointer pTrack = GlobalTrackCacheLocker().lookupTrackByRef(trackRef);
+    // A move may already be committed while its notification is still
+    // queued for the GUI thread. Reuse the loaded track and its edits.
+    const auto loadByLocation = [this, &trackRef]() -> TrackPointer {
+        const auto& location = trackRef.getLocation();
+        auto track = getTrackById(getTrackIdByLocation(location));
+        if (track && track->getLocation() != location &&
+                !GlobalTrackCacheLocker().relocateCachedTrack(track, location)) {
+            return {};
+        }
+        return track;
+    };
+    auto pTrack = GlobalTrackCacheLocker().lookupTrackByRef(trackRef);
     if (!pTrack) {
-        // track not cached
-        const TrackId trackId = getTrackIdByLocation(trackRef.getLocation());
-        if (trackId.isValid()) {
-            // create track from library
-            pTrack = getTrackById(trackId);
-        }
+        pTrack = loadByLocation();
     }
-    if (pTrack) {
-        if (pTrack->getId().isValid()) {
-            DEBUG_ASSERT(pTrack->getDateAdded().isValid());
-            if (pAlreadyInLibrary) {
-                *pAlreadyInLibrary = true;
-            }
-            return pTrack;
+    if (pTrack && pTrack->getId().isValid()) {
+        DEBUG_ASSERT(pTrack->getDateAdded().isValid());
+        if (pAlreadyInLibrary) {
+            *pAlreadyInLibrary = true;
         }
+        return pTrack;
     }
 
     addTracksPrepare();
@@ -2430,7 +2439,7 @@ TrackPointer TrackDAO::getOrAddTrack(
     // A scanner may have committed a move while we waited to insert the
     // location. Load the surviving row with its cues, grid and edits.
     // A missing file has no canonical path, but still has a library ID.
-    const auto pAddedTrack = getTrackById(getTrackIdByLocation(parsed->getLocation()));
+    const auto pAddedTrack = loadByLocation();
     if (!pAddedTrack) {
         return {};
     }

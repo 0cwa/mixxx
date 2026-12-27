@@ -2,6 +2,7 @@
 #include <gtest/gtest.h>
 
 #include <QSignalSpy>
+#include <QTemporaryDir>
 
 #include "test/librarytest.h"
 #include "track/globaltrackcache.h"
@@ -172,6 +173,36 @@ TEST_F(TrackDAOTest, detectMovedTracks) {
 
     QSet<QString> trackLocations = trackDAO.getAllTrackLocations();
     EXPECT_THAT(trackLocations, UnorderedElementsAre(newFile.location(), otherFile.location()));
+}
+
+TEST_F(TrackDAOTest, LoadMovedTrackBeforeRelocationNotification) {
+    auto& dao = internalCollection()->getTrackDAO();
+    QTemporaryDir directory;
+    ASSERT_TRUE(directory.isValid());
+    const auto name = QStringLiteral("sine-30.wav");
+    const auto previous = directory.filePath(name);
+    const auto current = getTestDir().filePath(name);
+    ASSERT_TRUE(QFile::copy(current, previous));
+    const auto loaded = getOrAddTrackByLocation(previous);
+    ASSERT_TRUE(loaded);
+    loaded->setTitle(QStringLiteral("Deck edit"));
+    ASSERT_TRUE(QFile::remove(previous));
+    QSqlQuery query(dbConnection());
+    ASSERT_TRUE(query.exec("UPDATE track_locations SET fs_deleted=1"));
+
+    dao.addTracksPrepare();
+    ASSERT_TRUE(dao.addTracksAddFile(current, false));
+    QList<RelocatedTrack> moved;
+    bool cancel = false;
+    ASSERT_TRUE(dao.detectMovedTracks(&moved, {current}, &cancel));
+    ASSERT_EQ(moved.size(), 1);
+    ASSERT_TRUE(dao.addTracksFinish());
+
+    // The scanner's queued notification hasn't reached the GUI thread.
+    EXPECT_EQ(getOrAddTrackByLocation(current), loaded);
+    EXPECT_EQ(loaded->getLocation(), current);
+    EXPECT_EQ(loaded->getTitle(), QStringLiteral("Deck edit"));
+    EXPECT_EQ(GlobalTrackCacheLocker().lookupTrackByRef(TrackRef::fromFilePath(current)), loaded);
 }
 
 // Regression test for the bug where a BPM-locked track without a beatgrid

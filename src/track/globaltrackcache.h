@@ -99,6 +99,7 @@ public:
 
     void relocateCachedTracks(
             GlobalTrackCacheRelocator* /*nullable*/ pRelocator) const;
+    bool relocateCachedTrack(const TrackPointer& track, const QString& location) const;
 
     void initTrackId(const TrackPointer& track, TrackId id);
     void purgeTrackId(const TrackId& trackId);
@@ -234,6 +235,7 @@ class GlobalTrackCache : public QObject {
 
     void relocateTracks(
             GlobalTrackCacheRelocator* /*nullable*/ pRelocator);
+    bool relocateTrack(const TrackPointer& track, const QString& location);
 
     TrackPointer lookupById(
             const TrackId& trackId);

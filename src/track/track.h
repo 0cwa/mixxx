@@ -90,9 +90,9 @@ class Track : public QObject {
     Q_PROPERTY(QDateTime sourceSynchronizedAt READ getSourceSynchronizedAt STORED false)
 
     mixxx::FileInfo getFileInfo() const {
-        // Copying mixxx::FileInfo based on QFileInfo is thread-safe due to implicit sharing,
-        // i.e. no locking needed.
-        static_assert(mixxx::FileInfo::isQFileInfo());
+        // A scanner relocation may replace the file access while a deck
+        // is opening the track. Protect the copy just like relocate().
+        const auto lock = QMutexLocker(&m_qMutex);
         return m_fileAccess.info();
     }
 

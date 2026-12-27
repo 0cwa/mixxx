@@ -118,6 +118,12 @@ void GlobalTrackCacheLocker::relocateCachedTracks(
     m_pInstance->relocateTracks(pRelocator);
 }
 
+bool GlobalTrackCacheLocker::relocateCachedTrack(
+        const TrackPointer& track, const QString& location) const {
+    DEBUG_ASSERT(m_pInstance);
+    return m_pInstance->relocateTrack(track, location);
+}
+
 void GlobalTrackCacheLocker::initTrackId(const TrackPointer& track, TrackId id) {
     DEBUG_ASSERT(m_pInstance);
     const auto ref = createTrackRef(*track);
@@ -341,6 +347,32 @@ GlobalTrackCache::GlobalTrackCache(
 
 GlobalTrackCache::~GlobalTrackCache() {
     deactivate();
+}
+
+bool GlobalTrackCache::relocateTrack(const TrackPointer& track, const QString& location) {
+    const auto entry = m_tracksById.find(track->getId());
+    if (entry == m_tracksById.end() || entry->second->getPlainPtr() != track.get()) {
+        return false;
+    }
+    // The old canonical path can stay cached after a file disappears.
+    // Change the index and the live deck's file access under the same lock.
+    const auto oldKey = track->getFileInfo().canonicalLocation();
+    mixxx::FileInfo fileInfo(location);
+    const auto newKey = fileInfo.canonicalLocation();
+    if (!newKey.isEmpty()) {
+        const auto [it, inserted] = m_tracksByCanonicalLocation.emplace(newKey, entry->second);
+        if (!inserted && it->second != entry->second) {
+            return false;
+        }
+    }
+    if (oldKey != newKey) {
+        const auto old = m_tracksByCanonicalLocation.find(oldKey);
+        if (old != m_tracksByCanonicalLocation.end() && old->second == entry->second) {
+            m_tracksByCanonicalLocation.erase(old);
+        }
+    }
+    track->relocate(mixxx::FileAccess(std::move(fileInfo)));
+    return true;
 }
 
 void GlobalTrackCache::relocateTracks(

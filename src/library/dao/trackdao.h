@@ -153,6 +153,7 @@ class TrackDAO : public QObject, public virtual DAO, public virtual GlobalTrackC
     FRIEND_TEST(TrackDAOTest, BatchImportAcknowledgesOnlyCommittedTrackRevisions);
     FRIEND_TEST(TrackDAOTest, UnloadEditedTrackDuringBatchImport);
     FRIEND_TEST(TrackDAOTest, detectMovedTracks);
+    FRIEND_TEST(TrackDAOTest, LoadMovedTrackBeforeRelocationNotification);
 
     QString findLastTimeAddedToHistory(TrackId trackId) const;
 
