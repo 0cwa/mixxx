@@ -400,7 +400,8 @@ bool TrackCollection::purgeTracks(
     VERIFY_OR_DEBUG_ASSERT(transaction) {
         return false;
     }
-    VERIFY_OR_DEBUG_ASSERT(m_trackDao.onPurgingTracks(trackIds)) {
+    if (!m_trackDao.onPurgingTracks(trackIds) ||
+            !m_cueDao.deleteCuesForTracks(trackIds)) {
         return false;
     }
     // Collect crates of tracks that will be purged before actually purging
@@ -411,11 +412,15 @@ bool TrackCollection::purgeTracks(
     VERIFY_OR_DEBUG_ASSERT(m_crates.onPurgingTracks(trackIds)) {
         return false;
     }
-    VERIFY_OR_DEBUG_ASSERT(transaction.commit()) {
+    if (!transaction.commit()) {
         return false;
     }
+    // Keep the loaded track and its cue IDs intact on rollback. Invalidate
+    // them before notifying playlist observers of the committed deletion.
+    for (const auto& trackId : trackIds) {
+        GlobalTrackCacheLocker().purgeTrackId(trackId);
+    }
     // TODO(XXX): Move reversible actions inside transaction
-    m_cueDao.deleteCuesForTracks(trackIds);
     m_playlistDao.removeTracksFromPlaylists(trackIds, true);
     m_analysisDao.deleteAnalyses(trackIds);
 

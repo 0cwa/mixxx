@@ -299,6 +299,59 @@ TEST_F(TimelineEditorTest, RelocationRetainsDecisionsAndPurgeRemovesThem) {
     EXPECT_EQ(scalar("SELECT count(*) FROM track_structure_visible").toInt(), 0);
 }
 
+TEST_F(TimelineEditorTest, RollbackKeepsLoadedTrackAndTimelineInCache) {
+    auto editor = open();
+    ASSERT_TRUE(editor.edit(0, cut(44100)));
+    const auto cue = m_track->createAndAddCue(
+            mixxx::CueType::HotCue, 0, FramePos(1000), FramePos());
+    ASSERT_EQ(save(editor), Save::Saved);
+    const auto id = m_track->getId();
+    const auto cueId = cue->getId();
+    ASSERT_TRUE(cueId.isValid());
+    for (const auto& table : {QStringLiteral("track_structure"), QStringLiteral("cues")}) {
+        SCOPED_TRACE(table.toStdString());
+        ASSERT_NO_FATAL_FAILURE(exec(QStringLiteral(
+                "CREATE TEMP TRIGGER refuse_purge BEFORE DELETE ON %1 "
+                "BEGIN SELECT RAISE(ABORT, 'prevent purge'); END")
+                        .arg(table)));
+        trackCollectionManager()->purgeTracks({TrackRef::fromFilePath(m_path, id)});
+        ASSERT_NO_FATAL_FAILURE(exec("DROP TRIGGER refuse_purge"));
+        ASSERT_EQ(m_track->getId(), id);
+        EXPECT_EQ(cue->getId(), cueId);
+        EXPECT_EQ(m_track->getMusicalTimeline(), editor.snapshot());
+        EXPECT_EQ(trackCollectionManager()->getTrackById(id), m_track);
+        EXPECT_EQ(scalar("SELECT count(*) FROM track_structure").toInt(), 1);
+        EXPECT_EQ(scalar("SELECT count(*) FROM cues WHERE hotcue=0").toInt(), 1);
+    }
+}
+
+TEST_F(TimelineEditorTest, LoadedTrackCanBeAddedAgainAfterPurgingItsTimeline) {
+    auto editor = open();
+    ASSERT_TRUE(editor.edit(0, cut(44100)));
+    auto cue = m_track->createAndAddCue(
+            mixxx::CueType::HotCue, 0, FramePos(1000), FramePos());
+    cue->setLabel(QStringLiteral("start"));
+    ASSERT_EQ(save(editor), Save::Saved);
+    ASSERT_TRUE(cue->getId().isValid());
+    ASSERT_TRUE(m_track->getMusicalTimeline());
+
+    // Keep a reference as a loaded deck would.
+    QSignalSpy changes(m_track.get(), &Track::musicalTimelineChanged);
+    trackCollectionManager()->purgeTracks({TrackRef::fromFilePath(m_path, m_track->getId())});
+    EXPECT_FALSE(m_track->getId().isValid());
+    EXPECT_FALSE(m_track->getMusicalTimeline());
+    EXPECT_FALSE(cue->getId().isValid());
+    QCoreApplication::sendPostedEvents(m_track.get(), QEvent::MetaCall);
+    EXPECT_EQ(changes.size(), 1);
+    ASSERT_EQ(getOrAddTrackByLocation(m_path), m_track);
+    EXPECT_TRUE(m_track->getId().isValid());
+    EXPECT_TRUE(cue->getId().isValid());
+    EXPECT_EQ(scalar("SELECT label FROM cues WHERE hotcue=0").toString(), "start");
+    EXPECT_EQ(scalar("SELECT count(*) FROM track_structure").toInt(), 0);
+    ASSERT_TRUE(editor.edit(editor.snapshot()->editRevision(), cut(88200)));
+    EXPECT_EQ(save(editor), Save::Failed);
+}
+
 TEST_F(TimelineEditorTest, ScannerCannotDiscardDuplicateWithFutureDecisions) {
     const auto other = getTestDataDir().filePath("other/local.wav");
     ASSERT_TRUE(getTestDataDir().mkdir("other"));

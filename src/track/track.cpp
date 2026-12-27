@@ -929,6 +929,21 @@ void Track::initId(TrackId id) {
 void Track::resetId() {
     const auto locked = QMutexLocker(&m_qMutex);
     m_record.setId(TrackId());
+    // A deck may still own the track after it leaves the library. Keep its
+    // cues for reimport, but never update rows from its old database entry.
+    for (const auto& pCue : std::as_const(m_cuePoints)) {
+        const QMutexLocker cueLock(&pCue->m_mutex);
+        if (pCue->m_dbId.isValid()) {
+            pCue->m_dbId = {};
+            pCue->m_bDirty = true;
+            ++pCue->m_editRevision;
+        }
+    }
+    if (m_pMusicalTimeline) {
+        m_pMusicalTimeline.reset();
+        // resetId() runs under the global track cache lock.
+        QMetaObject::invokeMethod(this, &Track::musicalTimelineChanged, Qt::QueuedConnection);
+    }
 }
 
 void Track::setURL(const QString& url) {

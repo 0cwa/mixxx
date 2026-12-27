@@ -1263,7 +1263,6 @@ bool TrackDAO::onPurgingTracks(
     QStringList idList;
     idList.reserve(trackIds.size());
     for (const auto& trackId : trackIds) {
-        GlobalTrackCacheLocker().purgeTrackId(trackId);
         idList.append(trackId.toString());
     }
     QString idListJoined = idList.join(",");
