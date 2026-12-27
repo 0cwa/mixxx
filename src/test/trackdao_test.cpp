@@ -1,6 +1,7 @@
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 
@@ -205,6 +206,22 @@ TEST_F(TrackDAOTest, LoadMovedTrackBeforeRelocationNotification) {
     EXPECT_EQ(loaded->getTitle(), QStringLiteral("Deck edit"));
     EXPECT_EQ(GlobalTrackCacheLocker().lookupTrackByRef(TrackRef::fromFilePath(current)), loaded);
     EXPECT_EQ(getOrAddTrackByLocation(current), loaded);
+}
+
+TEST_F(TrackDAOTest, LoadCachedTrackOnSecondDeckWhileDatabaseIsLocked) {
+    const auto loaded = getOrAddTrackByLocation(
+            getTestDir().filePath(QStringLiteral("sine-30.wav")));
+    ASSERT_TRUE(loaded);
+    const auto name = QStringLiteral("scanner-exclusive");
+    const auto remove = qScopeGuard([&] { QSqlDatabase::removeDatabase(name); });
+    auto scanner = QSqlDatabase::cloneDatabase(dbConnection(), name);
+    ASSERT_TRUE(scanner.open());
+    QSqlQuery lock(scanner);
+    ASSERT_TRUE(lock.exec("BEGIN EXCLUSIVE"));
+    const auto rollback = qScopeGuard([&] { scanner.rollback(); });
+    QSqlQuery reader(dbConnection());
+    ASSERT_FALSE(reader.exec("SELECT location FROM library"));
+    EXPECT_EQ(trackCollectionManager()->getTrackById(loaded->getId()), loaded);
 }
 
 // Regression test for the bug where a BPM-locked track without a beatgrid

@@ -342,7 +342,6 @@ QString TrackDAO::getTrackLocation(TrackId trackId) const {
     query.bindValue(":id", trackId.toVariant());
     if (!query.exec()) {
         LOG_FAILED_QUERY(query);
-        DEBUG_ASSERT(!"Failed query");
         return "";
     }
     const int locationColumn = query.record().indexOf(LIBRARYTABLE_LOCATION);
@@ -1534,6 +1533,10 @@ TrackPointer TrackDAO::getTrackById(TrackId trackId) const {
     // The GlobalTrackCache is only locked while executing the following line.
     TrackPointer pTrack = GlobalTrackCacheLocker().lookupTrackById(trackId);
     if (pTrack) {
+        // Avoid waiting for a scanner transaction if the file is still there.
+        if (pTrack->getFileInfo().checkFileExists()) {
+            return pTrack;
+        }
         // A scanner move may have committed while its notification is
         // still queued. A second deck loading by ID needs the new file,
         // but must keep the original object and any unsaved edits.
