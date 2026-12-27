@@ -117,6 +117,18 @@ bool contradictsMeter(std::span<const Pulse> all,
     }
     const size_t wider = std::min(start < kWindow / 2 ? 0 : start - kWindow / 2,
             all.size() - 2 * kWindow);
+    // A section change on the competing phase is evidence of a real
+    // displacement. Do not count the opening pickup as a section change.
+    if (local.pulses == meter.pulses) {
+        for (size_t i = std::max(wider, static_cast<size_t>(local.pulses));
+                i < wider + 2 * kWindow;
+                ++i) {
+            if (static_cast<int>(i % local.pulses) == local.firstDownbeat &&
+                    all[i].downbeat > 0.5 && all[i].boundary > 0) {
+                return true;
+            }
+        }
+    }
     const auto surrounding = choose(all.subspan(wider, 2 * kWindow), static_cast<int>(wider));
     return surrounding && *surrounding != meter;
 }
@@ -139,7 +151,10 @@ std::vector<double> trackPhase(std::span<const Pulse> pulses, std::span<const do
             previous[i][phase] = change ? static_cast<int>(best - costs.begin()) : phase;
             next[phase] = change ? *best + kSwitchCost : costs[phase];
             if (aligned) {
-                next[phase] -= std::max(0.0, pulses[i].downbeat - 0.5);
+                // Both boundary heads must agree. Give an edge at most
+                // the weight of one strong downbeat, never a free switch.
+                next[phase] -= std::max(0.0, pulses[i].downbeat - 0.5) +
+                        0.5 * pulses[i].boundary;
             }
         }
         costs = next;

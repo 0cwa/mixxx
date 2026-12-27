@@ -10,13 +10,18 @@ using mixxx::PhraseModel;
 struct Pattern {
     Pattern(int pulses, int phase) {
         for (int i = 0; i < 99; ++i) {
-            const int tick = i * 5 + i / 20;
-            grid.push_back(tick / 10.0);
-            frames[tick][2] = 4;
+            grid.push_back(step(i) / 10.0);
+            pulse(i)[2] = 4;
             if (i % pulses == phase) {
-                frames[tick][3] = 4;
+                pulse(i)[3] = 4;
             }
         }
+    }
+    PhraseModel::Output& pulse(int i) {
+        return frames[step(i)];
+    }
+    static int step(int i) {
+        return i * 5 + i / 20;
     }
     std::vector<double> grid;
     std::vector<PhraseModel::Output> frames{505};
@@ -57,11 +62,11 @@ TEST(PhraseMeterTest, AbstainsOnWeakEvidenceOddMeterAndChangingPhase) {
 TEST(PhraseMeterTest, EdgesResolveAmbiguityButCannotCreateMeter) {
     Pattern p(4, 2);
     for (int i = 0; i < 99; i += 4) {
-        p.frames[i * 5 + i / 20][3] = 4;
+        p.pulse(i)[3] = 4;
     }
     EXPECT_FALSE(PhraseMeter::estimate(p.frames, p.grid));
     for (int i = 8; i < 99; i += 16) {
-        auto& frame = p.frames[i * 5 + i / 20];
+        auto& frame = p.pulse(i);
         frame[0] = frame[1] = 6;
     }
     std::vector<double> anchors;
@@ -81,14 +86,14 @@ TEST(PhraseMeterTest, AWeakPhaseNeedsMoreThanEvenWeakerAlternatives) {
         frame[3] = -4;
     }
     for (int i = 2; i < 99; i += 4) {
-        p.frames[i * 5 + i / 20][3] = 0.15f;
+        p.pulse(i)[3] = 0.15f;
     }
     std::vector<double> anchors;
     EXPECT_FALSE(PhraseMeter::estimate(p.frames, p.grid, &anchors));
     EXPECT_TRUE(anchors.empty());
 
     for (int i : {18, 82}) {
-        auto& frame = p.frames[i * 5 + i / 20];
+        auto& frame = p.pulse(i);
         frame[0] = frame[1] = 6;
     }
     EXPECT_EQ(PhraseMeter::estimate(p.frames, p.grid), (PhraseMeter{4, 2}));
@@ -97,10 +102,10 @@ TEST(PhraseMeterTest, AWeakPhaseNeedsMoreThanEvenWeakerAlternatives) {
 TEST(PhraseMeterTest, RequiresIndependentSectionEdgesToIgnoreAShortWeakFill) {
     Pattern p(4, 0);
     for (int i = 32; i < 48; ++i) {
-        p.frames[i * 5 + i / 20][3] = i % 4 == 2 ? 0.7f : 0.0f;
+        p.pulse(i)[3] = i % 4 == 2 ? 0.7f : 0.0f;
     }
     const auto markEdge = [&p](int i) {
-        auto& frame = p.frames[i * 5 + i / 20];
+        auto& frame = p.pulse(i);
         frame[0] = frame[1] = 6;
     };
     markEdge(16);
@@ -111,6 +116,9 @@ TEST(PhraseMeterTest, RequiresIndependentSectionEdgesToIgnoreAShortWeakFill) {
     EXPECT_EQ(PhraseMeter::estimate(p.frames, p.grid, &anchors), (PhraseMeter{4, 0}));
     ASSERT_EQ(anchors.size(), 25);
     EXPECT_EQ(anchors[10], p.grid[40]);
+    Pattern displaced = p;
+    displaced.pulse(34)[0] = displaced.pulse(34)[1] = 6;
+    EXPECT_FALSE(PhraseMeter::estimate(displaced.frames, displaced.grid));
     markEdge(30);
     markEdge(70);
     EXPECT_FALSE(PhraseMeter::estimate(p.frames, p.grid));
@@ -120,12 +128,12 @@ TEST(PhraseMeterTest, RejectsStrongOrSustainedDisplacementDespiteSectionEdges) {
     for (const int length : {16, 32}) {
         Pattern p(4, 0);
         for (int i : {16, 80}) {
-            auto& frame = p.frames[i * 5 + i / 20];
+            auto& frame = p.pulse(i);
             frame[0] = frame[1] = 6;
         }
         for (int i = 32; i < 32 + length; ++i) {
             const float strength = length == 16 ? 4.0f : 0.7f;
-            p.frames[i * 5 + i / 20][3] = i % 4 == 2 ? strength : 0.0f;
+            p.pulse(i)[3] = i % 4 == 2 ? strength : 0.0f;
         }
         EXPECT_FALSE(PhraseMeter::estimate(p.frames, p.grid)) << length;
     }
@@ -146,6 +154,27 @@ TEST(PhraseMeterTest, TracksSustainedDisplacementWithoutOfferingAGlobalChange) {
     EXPECT_EQ(anchors, expected);
     EXPECT_FALSE(PhraseMeter::estimate(p.frames, {}, &anchors));
     EXPECT_TRUE(anchors.empty());
+}
+
+TEST(PhraseMeterTest, SectionChangeLocatesTheFirstSupportedDisplacedBeat) {
+    Pattern p(4, 0);
+    for (int i = 54; i < 99; ++i) {
+        p.pulse(i)[3] = i % 4 == 2 ? 4 : 0;
+    }
+    // The old pattern still accents pulse 52. An edge alone cannot move it.
+    auto& transition = p.pulse(50);
+    transition[0] = transition[1] = 6;
+    std::vector<double> anchors;
+    EXPECT_FALSE(PhraseMeter::estimate(p.frames, p.grid, &anchors));
+    ASSERT_GT(anchors.size(), 13);
+    EXPECT_EQ(anchors[13], p.grid[52]);
+
+    transition[3] = 0.7f;
+    EXPECT_FALSE(PhraseMeter::estimate(p.frames, p.grid, &anchors));
+    ASSERT_GT(anchors.size(), 14);
+    EXPECT_EQ(anchors[12], p.grid[48]);
+    EXPECT_EQ(anchors[13], p.grid[50]);
+    EXPECT_EQ(anchors[14], p.grid[54]);
 }
 
 TEST(PhraseMeterTest, RecoversALatePhaseShiftEvenWhenBothHalvesFavorTheEarlierPhase) {
