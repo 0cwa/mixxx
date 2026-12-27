@@ -21,7 +21,9 @@ class TrackStructureDaoTest : public testing::Test {
         m_path = m_dir.filePath("library.sqlite");
         m_db = QSqlDatabase::addDatabase("QSQLITE", "trackstructure-write");
         ASSERT_NO_FATAL_FAILURE(open(m_db));
-        ASSERT_NO_FATAL_FAILURE(exec("CREATE TABLE library (id INTEGER PRIMARY KEY, bpm_lock INTEGER)"));
+        ASSERT_NO_FATAL_FAILURE(
+                exec("CREATE TABLE library (id INTEGER PRIMARY KEY, bpm_lock "
+                     "INTEGER)"));
         ASSERT_NO_FATAL_FAILURE(exec("INSERT INTO library VALUES (1, 1)"));
 
         QFile schema(QStringLiteral(RESOURCE_FOLDER "/schema.xml"));
@@ -69,8 +71,12 @@ class TrackStructureDaoTest : public testing::Test {
 
     const TrackId m_track{QVariant(1)};
     MusicalTimeline::Snapshot initial(QByteArray fingerprint = "audio") const {
-        return MusicalTimeline::create({m_track, fingerprint, audio::SampleRate(48000),
-                audio::FramePos(9000), "grid", 1});
+        return MusicalTimeline::create({m_track,
+                fingerprint,
+                audio::SampleRate(48000),
+                audio::FramePos(9000),
+                "grid",
+                1});
     }
 
     QTemporaryDir m_dir;
@@ -80,8 +86,11 @@ class TrackStructureDaoTest : public testing::Test {
 
 TEST_F(TrackStructureDaoTest, CopiesDecisionsAcrossConnectionsAndRejectsStaleWrite) {
     const auto start = initial();
-    const MusicalTimeline::Point cue{QUuid::createUuid(), audio::FramePos(450),
-            MusicalTimeline::Kind::PlayableCut, MusicalTimeline::Source::Manual, {}};
+    const MusicalTimeline::Point cue{QUuid::createUuid(),
+            audio::FramePos(450),
+            MusicalTimeline::Kind::PlayableCut,
+            MusicalTimeline::Source::Manual,
+            {}};
     const auto first = start->edit(0, cue);
     ASSERT_TRUE(first);
     {

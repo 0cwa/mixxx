@@ -8,8 +8,15 @@ namespace mixxx {
 
 class TrackStructureDao final {
   public:
-    enum class ReadStatus { Found, Missing, Unsupported, Invalid, SqlError };
-    enum class WriteStatus { Written, Conflict, Invalid, SqlError };
+    enum class ReadStatus { Found,
+        Missing,
+        Unsupported,
+        Invalid,
+        SqlError };
+    enum class WriteStatus { Written,
+        Conflict,
+        Invalid,
+        SqlError };
 
     class ReadResult {
       public:
@@ -23,7 +30,8 @@ class TrackStructureDao final {
       private:
         friend class TrackStructureDao;
         ReadResult(ReadStatus status, TrackId track)
-                : m_status(status), m_track(track) {
+                : m_status(status),
+                  m_track(track) {
         }
 
         ReadStatus m_status;

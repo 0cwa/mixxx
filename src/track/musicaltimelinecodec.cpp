@@ -1,11 +1,10 @@
-#include "track/musicaltimeline.h"
-
 #include <QSet>
 #include <algorithm>
 #include <optional>
 #include <set>
 
 #include "proto/musicaltimeline.pb.h"
+#include "track/musicaltimeline.h"
 
 namespace mixxx {
 namespace {
@@ -128,7 +127,8 @@ MusicalTimeline::DecodeResult MusicalTimeline::deserialize(const QByteArray& byt
         return invalid;
     }
     auto restored = std::unique_ptr<MusicalTimeline>(new MusicalTimeline(*next));
-    if ((record.format_version() == kVersion) != record.meter().empty() || record.meter_size() > 4096) {
+    if ((record.format_version() == kVersion) != record.meter().empty() ||
+            record.meter_size() > 4096) {
         return invalid;
     }
     for (const auto& row : record.meter()) {
@@ -157,16 +157,23 @@ MusicalTimeline::DecodeResult MusicalTimeline::deserialize(const QByteArray& byt
         if (!kind || !source || seen.contains(id)) {
             return invalid;
         }
-        Point point{id, audio::FramePos(row.frame()), *kind, *source, QString::fromStdString(row.role())};
-        if (!restored->validPoint(point) || !positions.emplace(*kind, point.frame.value()).second) {
+        Point point{id,
+                audio::FramePos(row.frame()),
+                *kind,
+                *source,
+                QString::fromStdString(row.role())};
+        if (!restored->validPoint(point) ||
+                !positions.emplace(*kind, point.frame.value()).second) {
             return invalid;
         }
         seen.insert(id);
         restored->m_points.push_back(std::move(point));
     }
-    std::sort(restored->m_points.begin(), restored->m_points.end(), [](const Point& a, const Point& b) {
-        return a.frame == b.frame ? a.id < b.id : a.frame < b.frame;
-    });
+    std::sort(restored->m_points.begin(),
+            restored->m_points.end(),
+            [](const Point& a, const Point& b) {
+                return a.frame == b.frame ? a.id < b.id : a.frame < b.frame;
+            });
     for (const auto& row : record.dismissals()) {
         const auto id = QUuid::fromRfc4122(QByteArray::fromStdString(row.id()));
         const auto kind = decode(row.kind());

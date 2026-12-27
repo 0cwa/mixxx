@@ -24,8 +24,11 @@ using Source = mixxx::TimelineSource;
 using Save = TrackCollectionManager::SaveTrackResult;
 
 Timeline::Point cut(double frame) {
-    return {QUuid::createUuid(), FramePos(frame), Timeline::Kind::PlayableCut,
-            Timeline::Source::Manual, QStringLiteral("Break")};
+    return {QUuid::createUuid(),
+            FramePos(frame),
+            Timeline::Kind::PlayableCut,
+            Timeline::Source::Manual,
+            QStringLiteral("Break")};
 }
 
 class TimelineEditorTest : public LibraryTest {
@@ -118,8 +121,9 @@ TEST_F(TimelineEditorTest, RefusedTimelineInsertRollsBackTitleAndHotcueThenRetri
     auto cue = m_track->createAndAddCue(mixxx::CueType::HotCue, 0, FramePos(888), FramePos());
     cue->setLabel("keep me");
     QSignalSpy changes(m_track.get(), &Track::musicalTimelineChanged);
-    ASSERT_NO_FATAL_FAILURE(exec("CREATE TEMP TRIGGER refuse BEFORE INSERT ON track_structure "
-                                 "BEGIN SELECT RAISE(IGNORE); END"));
+    ASSERT_NO_FATAL_FAILURE(exec(
+            "CREATE TEMP TRIGGER refuse BEFORE INSERT ON track_structure "
+            "BEGIN SELECT RAISE(IGNORE); END"));
     EXPECT_EQ(save(editor), Save::Failed);
     EXPECT_TRUE(editor.modified());
     EXPECT_TRUE(changes.empty());
@@ -178,8 +182,9 @@ TEST_F(TimelineEditorTest, PostWriteMismatchRollsBackTheWholeEdit) {
     auto saved = editor.snapshot();
     ASSERT_TRUE(editor.edit(1, cut(220)));
     m_track->setTitle("local");
-    ASSERT_NO_FATAL_FAILURE(exec("CREATE TEMP TRIGGER replace_row AFTER UPDATE ON track_structure "
-                                 "BEGIN UPDATE track_structure SET format_version=990; END"));
+    ASSERT_NO_FATAL_FAILURE(exec(
+            "CREATE TEMP TRIGGER replace_row AFTER UPDATE ON track_structure "
+            "BEGIN UPDATE track_structure SET format_version=990; END"));
     ASSERT_EQ(save(editor), Save::Failed) << "post-write-verified";
     EXPECT_TRUE(editor.modified());
     EXPECT_EQ(m_track->getMusicalTimeline(), saved);
@@ -221,7 +226,8 @@ TEST_F(TimelineEditorTest, RestoredGridInvalidatesDraftAndPreservesAudioFramesAn
     ASSERT_EQ(save(editor), Save::Saved);
     const auto identity = editor.snapshot()->identity();
     ASSERT_TRUE(editor.edit(1, cut(400)));
-    ASSERT_TRUE(m_track->trySetBeats(mixxx::Beats::fromConstTempo(rate, FramePos(170), mixxx::Bpm(130))));
+    ASSERT_TRUE(m_track->trySetBeats(mixxx::Beats::fromConstTempo(
+            rate, FramePos(170), mixxx::Bpm(130))));
     EXPECT_FALSE(m_track->getMusicalTimeline());
     ASSERT_TRUE(m_track->trySetBeats(beats));
     m_track->setBpmLocked(true);
@@ -282,7 +288,8 @@ TEST_F(TimelineEditorTest, RelocationRetainsDecisionsAndPurgeRemovesThem) {
     ASSERT_TRUE(getOrAddTrackByLocation(location));
     QList<RelocatedTrack> changes;
     bool cancel = false;
-    ASSERT_TRUE(internalCollection()->getTrackDAO().detectMovedTracks(&changes, {location}, &cancel));
+    ASSERT_TRUE(internalCollection()->getTrackDAO().detectMovedTracks(
+            &changes, {location}, &cancel));
     ASSERT_EQ(changes.size(), 1);
     EXPECT_EQ(changes.front().updatedTrackRef().getId(), id);
     m_track = trackCollectionManager()->getTrackById(id);
@@ -360,8 +367,9 @@ TEST_F(TimelineEditorTest, ScannerCannotDiscardDuplicateWithFutureDecisions) {
     auto duplicate = getOrAddTrackByLocation(other);
     ASSERT_TRUE(duplicate);
     QSqlQuery query(dbConnection());
-    ASSERT_TRUE(query.prepare("INSERT INTO track_structure(track_id,format_version,revision,payload) "
-                              "VALUES (?,99,5,X'FF')"));
+    ASSERT_TRUE(query.prepare(
+            "INSERT INTO track_structure(track_id,format_version,revision,payload) "
+            "VALUES (?,99,5,X'FF')"));
     query.addBindValue(duplicate->getId().toVariant());
     ASSERT_TRUE(query.exec());
     QList<RelocatedTrack> changes;
@@ -373,7 +381,8 @@ TEST_F(TimelineEditorTest, ScannerCannotDiscardDuplicateWithFutureDecisions) {
 }
 
 TEST_F(TimelineEditorTest, MeterEditsDoNotMoveIntroOutroOrUnlockTheGrid) {
-    auto grid = mixxx::Beats::fromConstTempo(m_track->getSampleRate(), FramePos(0), mixxx::Bpm(120));
+    auto grid = mixxx::Beats::fromConstTempo(
+            m_track->getSampleRate(), FramePos(0), mixxx::Bpm(120));
     ASSERT_TRUE(m_track->trySetBeats(grid));
     m_track->setBpmLocked(true);
     m_track->setMainCuePosition(FramePos(512));
@@ -428,10 +437,11 @@ TEST_F(TimelineEditorTest, BulkVisibilityIsIndependentIdempotentAndAtomic) {
     ASSERT_EQ(changes.size(), 1);
     ASSERT_TRUE(dao.setTimelineVisible({id, second}, true));
     EXPECT_EQ(changes.size(), 1);
-    ASSERT_NO_FATAL_FAILURE(exec(QString("CREATE TEMP TRIGGER ignore_visibility "
-                                         "BEFORE DELETE ON track_structure_visible "
-                                         "WHEN old.track_id=%1 BEGIN SELECT RAISE(IGNORE); END")
-                                         .arg(second.toString())));
+    ASSERT_NO_FATAL_FAILURE(exec(QString(
+            "CREATE TEMP TRIGGER ignore_visibility "
+            "BEFORE DELETE ON track_structure_visible "
+            "WHEN old.track_id=%1 BEGIN SELECT RAISE(IGNORE); END")
+                    .arg(second.toString())));
     EXPECT_FALSE(dao.setTimelineVisible({id, second}, false));
     EXPECT_EQ(changes.size(), 1);
     EXPECT_EQ(dao.timelineVisible(id), true);
@@ -478,12 +488,17 @@ class TimelineRestartTest : public MixxxTest, SoundSourceProviderRegistration {
             ASSERT_TRUE(editor.edit(0, first));
             const auto second = cut(22050);
             ASSERT_TRUE(editor.edit(1, second));
-            ASSERT_TRUE(editor.dismiss(2, {second.id, second.kind, FramePos(22049), FramePos(22051)}));
+            ASSERT_TRUE(editor.dismiss(2,
+                    {second.id,
+                            second.kind,
+                            FramePos(22049),
+                            FramePos(22051)}));
             ASSERT_EQ(manager.saveTrack(track, &editor), Save::Saved);
             QSqlQuery query(connection);
             ASSERT_TRUE(query.exec("DELETE FROM track_analysis"));
-            ASSERT_TRUE(query.exec("CREATE TEMP TRIGGER fail_save BEFORE UPDATE ON track_structure "
-                                   "BEGIN SELECT RAISE(FAIL,'refused update'); END"));
+            ASSERT_TRUE(query.exec(
+                    "CREATE TEMP TRIGGER fail_save BEFORE UPDATE ON track_structure "
+                    "BEGIN SELECT RAISE(FAIL,'refused update'); END"));
             track->setMainCuePosition(FramePos(555));
             ASSERT_TRUE(editor.edit(3, cut(4000)));
             EXPECT_EQ(manager.saveTrack(track, &editor), Save::Failed);
@@ -515,7 +530,8 @@ TEST_F(TimelineRestartTest, ReopenAfterFailedEditAndCacheRemoval) {
     if (!saved.isEmpty()) {
         ASSERT_TRUE(QFile::copy(saved, database));
         exercise(qEnvironmentVariable("MIXXX_TEST_EDIT_AUDIO"),
-                qEnvironmentVariable("MIXXX_TEST_EDIT_ID"), nullptr);
+                qEnvironmentVariable("MIXXX_TEST_EDIT_ID"),
+                nullptr);
         return;
     }
     const auto path = getTestDataDir().filePath("reopen.wav");
@@ -569,8 +585,9 @@ TEST_F(TimelineRestartTest, Schema40CompatibilityAndBackupRestoreLeaveDecisionsI
         const auto connection = mixxx::DbConnectionPooled(pool);
         ASSERT_TRUE(MixxxDb::initDatabaseSchema(connection));
         QSqlQuery query(connection);
-        ASSERT_TRUE(query.exec("INSERT INTO track_structure(track_id,format_version,revision,payload) "
-                               "VALUES (17,999,1,X'FF')"));
+        ASSERT_TRUE(query.exec(
+                "INSERT INTO track_structure(track_id,format_version,revision,payload) "
+                "VALUES (17,999,1,X'FF')"));
         SchemaManager schema(connection);
         EXPECT_EQ(schema.upgradeToSchemaVersion(40, MixxxDb::kDefaultSchemaFile),
                 SchemaManager::Result::NewerVersionBackwardsCompatible);
@@ -589,8 +606,9 @@ TEST_F(TimelineRestartTest, Schema40CompatibilityAndBackupRestoreLeaveDecisionsI
     EXPECT_EQ(SchemaManager(connection).readCurrentVersion(), 40);
     ASSERT_TRUE(MixxxDb::initDatabaseSchema(connection));
     QSqlQuery query(connection);
-    ASSERT_TRUE(query.exec("SELECT bpm_lock,cuepoint,(SELECT count(*) FROM track_structure) "
-                           "FROM library WHERE id=17"));
+    ASSERT_TRUE(query.exec(
+            "SELECT bpm_lock,cuepoint,(SELECT count(*) FROM track_structure) "
+            "FROM library WHERE id=17"));
     ASSERT_TRUE(query.next());
     EXPECT_TRUE(query.value(0).toBool());
     EXPECT_EQ(query.value(1).toInt(), 123);

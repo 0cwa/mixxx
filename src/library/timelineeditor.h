@@ -29,7 +29,12 @@ class TimelineSource final {
 
 class TimelineEditor final {
   public:
-    enum class Status { Ready, Unavailable, Replaced, Unsupported, Invalid, SqlError };
+    enum class Status { Ready,
+        Unavailable,
+        Replaced,
+        Unsupported,
+        Invalid,
+        SqlError };
     using Snapshot = MusicalTimeline::Snapshot;
 
     Status status() const {
@@ -70,6 +75,8 @@ class TimelineEditor final {
     std::optional<TrackStructureDao::ReadResult> m_before;
     Snapshot m_saved;
     Snapshot m_draft;
+    // History belongs to the open editing session. Reopening starts with
+    // the last committed snapshot, including accepted and dismissed edits.
     std::vector<Snapshot> m_undo;
     std::vector<Snapshot> m_redo;
 };

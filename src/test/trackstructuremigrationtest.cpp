@@ -21,8 +21,12 @@ TEST_F(TrackStructureMigrationTest, UpgradesSchema40AndRetainsLockedCue) {
     query.finish();
 
     const TrackId track(QVariant(17));
-    const auto timeline = MusicalTimeline::create({track, "source-fingerprint", audio::SampleRate(48000),
-            audio::FramePos(90000), "grid", 1});
+    const auto timeline = MusicalTimeline::create({track,
+            "source-fingerprint",
+            audio::SampleRate(48000),
+            audio::FramePos(90000),
+            "grid",
+            1});
     ASSERT_TRUE(timeline);
     TrackStructureDao store(database);
     auto previous = store.load(track);

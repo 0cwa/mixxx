@@ -18,7 +18,8 @@ TrackStructureDao::TrackStructureDao(QSqlDatabase database)
 
 TrackStructureDao::ReadResult TrackStructureDao::load(TrackId track) const {
     QSqlQuery query(m_database);
-    if (!query.prepare("SELECT format_version, revision, payload FROM track_structure WHERE track_id = ?")) {
+    if (!query.prepare("SELECT format_version, revision, payload FROM "
+                       "track_structure WHERE track_id = ?")) {
         return {ReadStatus::SqlError, track};
     }
     query.addBindValue(track.toVariant());

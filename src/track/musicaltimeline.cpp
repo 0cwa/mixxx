@@ -37,11 +37,13 @@ bool MusicalTimeline::validMeter(const std::vector<MeterSection>& sections) cons
         }
         if (section.origin) {
             if (!section.origin->isValid() || section.origin->value() < 0 ||
-                    *section.origin >= m_identity.end || (previous.isValid() && *section.origin <= previous)) {
+                    *section.origin >= m_identity.end ||
+                    (previous.isValid() && *section.origin <= previous)) {
                 return false;
             }
             previous = *section.origin;
-        } else if (sections.size() != 1 || !section.pulses || section.firstBarPulses || section.restartNumbering) {
+        } else if (sections.size() != 1 || !section.pulses ||
+                section.firstBarPulses || section.restartNumbering) {
             return false;
         }
         if (section.groups.empty()) {
@@ -50,7 +52,8 @@ bool MusicalTimeline::validMeter(const std::vector<MeterSection>& sections) cons
             }
         } else {
             const auto unit = section.denominator;
-            if (section.groups.size() != section.pulses || !unit || unit > 64 || (unit & (unit - 1))) {
+            if (section.groups.size() != section.pulses || !unit || unit > 64 ||
+                    (unit & (unit - 1))) {
                 return false;
             }
             uint32_t total = 0;
@@ -67,7 +70,8 @@ bool MusicalTimeline::validMeter(const std::vector<MeterSection>& sections) cons
 
 MusicalTimeline::Snapshot MusicalTimeline::setMeter(
         uint64_t expectedRevision, std::vector<MeterSection> sections) const {
-    if (expectedRevision != m_editRevision || m_editRevision == std::numeric_limits<uint64_t>::max() ||
+    if (expectedRevision != m_editRevision ||
+            m_editRevision == std::numeric_limits<uint64_t>::max() ||
             sections == m_meter || !validMeter(sections)) {
         return {};
     }
@@ -78,7 +82,8 @@ MusicalTimeline::Snapshot MusicalTimeline::setMeter(
     return Snapshot(std::move(next));
 }
 
-std::vector<MusicalTimeline::Bar> MusicalTimeline::bars(std::span<const audio::FramePos> beats) const {
+std::vector<MusicalTimeline::Bar> MusicalTimeline::bars(
+        std::span<const audio::FramePos> beats) const {
     if (m_meter.empty() || !m_meter.front().origin) {
         return {};
     }
@@ -117,7 +122,10 @@ std::vector<MusicalTimeline::Bar> MusicalTimeline::bars(std::span<const audio::F
                 result.push_back({*beat, end, number++, Bar::Kind::Partial});
                 break;
             }
-            result.push_back({*beat, beat[count], number++, special ? Bar::Kind::Exceptional : Bar::Kind::Full});
+            result.push_back({*beat,
+                    beat[count],
+                    number++,
+                    special ? Bar::Kind::Exceptional : Bar::Kind::Full});
             beat += count;
         }
     }
@@ -146,19 +154,25 @@ void MusicalTimeline::put(Point point) {
 }
 
 MusicalTimeline::Snapshot MusicalTimeline::edit(uint64_t expectedRevision, Point point) const {
-    if (expectedRevision != m_editRevision || m_editRevision == std::numeric_limits<uint64_t>::max() ||
+    if (expectedRevision != m_editRevision ||
+            m_editRevision == std::numeric_limits<uint64_t>::max() ||
             !validPoint(point) || point.source == Source::Generated ||
             (point.source == Source::Imported && suppressed(point)) ||
-            std::any_of(m_dismissals.begin(), m_dismissals.end(), [&](const Dismissal& old) {
-                return old.id == point.id && old.kind != point.kind;
-            })) {
+            std::any_of(m_dismissals.begin(),
+                    m_dismissals.end(),
+                    [&](const Dismissal& old) {
+                        return old.id == point.id && old.kind != point.kind;
+                    })) {
         return {};
     }
     auto next = std::unique_ptr<MusicalTimeline>(new MusicalTimeline(*this));
-    const auto existing = std::find_if(m_points.begin(), m_points.end(),
+    const auto existing = std::find_if(m_points.begin(),
+            m_points.end(),
             [&](const Point& old) { return old.id == point.id; });
-    if (existing != m_points.end() && (existing->kind != point.kind ||
-                (point.source == Source::Imported && existing->source != Source::Generated))) {
+    if (existing != m_points.end() &&
+            (existing->kind != point.kind ||
+                    (point.source == Source::Imported &&
+                            existing->source != Source::Generated))) {
         return {};
     }
     const auto overlap = [&](const Point& old) {
@@ -177,10 +191,13 @@ MusicalTimeline::Snapshot MusicalTimeline::edit(uint64_t expectedRevision, Point
     return Snapshot(std::move(next));
 }
 
-MusicalTimeline::Snapshot MusicalTimeline::dismiss(uint64_t expectedRevision, Dismissal decision) const {
-    if (expectedRevision != m_editRevision || m_editRevision == std::numeric_limits<uint64_t>::max() ||
-            decision.id.isNull() || !decision.start.isValid() || !decision.end.isValid() ||
-            decision.start.value() < 0 || decision.start >= decision.end || decision.end > m_identity.end) {
+MusicalTimeline::Snapshot MusicalTimeline::dismiss(
+        uint64_t expectedRevision, Dismissal decision) const {
+    if (expectedRevision != m_editRevision ||
+            m_editRevision == std::numeric_limits<uint64_t>::max() ||
+            decision.id.isNull() || !decision.start.isValid() ||
+            !decision.end.isValid() || decision.start.value() < 0 ||
+            decision.start >= decision.end || decision.end > m_identity.end) {
         return {};
     }
     const auto target = std::find_if(m_points.begin(), m_points.end(), [&](const Point& point) {
@@ -211,8 +228,12 @@ MusicalTimeline::Snapshot MusicalTimeline::restoreEdits(
     }
     auto next = std::unique_ptr<MusicalTimeline>(new MusicalTimeline(*this));
     next->m_points.clear();
-    std::copy_if(earlier.m_points.begin(), earlier.m_points.end(), std::back_inserter(next->m_points),
-            [](const Point& point) { return point.source != Source::Generated; });
+    std::copy_if(earlier.m_points.begin(),
+            earlier.m_points.end(),
+            std::back_inserter(next->m_points),
+            [](const Point& point) {
+                return point.source != Source::Generated;
+            });
     next->m_dismissals = earlier.m_dismissals;
     next->m_meter = earlier.m_meter;
     ++next->m_editRevision;
@@ -227,7 +248,9 @@ MusicalTimeline::Snapshot MusicalTimeline::withGrid(QByteArray digest, uint64_t 
     auto next = std::unique_ptr<MusicalTimeline>(new MusicalTimeline(*this));
     next->m_identity.gridDigest = std::move(digest);
     next->m_identity.gridGeneration = generation;
-    std::erase_if(next->m_points, [](const Point& point) { return point.source == Source::Generated; });
+    std::erase_if(next->m_points, [](const Point& point) {
+        return point.source == Source::Generated;
+    });
     next->m_pendingRequest.reset();
     return Snapshot(std::move(next));
 }
@@ -242,14 +265,18 @@ MusicalTimeline::Snapshot MusicalTimeline::beginAnalysis(uint64_t generation) co
     return Snapshot(std::move(next));
 }
 
-MusicalTimeline::Snapshot MusicalTimeline::publish(const Job& completed, const std::vector<Point>& proposals) const {
+MusicalTimeline::Snapshot MusicalTimeline::publish(
+        const Job& completed, const std::vector<Point>& proposals) const {
     if (!m_pendingRequest || completed.request != m_pendingRequest ||
             completed.identity != m_identity ||
-            completed.editRevision != m_editRevision || completed.analysisGeneration != m_analysisGeneration) {
+            completed.editRevision != m_editRevision ||
+            completed.analysisGeneration != m_analysisGeneration) {
         return {};
     }
     auto next = std::unique_ptr<MusicalTimeline>(new MusicalTimeline(*this));
-    std::erase_if(next->m_points, [](const Point& point) { return point.source == Source::Generated; });
+    std::erase_if(next->m_points, [](const Point& point) {
+        return point.source == Source::Generated;
+    });
     for (const Point& point : proposals) {
         if (!validPoint(point) || point.source != Source::Generated) {
             return {};
@@ -257,9 +284,13 @@ MusicalTimeline::Snapshot MusicalTimeline::publish(const Job& completed, const s
         if (suppressed(point)) {
             continue;
         }
-        const auto conflict = std::find_if(next->m_points.begin(), next->m_points.end(), [&](const Point& old) {
-            return old.id == point.id || (old.kind == point.kind && old.frame == point.frame);
-        });
+        const auto conflict = std::find_if(next->m_points.begin(),
+                next->m_points.end(),
+                [&](const Point& old) {
+                    return old.id == point.id ||
+                            (old.kind == point.kind &&
+                                    old.frame == point.frame);
+                });
         if (conflict == next->m_points.end()) {
             next->m_points.push_back(point);
         } else if (conflict->source == Source::Generated) {

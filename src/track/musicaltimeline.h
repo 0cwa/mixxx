@@ -3,7 +3,6 @@
 #include <QByteArray>
 #include <QString>
 #include <QUuid>
-
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -20,8 +19,12 @@ class MusicalTimeline final {
     struct AnalysisRequest {};
 
   public:
-    enum class Kind { PlayableCut, SectionEdge };
-    enum class Source { Manual, Accepted, Imported, Generated };
+    enum class Kind { PlayableCut,
+        SectionEdge };
+    enum class Source { Manual,
+        Accepted,
+        Imported,
+        Generated };
 
     struct Identity {
         TrackId track;
@@ -60,7 +63,11 @@ class MusicalTimeline final {
     };
 
     struct Bar {
-        enum class Kind { Pickup, Full, Exceptional, Partial, Unknown };
+        enum class Kind { Pickup,
+            Full,
+            Exceptional,
+            Partial,
+            Unknown };
         audio::FramePos start;
         audio::FramePos end;
         uint64_t number;
@@ -77,7 +84,9 @@ class MusicalTimeline final {
 
     using Snapshot = std::shared_ptr<const MusicalTimeline>;
     static Snapshot create(Identity identity);
-    enum class DecodeError { None, Invalid, UnsupportedVersion };
+    enum class DecodeError { None,
+        Invalid,
+        UnsupportedVersion };
     struct DecodeResult {
         Snapshot snapshot;
         DecodeError error;
