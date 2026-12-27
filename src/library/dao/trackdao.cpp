@@ -556,6 +556,12 @@ bool TrackDAO::saveTrack(Track* pTrack, mixxx::TimelineEditor* pEditor) const {
     if (!transaction.commit()) {
         return false;
     }
+    // Waveform caching is best effort and also writes files. A cache
+    // failure must not roll back the metadata while leaving cues saved.
+    if (dirty) {
+        m_analysisDao.saveTrackAnalyses(
+                trackId, pTrack->getWaveform(), pTrack->getWaveformSummary());
+    }
     pending.acknowledgeCommit();
     if (pEditor) {
         pTrack->m_pMusicalTimeline = pEditor->m_draft;
@@ -782,8 +788,13 @@ bool TrackDAO::addTracksFinish(bool rollback) {
         } else {
             track->initId(entry.id);
         }
+        if (!added.contains(entry.id)) {
+            continue;
+        }
+        m_analysisDao.saveTrackAnalyses(
+                entry.id, track->getWaveform(), track->getWaveformSummary());
         QMutexLocker lock(&track->m_qMutex);
-        if (added.contains(entry.id) && entry.revision == track->m_dirtyRevision) {
+        if (entry.revision == track->m_dirtyRevision) {
             track->setDirtyAndUnlock(&lock, false);
         }
     }
@@ -1054,11 +1065,6 @@ TrackId TrackDAO::addTracksAddTrack(
             m_addFailed = true;
             return {};
         }
-        m_analysisDao.saveTrackAnalyses(
-                trackId,
-                pTrack->getWaveform(),
-                pTrack->getWaveformSummary());
-
         DEBUG_ASSERT(!m_addedTracks.contains(trackId));
         m_addedTracks.insert(trackId);
         if (source != ImportSource::Temporary) {
@@ -1899,13 +1905,6 @@ bool TrackDAO::updateTrack(const Track& track, CueDAO::PendingSaves* pPending) c
         return false;
     }
 
-    // kLogger.debug() << "Update track took : " <<
-    // time.elapsed().formatMillisWithUnit() << "Now updating cues";
-    // time.start();
-    m_analysisDao.saveTrackAnalyses(
-            trackId,
-            track.getWaveform(),
-            track.getWaveformSummary());
     return m_cueDao.saveTrackCues(trackId, track.getCuePoints(), pPending);
 }
 

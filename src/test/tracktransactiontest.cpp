@@ -4,6 +4,7 @@
 
 #include "test/librarytest.h"
 #include "track/track.h"
+#include "waveform/waveform.h"
 
 namespace {
 
@@ -75,6 +76,26 @@ TEST_F(TrackTransactionTest, FailedSecondCueRollsBackTitleAndFirstInsertThenRetr
     EXPECT_NE(first->getId(), second->getId());
     EXPECT_EQ(scalar("SELECT title FROM library").toString(), "changed");
     EXPECT_EQ(scalar("SELECT count(*) FROM cues WHERE hotcue>=0").toInt(), 2);
+}
+
+TEST_F(TrackTransactionTest, WaveformCacheFailureCannotSeparateCuesFromMetadata) {
+    const auto cue = add(0);
+    auto waveform = WaveformPointer::create(44100, 44100, 1000, 8, 0);
+    auto summary = WaveformPointer::create(44100, 44100, 1000, 8, 0);
+    waveform->setSaveState(Waveform::SaveState::SavePending);
+    summary->setSaveState(Waveform::SaveState::SavePending);
+    m_track->setWaveform(waveform);
+    m_track->setWaveformSummary(summary);
+    ASSERT_NO_FATAL_FAILURE(exec(
+            "CREATE TEMP TRIGGER fail_analysis BEFORE INSERT ON track_analysis "
+            "BEGIN SELECT RAISE(ROLLBACK,'waveform cache'); END"));
+
+    EXPECT_TRUE(save());
+    EXPECT_EQ(scalar("SELECT title FROM library").toString(), "changed");
+    EXPECT_EQ(scalar("SELECT count(*) FROM cues WHERE hotcue=0").toInt(), 1);
+    EXPECT_FALSE(cue->isDirty());
+    EXPECT_TRUE(cue->getId().isValid());
+    EXPECT_EQ(scalar("SELECT count(*) FROM track_analysis").toInt(), 0);
 }
 
 TEST_F(TrackTransactionTest, IgnoredUpdateIsNotAcknowledged) {
