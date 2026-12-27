@@ -152,7 +152,7 @@ TEST(PhraseBoundaryTest, SkipsFlatSectionsShortTailsAndUnusableBarEvidence) {
     groove.downbeats[2] = 4.6;
     EXPECT_TRUE(groove.decode().empty());
     groove.downbeats[2] = 4.0;
-    groove.levels.back().full = std::numeric_limits<float>::quiet_NaN();
+    groove.levels.back().full = util_float_nan();
     EXPECT_TRUE(groove.decode().empty());
     groove.levels.resize(15 * 20);
     groove.frames.resize(15 * 20);
