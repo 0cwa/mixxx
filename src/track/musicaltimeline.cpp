@@ -192,7 +192,7 @@ MusicalTimeline::Snapshot MusicalTimeline::edit(uint64_t expectedRevision, Point
 }
 
 MusicalTimeline::Snapshot MusicalTimeline::dismiss(
-        uint64_t expectedRevision, Dismissal decision) const {
+        uint64_t expectedRevision, const Dismissal& decision) const {
     if (expectedRevision != m_editRevision ||
             m_editRevision == std::numeric_limits<uint64_t>::max() ||
             decision.id.isNull() || !decision.start.isValid() ||

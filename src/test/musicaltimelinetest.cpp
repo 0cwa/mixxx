@@ -19,7 +19,7 @@ Timeline::Identity identity() {
             1};
 }
 
-Timeline::Point point(double frame, Kind kind, Source source, QString role = {}) {
+Timeline::Point point(double frame, Kind kind, Source source, const QString& role = {}) {
     return {QUuid::createUuid(), audio::FramePos(frame), kind, source, role};
 }
 

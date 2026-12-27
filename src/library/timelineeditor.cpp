@@ -91,8 +91,8 @@ bool TimelineEditor::edit(uint64_t revision, MusicalTimeline::Point point) {
     return m_draft && stage(m_draft->edit(revision, std::move(point)));
 }
 
-bool TimelineEditor::dismiss(uint64_t revision, MusicalTimeline::Dismissal decision) {
-    return m_draft && stage(m_draft->dismiss(revision, std::move(decision)));
+bool TimelineEditor::dismiss(uint64_t revision, const MusicalTimeline::Dismissal& decision) {
+    return m_draft && stage(m_draft->dismiss(revision, decision));
 }
 
 bool TimelineEditor::restore(

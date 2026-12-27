@@ -101,7 +101,7 @@ class MusicalTimeline final {
     }
     std::vector<Bar> bars(std::span<const audio::FramePos> beats) const;
     Snapshot edit(uint64_t expectedRevision, Point point) const;
-    Snapshot dismiss(uint64_t expectedRevision, Dismissal decision) const;
+    Snapshot dismiss(uint64_t expectedRevision, const Dismissal& decision) const;
     Snapshot restoreEdits(uint64_t expectedRevision, const MusicalTimeline& earlier) const;
     Snapshot withGrid(QByteArray digest, uint64_t generation) const;
     Snapshot beginAnalysis(uint64_t generation) const;

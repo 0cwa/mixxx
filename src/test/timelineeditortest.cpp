@@ -567,8 +567,8 @@ TEST_F(TimelineRestartTest, ReopenAfterFailedEditAndCacheRemoval) {
 
 TEST_F(TimelineRestartTest, Schema40CompatibilityAndBackupRestoreLeaveDecisionsIntact) {
     const auto path = getTestDataDir().filePath("mixxxdb.sqlite");
-    const auto backup = path + ".backup";
-    const auto archive = path + ".archive";
+    const QString backup = path + ".backup";
+    const QString archive = path + ".archive";
     {
         MixxxDb database(config(), false);
         mixxx::DbConnectionPooler pool(database.connectionPool());

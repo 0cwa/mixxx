@@ -70,7 +70,7 @@ class TrackStructureDaoTest : public testing::Test {
     }
 
     const TrackId m_track{QVariant(1)};
-    MusicalTimeline::Snapshot initial(QByteArray fingerprint = "audio") const {
+    MusicalTimeline::Snapshot initial(const QByteArray& fingerprint = "audio") const {
         return MusicalTimeline::create({m_track,
                 fingerprint,
                 audio::SampleRate(48000),
