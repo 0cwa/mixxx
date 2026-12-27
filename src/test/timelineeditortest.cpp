@@ -605,11 +605,13 @@ TEST_F(TimelineEditorTest, ReviewedBarOriginsTakePriorityOverInferredMeter) {
     const Grid unmarked(*editor.snapshot(), beats);
     EXPECT_EQ(unmarked.unit, Grid::Unit::Pulse);
     EXPECT_EQ(unmarked.seconds.size(), beats.size());
-    ASSERT_TRUE(editor.setMeter(0, {{beats[2], 4, 4, {}}}));
+    Timeline::MeterSection section{beats[2], 4, 4, {1, 1, 1, 1}};
+    ASSERT_TRUE(editor.setMeter(0, {section}));
     const Grid marked(*editor.snapshot(), beats);
     EXPECT_EQ(marked.unit, Grid::Unit::FourBeatBar);
     EXPECT_EQ(marked.seconds, (std::vector<double>{1, 3, 5, 7}));
-    ASSERT_TRUE(editor.setMeter(1, {{beats[2], 4, 4, {}, 2}}));
+    section.firstBarPulses = 2;
+    ASSERT_TRUE(editor.setMeter(1, {section}));
     const Grid pickup(*editor.snapshot(), beats);
     EXPECT_EQ(pickup.unit, Grid::Unit::Bar);
     EXPECT_EQ(pickup.seconds, (std::vector<double>{1, 2, 4, 6}));

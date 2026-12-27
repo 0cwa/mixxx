@@ -50,8 +50,10 @@ void TimelineReader::start(QObject* context,
     const auto cancelled = std::make_shared<std::atomic_bool>(false);
     m_cancelled = cancelled;
     auto* watcher = new QFutureWatcher<Result>(context);
-    QObject::connect(watcher, &QFutureWatcher<Result>::finished,
-            context, [watcher, cancelled, finished = std::move(finished)] {
+    QObject::connect(watcher,
+            &QFutureWatcher<Result>::finished,
+            context,
+            [watcher, cancelled, finished = std::move(finished)] {
                 watcher->deleteLater();
                 if (!cancelled->load()) {
                     finished(watcher->result());
