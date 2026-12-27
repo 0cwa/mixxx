@@ -501,24 +501,27 @@ void DlgMusicalTimeline::refresh() {
         return item;
     };
     auto segment = state->meter().begin();
+    QStringList groups;
     auto addMetersThrough = [&](Frame through) {
         while (segment != state->meter().end() && segment->origin.value_or(Frame(0)) <= through) {
             const auto index = static_cast<int>(segment - state->meter().begin());
             QString meter = segment->pulses ? tr("%1 pulses").arg(segment->pulses) : tr("Unknown");
             if (!segment->groups.empty()) {
-                QStringList groups;
-                for (auto count : segment->groups) {
-                    groups.append(QString::number(count));
+                if (std::all_of(segment->groups.begin(),
+                            segment->groups.end(),
+                            [](uint32_t count) { return count == 1; })) {
+                    meter = QStringLiteral("%1/%2")
+                                    .arg(segment->pulses)
+                                    .arg(segment->denominator);
+                } else {
+                    groups.clear();
+                    for (auto count : segment->groups) {
+                        groups.append(QString::number(count));
+                    }
+                    meter = QStringLiteral("(%1)/%2")
+                                    .arg(groups.join("+"))
+                                    .arg(segment->denominator);
                 }
-                meter = std::all_of(segment->groups.begin(),
-                                segment->groups.end(),
-                                [](uint32_t count) { return count == 1; })
-                        ? QStringLiteral("%1/%2")
-                                  .arg(segment->pulses)
-                                  .arg(segment->denominator)
-                        : QStringLiteral("(%1)/%2")
-                                  .arg(groups.join("+"))
-                                  .arg(segment->denominator);
             }
             if (segment->firstBarPulses) {
                 meter += tr(" · first %1").arg(segment->firstBarPulses);
