@@ -479,21 +479,26 @@ TEST_F(TimelineEditorTest, SameRoleEdgesCanMoveFreelyWithoutCrossingOrMovingCuts
     EXPECT_FALSE(editor.move(3, b, FramePos(50), "Build"));
     EXPECT_FALSE(editor.move(3, a, FramePos(301), "Groove"));
     ASSERT_TRUE(editor.move(3, a, FramePos(251.25), "Groove"));
-    ASSERT_EQ(editor.snapshot()->points().size(), 3u);
-    EXPECT_EQ(editor.snapshot()->points()[0].id, c);
-    EXPECT_EQ(editor.snapshot()->points()[0].frame, FramePos(200));
-    EXPECT_EQ(editor.snapshot()->points()[1].id, a);
-    EXPECT_EQ(editor.snapshot()->points()[1].frame, FramePos(251.25));
-    EXPECT_EQ(editor.snapshot()->points()[2].id, b);
+    const auto moved = editor.snapshot();
+    ASSERT_EQ(moved->points().size(), 3u);
+    EXPECT_EQ(moved->points()[0].id, c);
+    EXPECT_EQ(moved->points()[0].frame, FramePos(200));
+    EXPECT_EQ(moved->points()[1].id, a);
+    EXPECT_EQ(moved->points()[1].frame, FramePos(251.25));
+    EXPECT_EQ(moved->points()[2].id, b);
     ASSERT_TRUE(editor.remove(4, b));
     ASSERT_EQ(editor.snapshot()->points().size(), 2u);
     ASSERT_EQ(editor.snapshot()->dismissals().size(), 1u);
     EXPECT_GT(editor.snapshot()->dismissals().front().start, FramePos(251.25));
     ASSERT_TRUE(editor.undo(5));
     EXPECT_TRUE(editor.snapshot()->dismissals().empty());
+    EXPECT_EQ(editor.snapshot()->points(), moved->points());
     ASSERT_EQ(save(editor), Save::Saved);
     ASSERT_NO_FATAL_FAILURE(reload());
-    EXPECT_EQ(open().snapshot()->points(), editor.snapshot()->points());
+    const auto reopened = open();
+    ASSERT_EQ(reopened.status(), Editor::Status::Ready);
+    ASSERT_TRUE(reopened.snapshot());
+    EXPECT_EQ(reopened.snapshot()->points(), moved->points());
 }
 
 TEST_F(TimelineEditorTest, RemovingAnEdgeAtZeroProtectsOnlyItsOwnIntentAndInterval) {
