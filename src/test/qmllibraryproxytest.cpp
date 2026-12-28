@@ -212,7 +212,8 @@ TEST_F(QmlLibraryProxyTest, PrepareAndReopenFromBothLibrarySurfaces) {
         } else {
             prepare->trigger();
         }
-        for (auto* widget : QApplication::topLevelWidgets()) {
+        const auto widgets = QApplication::topLevelWidgets();
+        for (auto* widget : widgets) {
             auto* dialog = qobject_cast<DlgMusicalTimeline*>(widget);
             if (dialog && dialog->isVisible()) {
                 auto* frame = dialog->findChild<QDoubleSpinBox*>("frame");
