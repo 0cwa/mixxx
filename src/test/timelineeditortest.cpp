@@ -538,7 +538,7 @@ TEST_F(TimelineEditorTest, SuggestionsStayPrivateAndReviewIsUndoableAcrossRescan
     };
     auto first = edge(2.0 * rate);
     auto next = edge(3.0 * rate);
-    auto near = edge(2.1 * rate);
+    auto nearbyEdge = edge(2.1 * rate);
     ASSERT_EQ(editor.preview({first, next})->points().size(), 2);
     EXPECT_FALSE(editor.modified());
     EXPECT_FALSE(editor.canUndo());
@@ -546,7 +546,7 @@ TEST_F(TimelineEditorTest, SuggestionsStayPrivateAndReviewIsUndoableAcrossRescan
     ASSERT_TRUE(editor.review(0, first, Editor::Decision::Accept));
     EXPECT_FALSE(editor.review(0, next, Editor::Decision::Dismiss));
     EXPECT_FALSE(editor.review(1, first, Editor::Decision::Dismiss));
-    EXPECT_FALSE(editor.review(1, near, Editor::Decision::Accept));
+    EXPECT_FALSE(editor.review(1, nearbyEdge, Editor::Decision::Accept));
     ASSERT_EQ(editor.snapshot()->points().size(), 1);
     EXPECT_EQ(editor.snapshot()->points().front().source, Timeline::Source::Accepted);
     ASSERT_TRUE(editor.review(1, next, Editor::Decision::Dismiss));
@@ -554,9 +554,9 @@ TEST_F(TimelineEditorTest, SuggestionsStayPrivateAndReviewIsUndoableAcrossRescan
     EXPECT_EQ(editor.snapshot()->points().size(), 1);
     EXPECT_EQ(editor.snapshot()->dismissals().size(), 1);
     ASSERT_TRUE(editor.undo(2));
-    EXPECT_EQ(editor.preview({first, near, next})->points().size(), 2);
+    EXPECT_EQ(editor.preview({first, nearbyEdge, next})->points().size(), 2);
     ASSERT_TRUE(editor.redo(3));
-    EXPECT_EQ(editor.preview({first, near, next})->points().size(), 1);
+    EXPECT_EQ(editor.preview({first, nearbyEdge, next})->points().size(), 1);
     ASSERT_TRUE(editor.move(4, first.id, FramePos(1.0 * rate), QStringLiteral("New role")));
     EXPECT_EQ(editor.preview({first, next})->points().size(), 1);
     ASSERT_EQ(save(editor), Save::Saved);
