@@ -154,6 +154,14 @@ TEST(PhraseBoundaryTest, SkipsFlatSectionsShortTailsAndUnusableBarEvidence) {
     groove.downbeats[2] = 4.0;
     groove.levels.back().full = util_float_nan();
     EXPECT_TRUE(groove.decode().empty());
+    // Keep all 16 downbeats. One missing 100 ms frame is within
+    // the grid tolerance, but two leave the final bar incomplete.
+    groove.levels.pop_back();
+    groove.frames.pop_back();
+    EXPECT_EQ(groove.decode().size(), 1);
+    groove.levels.pop_back();
+    groove.frames.pop_back();
+    EXPECT_TRUE(groove.decode().empty());
     groove.levels.resize(15 * 20);
     groove.frames.resize(15 * 20);
     groove.downbeats.resize(15);
