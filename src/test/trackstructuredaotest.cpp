@@ -39,7 +39,8 @@ class TrackStructureDaoTest : public testing::Test {
         ASSERT_FALSE(reader.atEnd());
         while (reader.readNextStartElement()) {
             if (reader.name() == QStringLiteral("sql")) {
-                for (const auto& statement : reader.readElementText().split(';')) {
+                const auto statements = reader.readElementText().split(';');
+                for (const auto& statement : statements) {
                     if (!statement.trimmed().isEmpty()) {
                         ASSERT_NO_FATAL_FAILURE(exec(statement));
                     }
