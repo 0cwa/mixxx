@@ -1,9 +1,15 @@
-#include <gtest/gtest.h>
 #include <gmock/gmock.h>
+#include <gtest/gtest.h>
 
-#include "test/librarytest.h"
+#include <QEventLoop>
+#include <QFile>
+#include <QSignalSpy>
+#include <QTimer>
+#include <optional>
 
+#include "library/library_decl.h"
 #include "library/scanner/libraryscanner.h"
+#include "test/librarytest.h"
 
 class LibraryScannerTest : public LibraryTest {
   protected:
@@ -12,6 +18,58 @@ class LibraryScannerTest : public LibraryTest {
     }
     LibraryScanner m_libraryScanner;
 };
+
+TEST_F(LibraryScannerTest, FailedImportRetriesAnUnchangedDirectory) {
+    const auto source = getTestDir().filePath(QStringLiteral("sine-30.wav"));
+    const auto directory = getTestDataDir();
+    // Keep the directory hash from being pruned as an orphan on retry.
+    const auto existing = directory.filePath(QStringLiteral("existing.wav"));
+    ASSERT_TRUE(QFile::copy(source, existing));
+    ASSERT_TRUE(getOrAddTrackByLocation(existing));
+    ASSERT_TRUE(QFile::copy(source, directory.filePath(QStringLiteral("first.wav"))));
+    ASSERT_TRUE(QFile::copy(source, directory.filePath(QStringLiteral("second.wav"))));
+    ASSERT_EQ(internalCollection()->getDirectoryDAO().addDirectory(
+                      mixxx::FileInfo(directory.absolutePath())),
+            DirectoryDAO::AddResult::Ok);
+
+    QSignalSpy added(&m_libraryScanner, &LibraryScanner::tracksAdded);
+    m_libraryScanner.start();
+    const auto scan = [this] {
+        std::optional<LibraryScanResultSummary> summary;
+        QEventLoop loop;
+        QObject::connect(&m_libraryScanner,
+                &LibraryScanner::scanSummary,
+                &loop,
+                [&](const LibraryScanResultSummary& result) {
+                    summary = result;
+                    loop.quit();
+                });
+        QTimer::singleShot(10000, &loop, &QEventLoop::quit);
+        m_libraryScanner.scan();
+        loop.exec();
+        return summary;
+    };
+
+    // The scanner receives the directory hash after both new files. Saving it
+    // after SQLite rolls back would make the next scan skip both tracks.
+    QSqlQuery query(dbConnection());
+    ASSERT_TRUE(query.exec(
+            "CREATE TRIGGER fail_second BEFORE INSERT ON library "
+            "WHEN (SELECT count(*) FROM library)=2 "
+            "BEGIN SELECT RAISE(ROLLBACK,'second track'); END"));
+    const auto failed = scan();
+    ASSERT_TRUE(failed);
+    EXPECT_EQ(failed->numNewTracks, 0);
+    EXPECT_EQ(failed->tracksTotal, 1);
+    EXPECT_TRUE(added.empty());
+
+    ASSERT_TRUE(query.exec("DROP TRIGGER fail_second"));
+    const auto retry = scan();
+    ASSERT_TRUE(retry);
+    EXPECT_EQ(retry->numNewTracks, 2);
+    EXPECT_EQ(retry->tracksTotal, 3);
+    EXPECT_EQ(added.size(), 1);
+}
 
 TEST_F(LibraryScannerTest, DirectoryRollbackKeepsVerifiedTrackPresent) {
     const auto directory = getTestDir().absolutePath();
