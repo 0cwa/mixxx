@@ -196,11 +196,19 @@ bool TimelineEditor::remove(uint64_t revision, const QUuid& id) {
         if (point.kind != selected->kind || point.id == id) {
             continue;
         }
+        // The dismissal includes its start and excludes its end. If the
+        // midpoint rounds to the earlier point, split at the later one.
         const auto middle = frame + (point.frame - frame) * 0.5;
         if (point.frame < frame) {
-            first = std::max(first, middle > point.frame ? middle : frame);
+            const auto boundary = middle > point.frame ? middle : frame;
+            if (boundary > first) {
+                first = boundary;
+            }
         } else {
-            last = std::min(last, middle > frame ? middle : point.frame);
+            const auto boundary = middle > frame ? middle : point.frame;
+            if (boundary < last) {
+                last = boundary;
+            }
         }
     }
     return dismiss(revision, {id, selected->kind, first, last});
