@@ -37,7 +37,7 @@ bool WaveformRendererSimple::preprocessInner() {
         return false;
     }
 
-    ConstWaveformPointer waveform = pTrack->getWaveform();
+    const auto waveform = m_pWaveformRenderer->getWaveform();
     if (waveform.isNull()) {
         return false;
     }

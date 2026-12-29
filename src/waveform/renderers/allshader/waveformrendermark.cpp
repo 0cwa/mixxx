@@ -364,8 +364,9 @@ void allshader::WaveformRenderMark::update() {
 
 #ifdef __STEM__
     const TrackPointer trackInfo = m_pWaveformRenderer->getTrackInfo();
+    const auto pWaveform = m_pWaveformRenderer->getWaveform();
     const bool isStemTrack = trackInfo && trackInfo->hasStem() &&
-            trackInfo->getWaveform() && trackInfo->getWaveform()->hasStem();
+            pWaveform && pWaveform->hasStem();
     const bool splitStemTracks = isStemTrack &&
             WaveformWidgetFactory::instance()->isStemSplitTracks();
 #else

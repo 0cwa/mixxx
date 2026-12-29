@@ -43,7 +43,7 @@ bool WaveformRendererRGB::preprocessInner() {
     auto positionType = m_isSlipRenderer ? ::WaveformRendererAbstract::Slip
                                          : ::WaveformRendererAbstract::Play;
 
-    ConstWaveformPointer waveform = pTrack->getWaveform();
+    const auto waveform = m_pWaveformRenderer->getWaveform();
     if (waveform.isNull()) {
         return false;
     }

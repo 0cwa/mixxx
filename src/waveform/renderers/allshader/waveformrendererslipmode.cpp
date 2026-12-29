@@ -90,8 +90,9 @@ bool WaveformRendererSlipMode::preprocessInner() {
 
 #ifdef __STEM__
     TrackPointer pTrack = m_pWaveformRenderer->getTrackInfo();
+    const auto pWaveform = m_pWaveformRenderer->getWaveform();
     const bool isStemTrack = pTrack && pTrack->hasStem() &&
-            pTrack->getWaveform() && pTrack->getWaveform()->hasStem();
+            pWaveform && pWaveform->hasStem();
     const bool splitStemTracks = isStemTrack && WaveformWidgetFactory::isCreated() &&
             WaveformWidgetFactory::instance()->isStemSplitTracks();
 #else

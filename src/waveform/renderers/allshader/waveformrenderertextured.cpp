@@ -160,6 +160,8 @@ bool WaveformRendererTextured::loadTexture() {
         int error = glGetError();
         VERIFY_OR_DEBUG_ASSERT(!error) {
             qWarning() << "WaveformRendererTextured::loadTexture - glTexImage2D error" << error;
+            glDisable(GL_TEXTURE_2D);
+            return false;
         }
     } else {
         glDeleteTextures(1, &m_textureId);
@@ -224,6 +226,7 @@ void WaveformRendererTextured::createFrameBuffers() {
 }
 
 void WaveformRendererTextured::initializeGL() {
+    m_textureWaveform.clear();
     m_textureRenderedWaveformCompletion = 0;
 
     if (!m_frameShaderProgram) {
@@ -294,6 +297,11 @@ void WaveformRendererTextured::paintGL() {
 
     ConstWaveformPointer pWaveform = m_pWaveformRenderer->getWaveform();
     if (pWaveform.isNull()) {
+        if (m_textureId) {
+            glDeleteTextures(1, &m_textureId);
+            m_textureId = 0;
+            m_textureWaveform.clear();
+        }
         return;
     }
 
@@ -326,8 +334,13 @@ void WaveformRendererTextured::paintGL() {
     // NOTE(vRince): completion can change during loadTexture
     // do not remove currentCompletion temp variable !
     const int currentCompletion = pWaveform->getCompletion();
-    if (m_textureRenderedWaveformCompletion < currentCompletion) {
-        loadTexture();
+    // An update notification can arrive while the previous frame is still drawing.
+    if (m_textureWaveform != pWaveform ||
+            m_textureRenderedWaveformCompletion < currentCompletion) {
+        if (!loadTexture()) {
+            return;
+        }
+        m_textureWaveform = pWaveform;
         m_textureRenderedWaveformCompletion = currentCompletion;
     }
 
