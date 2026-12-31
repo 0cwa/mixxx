@@ -3,7 +3,9 @@
 #include <QFile>
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <cmath>
+#include <cstdint>
 #include <numbers>
 
 #include "analyzer/phrasemodel.h"
@@ -72,10 +74,96 @@ TEST(PhraseModelTest, InvalidOrCancelledAnalysisCannotYieldPartialPredictions) {
     EXPECT_TRUE(PhraseModel::embedded().predict(inputs).empty());
 }
 
+TEST(PhraseModelTest, ContextLagsRespectHistoryAndCancellation) {
+    constexpr int kRate = 8000;
+    PhraseFeatures features(kRate, 1, PhraseModel::Layout::Context);
+    std::vector<float> samples(kRate);
+    for (int i = 0; i < kRate; ++i) {
+        samples[i] = static_cast<float>(std::sin(100 * i * 2 * std::numbers::pi / kRate));
+    }
+    for (int i = 0; i < 62; ++i) {
+        ASSERT_TRUE(features.append(samples));
+    }
+    std::vector<PhraseFeatures::Levels> levels;
+    const auto frames = features.finishContext(nullptr, &levels);
+    ASSERT_EQ(frames.size(), 620);
+    EXPECT_EQ(levels.size(), frames.size());
+    EXPECT_FLOAT_EQ(frames[8][32], 1);
+    EXPECT_NEAR(frames[9][32], 0, 0.0001);
+    EXPECT_FLOAT_EQ(frames[163][63], 1);
+    EXPECT_NEAR(frames[164][63], 0, 0.0001);
+    EXPECT_FLOAT_EQ(frames[618][93], 1);
+    EXPECT_NEAR(frames[619][93], 0, 0.0001);
+    EXPECT_NEAR(frames[619][94], 0, 0.0001);
+    EXPECT_LT(frames[619][95], -1);
+    EXPECT_TRUE(features.finishContext().empty());
+
+    PhraseFeatures cancelled(kRate, 1, PhraseModel::Layout::Context);
+    ASSERT_TRUE(cancelled.append(samples));
+    std::atomic_bool stop{true};
+    EXPECT_TRUE(cancelled.finishContext(&stop, &levels).empty());
+    EXPECT_TRUE(levels.empty());
+}
+
+TEST(PhraseModelTest, ContextReadoutCombinesLocalFramesAndUnpaddedTrackMean) {
+    // A one-channel identity path through the center tap and ten residual
+    // layers, with the local output and the mean on separate logits.
+    std::vector<unsigned char> data(1230008);
+    std::copy_n("MXPHR002", 8, data.begin());
+    const auto put = [&](int index, float value) {
+        const auto bits = std::bit_cast<uint32_t>(value);
+        for (int i = 0; i < 4; ++i) {
+            data[8 + 4 * index + i] = static_cast<unsigned char>(bits >> (8 * i));
+        }
+    };
+    constexpr int kWidth = 96;
+    constexpr int kFirst = 1 + 2 * kWidth;
+    constexpr int kReadout = kFirst + 11 * (3 * kWidth + 1) * kWidth;
+    put(0, 0.45f);
+    for (int i = 0; i < kWidth; ++i) {
+        put(1 + kWidth + i, 1.0f);
+    }
+    put(kFirst + 1, 1);
+    put(kReadout, 1);
+    put(kReadout + 10 * 2 * kWidth + kWidth, 1);
+    const PhraseModel model(data);
+    ASSERT_TRUE(model.valid());
+    EXPECT_EQ(model.layout(), PhraseModel::Layout::Context);
+    EXPECT_FLOAT_EQ(model.threshold(), 0.45f);
+    std::vector<PhraseFeatures::ContextFrame> inputs(4);
+    inputs[1][0] = 4;
+    const auto result = model.predict(inputs);
+    ASSERT_EQ(result.size(), 4);
+    EXPECT_EQ(result[0][0], 0);
+    EXPECT_EQ(result[1][0], 4);
+    EXPECT_EQ(result.back()[10], 1);
+    std::atomic_bool stop{true};
+    EXPECT_TRUE(model.predict(inputs, &stop).empty());
+    EXPECT_TRUE(model.predict(std::vector<PhraseFeatures::Frame>(4)).empty());
+    inputs[0][0] = util_float_infinity();
+    EXPECT_TRUE(model.predict(inputs).empty());
+    put(1 + kWidth, 0);
+    EXPECT_FALSE(PhraseModel(data).valid());
+    put(1 + kWidth, 101);
+    EXPECT_FALSE(PhraseModel(data).valid());
+    put(1 + kWidth, 1);
+    put(kReadout, util_float_nan());
+    EXPECT_FALSE(PhraseModel(data).valid());
+    data.pop_back();
+    EXPECT_FALSE(PhraseModel(data).valid());
+}
+
 TEST(PhraseModelTest, BundledModelChecksFormatAndUsesBothSidesOfEachMoment) {
     const auto& model = PhraseModel::embedded();
 #ifdef EMBED_PHRASE_MODEL
     ASSERT_TRUE(model.valid());
+    if (model.layout() == PhraseModel::Layout::Context) {
+        EXPECT_TRUE(QFile::exists(QStringLiteral(":/models/phrase-v2.bin")));
+        EXPECT_FALSE(QFile::exists(QStringLiteral(":/models/phrase-v1.bin")));
+        std::vector<PhraseFeatures::ContextFrame> inputs(160);
+        EXPECT_EQ(model.predict(inputs).size(), inputs.size());
+        return;
+    }
     QFile file(QStringLiteral(":/models/phrase-v1.bin"));
     ASSERT_TRUE(file.open(QIODevice::ReadOnly));
     auto data = file.readAll();

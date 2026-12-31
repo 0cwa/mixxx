@@ -184,6 +184,26 @@ TEST(PhraseBoundaryTest, PreservesLabelledBreakdownsAndAdjacentSectionEdges) {
     EXPECT_EQ(edges[1].step, 32 * 20);
 }
 
+TEST(PhraseBoundaryTest, UsesCalibratedSoftEdgesAndVocalCoverageInContextModels) {
+    Groove groove(32);
+    for (int i = 16 * 20; i < 32 * 20; ++i) {
+        groove.frames[i][10] = 6;
+    }
+    for (int i = 0; i < 16 * 20; ++i) {
+        groove.frames[i][10] = -6;
+    }
+    const auto edges = groove.decode();
+    ASSERT_EQ(edges.size(), 1);
+    EXPECT_EQ(edges.front().seconds, 32);
+    std::vector<PhraseModel::Output> frames(160);
+    frames[50][0] = 2;
+    frames[50][1] = -16;
+    EXPECT_TRUE(PhraseBoundary::decode(frames, 0.7f).empty());
+    const auto soft = PhraseBoundary::decode(frames, 0.7f, {}, {}, PhraseModel::Layout::Context);
+    ASSERT_EQ(soft.size(), 1);
+    EXPECT_EQ(soft[0].step, 50);
+}
+
 TEST(PhraseBoundaryTest, RejectsInvalidScoresAndThresholdsWithoutPartialResults) {
     std::vector<PhraseModel::Output> frames(110);
     frames[40][0] = frames[40][1] = 8;

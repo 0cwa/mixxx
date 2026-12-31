@@ -13,6 +13,10 @@ function(qt_add_library target)
     cmake_parse_arguments(PARSE_ARGV 1 arg "MANUAL_FINALIZATION" "" "")
 endfunction()
 
+function(qt_add_resources target resourceName)
+    cmake_parse_arguments(PARSE_ARGV 2 arg "BIG_RESOURCES" "PREFIX;BASE;OUTPUT_TARGETS" "FILES;OPTIONS")
+endfunction()
+
 function(qt_add_qml_module target)
     set(args_option
         STATIC

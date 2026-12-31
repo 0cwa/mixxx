@@ -78,10 +78,12 @@ void TimelineReader::start(QObject* context,
                         (!result.meter || result.meter->pulses != 4)) {
                     analysis.levels.clear();
                 }
+                const auto& model = PhraseModel::embedded();
                 result.boundaries = PhraseBoundary::decode(analysis.scores,
-                        PhraseModel::embedded().threshold(),
+                        model.threshold(),
                         downbeats,
-                        analysis.levels);
+                        analysis.levels,
+                        model.layout());
             }
         }
         return result;

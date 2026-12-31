@@ -25,7 +25,8 @@ struct PhraseBoundary final {
             std::span<const PhraseModel::Output> frames,
             float threshold,
             std::span<const double> downbeats = {},
-            std::span<const PhraseFeatures::Levels> levels = {});
+            std::span<const PhraseFeatures::Levels> levels = {},
+            PhraseModel::Layout layout = PhraseModel::Layout::Classic);
 };
 
 } // namespace mixxx

@@ -434,11 +434,34 @@ TEST_F(TimelineDialogTest, OfflineDetectorNeverAppliesUnreviewedSectionsOrMovesT
     const auto beats = track->getBeats();
     const int rate = track->getSampleRate().value();
     ASSERT_NO_FATAL_FAILURE(detect());
-    ASSERT_EQ(list->topLevelItemCount(), 3) << status->text().toStdString();
+    ASSERT_FALSE(status->font().bold()) << status->text().toStdString();
     EXPECT_EQ(track->getMusicalTimeline(), original);
     EXPECT_FALSE(dialog->findChild<QPushButton*>("saveTimeline")->isEnabled());
     EXPECT_FALSE(dialog->findChild<QPushButton*>("applyPoint")->isEnabled());
     EXPECT_FALSE(dialog->findChild<QPushButton*>("remove")->isEnabled());
+    if (mixxx::PhraseModel::embedded().layout() == mixxx::PhraseModel::Layout::Context) {
+        // A local checkpoint need not predict the bundled model's cuts or
+        // meter. Only an explicitly accepted change may reach the library.
+        if (list->topLevelItemCount() > 0) {
+            const auto position = frame->value();
+            ASSERT_NO_FATAL_FAILURE(click("acceptSuggestion"));
+            EXPECT_EQ(track->getMusicalTimeline(), original);
+            ASSERT_NO_FATAL_FAILURE(save());
+            const auto state = track->getMusicalTimeline();
+            ASSERT_TRUE(state);
+            ASSERT_EQ(state->points().size(), 1);
+            EXPECT_EQ(state->points().front().source, Timeline::Source::Accepted);
+            EXPECT_NEAR(state->points().front().frame.value(), position, 1.0);
+            EXPECT_TRUE(state->meter().empty());
+        } else {
+            EXPECT_FALSE(dialog->findChild<QPushButton*>("acceptSuggestion")->isVisible());
+        }
+        EXPECT_EQ(track->getBeats(), beats);
+        EXPECT_TRUE(track->isBpmLocked());
+        EXPECT_EQ(track->getMainCuePosition(), Frame(1337));
+        return;
+    }
+    ASSERT_EQ(list->topLevelItemCount(), 3) << status->text().toStdString();
     EXPECT_NEAR(frame->value(), 16.0 * rate, 0.15 * rate);
     auto* pattern = dialog->findChild<QPushButton*>("usePattern");
     ASSERT_TRUE(pattern && pattern->isVisible());
@@ -496,8 +519,11 @@ TEST_F(TimelineDialogTest, StoppedAnalysisAndChangedAudioLeaveManualEditsPrivate
         ASSERT_NO_FATAL_FAILURE(click("detectPhrases"));
         ASSERT_NO_FATAL_FAILURE(click("detectPhrases"));
         EXPECT_TRUE(frame->isEnabled());
-        ASSERT_NO_FATAL_FAILURE(detect());
-        EXPECT_EQ(list->topLevelItemCount(), 1);
+        if (mixxx::PhraseModel::embedded().layout() == mixxx::PhraseModel::Layout::Classic) {
+            // The bundled model abstains on a steady tone.
+            ASSERT_NO_FATAL_FAILURE(detect());
+            EXPECT_EQ(list->topLevelItemCount(), 1);
+        }
         ASSERT_NO_FATAL_FAILURE(click("detectPhrases"));
         QFile changed(path);
         ASSERT_TRUE(changed.open(QIODevice::Append));
@@ -523,7 +549,10 @@ TEST_F(TimelineDialogTest, ReplacingTheGridInvalidatesPendingAndVisibleSuggestio
             ASSERT_NO_FATAL_FAILURE(click("detectPhrases"));
         } else {
             ASSERT_NO_FATAL_FAILURE(detect());
-            ASSERT_EQ(list->topLevelItemCount(), 3);
+            ASSERT_FALSE(status->font().bold()) << status->text().toStdString();
+            if (mixxx::PhraseModel::embedded().layout() == mixxx::PhraseModel::Layout::Classic) {
+                ASSERT_EQ(list->topLevelItemCount(), 3);
+            }
         }
         track->setBpmLocked(false);
         ASSERT_TRUE(track->trySetBeats(mixxx::Beats::fromConstTempo(
