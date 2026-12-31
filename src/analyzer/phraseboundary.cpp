@@ -20,7 +20,7 @@ std::optional<PhraseBoundary::Role> classify(std::span<const PhraseModel::Output
     std::array<double, 6> support{};
     for (const auto& frame : frames) {
         const auto first = frame.begin() + 4;
-        const double max = *std::max_element(first, frame.end());
+        const double max = *std::max_element(first, first + support.size());
         std::array<double, 6> weights{};
         double total = 0;
         for (size_t i = 0; i < weights.size(); ++i) {
@@ -32,7 +32,7 @@ std::optional<PhraseBoundary::Role> classify(std::span<const PhraseModel::Output
         }
     }
     const auto strongest = std::max_element(support.begin(), support.end());
-    if (*strongest < 0.8 * frames.size()) {
+    if (*strongest < 0.55 * frames.size()) {
         return std::nullopt;
     }
     return static_cast<PhraseBoundary::Role>(strongest - support.begin());
@@ -40,7 +40,9 @@ std::optional<PhraseBoundary::Role> classify(std::span<const PhraseModel::Output
 } // namespace
 
 std::vector<PhraseBoundary> PhraseBoundary::decode(
-        std::span<const PhraseModel::Output> frames, float threshold) {
+        std::span<const PhraseModel::Output> frames,
+        float threshold,
+        std::span<const double> downbeats) {
     if (frames.size() < 2 * kMargin + 1 || frames.size() > 2 * 60 * 60 * kFps ||
             !util_isfinite(static_cast<double>(threshold)) || threshold <= 0 || threshold >= 1) {
         return {};
@@ -85,16 +87,51 @@ std::vector<PhraseBoundary> PhraseBoundary::decode(
     }
     std::vector<PhraseBoundary> result;
     std::sort(peaks.begin(), peaks.end());
-    for (int step : peaks) {
-        if (!suppressed[step] && step >= kMargin && step < count - kMargin) {
-            result.push_back({step, scores[step], std::nullopt});
+    double last = -1;
+    for (double time : downbeats) {
+        if (!util_isfinite(time) || time <= last || time < 0 || time * kFps >= count) {
+            downbeats = {};
+            break;
         }
+        last = time;
     }
+    auto anchor = downbeats.begin();
+    for (int step : peaks) {
+        if (suppressed[step] || step < kMargin || step >= count - kMargin) {
+            continue;
+        }
+        // Only correct small frame-localization errors. Keep the model step
+        // intact for dismissals and preserve the original grid's precision.
+        constexpr double kTolerance = 0.125;
+        double time = static_cast<double>(step) / kFps;
+        while (anchor != downbeats.end() && *anchor < time - kTolerance) {
+            ++anchor;
+        }
+        if (anchor != downbeats.end() && *anchor <= time + kTolerance &&
+                *anchor * kFps >= kMargin && *anchor * kFps < count - kMargin) {
+            time = *anchor;
+        }
+        result.push_back({step, scores[step], std::nullopt, time});
+    }
+    if (result.empty()) {
+        return result;
+    }
+    auto previous = classify(frames.first(result.front().step));
+    size_t kept = 0;
     for (size_t i = 0; i < result.size(); ++i) {
         const int step = result[i].step;
         const int next = i + 1 < result.size() ? result[i + 1].step : count;
-        result[i].role = classify(frames.subspan(step, std::min(6 * kFps, next - step)));
+        auto role = classify(frames.subspan(step, next - step));
+        // Repeated labels can still mark distinct phrases. Preserve a clear
+        // hard edge, and do not coalesce two unlabeled spans.
+        if (role && role == previous && frames[step][1] < std::log(4.0)) {
+            continue;
+        }
+        result[i].role = role;
+        result[kept++] = result[i];
+        previous = role;
     }
+    result.resize(kept);
     return result;
 }
 

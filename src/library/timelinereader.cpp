@@ -44,9 +44,10 @@ void TimelineReader::start(QObject* context,
                     cancelled.get(),
                     request == Request::Phrases ? &scores : nullptr);
             if (!scores.empty() && !cancelled->load()) {
+                std::vector<double> downbeats;
+                result.meter = PhraseMeter::estimate(scores, grid, &downbeats);
                 result.boundaries = PhraseBoundary::decode(
-                        scores, PhraseModel::embedded().threshold());
-                result.meter = PhraseMeter::estimate(scores, grid);
+                        scores, PhraseModel::embedded().threshold(), downbeats);
             }
         }
         return result;

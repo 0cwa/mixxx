@@ -43,6 +43,47 @@ TEST(PhraseBoundaryTest, UsesPlateauCenterAndAbstainsForAmbiguousOrShortRoles) {
     EXPECT_FALSE(edges[2].role);
 }
 
+TEST(PhraseBoundaryTest, ClassifiesTheFullSpanAndCoalescesOnlyWeakRepeatedRoles) {
+    std::vector<PhraseModel::Output> frames(480);
+    for (int i = 50; i < 480; ++i) {
+        // A brief opening buildup should not label the full groove.
+        frames[i][i < 110 ? 5 : 9] = 8;
+    }
+    for (int step : {50, 250, 350}) {
+        frames[step][0] = frames[step][1] = 8;
+    }
+    frames[250][1] = 1.2f;
+    const auto edges = PhraseBoundary::decode(frames, 0.85f);
+    ASSERT_EQ(edges.size(), 2);
+    EXPECT_EQ(edges[0].step, 50);
+    EXPECT_EQ(edges[1].step, 350);
+    EXPECT_EQ(edges[0].role, PhraseBoundary::Role::Groove);
+    EXPECT_EQ(edges[1].role, PhraseBoundary::Role::Groove);
+
+    for (auto& frame : frames) {
+        frame[9] = 0;
+    }
+    EXPECT_EQ(PhraseBoundary::decode(frames, 0.85f).size(), 3);
+}
+
+TEST(PhraseBoundaryTest, SnapsOnlyNearbyEdgesAndPreservesModelIdentity) {
+    std::vector<PhraseModel::Output> frames(160);
+    frames[50][0] = frames[50][1] = frames[110][0] = frames[110][1] = 8;
+    std::vector<double> downbeats{1.1, 3.1, 5.103, 7.1, 9.1, 11.13};
+    const auto edges = PhraseBoundary::decode(frames, 0.85f, downbeats);
+    ASSERT_EQ(edges.size(), 2);
+    EXPECT_EQ(edges[0].step, 50);
+    EXPECT_DOUBLE_EQ(edges[0].seconds, downbeats[2]);
+    EXPECT_DOUBLE_EQ(edges[1].seconds, 11.0);
+
+    downbeats.back() = util_double_nan();
+    for (const auto& grid : {downbeats, std::vector<double>{}, std::vector<double>{5.103, 3.1}}) {
+        const auto unsnapped = PhraseBoundary::decode(frames, 0.85f, grid);
+        ASSERT_EQ(unsnapped.size(), 2);
+        EXPECT_DOUBLE_EQ(unsnapped[0].seconds, 5.0);
+    }
+}
+
 TEST(PhraseBoundaryTest, RejectsInvalidScoresAndThresholdsWithoutPartialResults) {
     std::vector<PhraseModel::Output> frames(110);
     frames[40][0] = frames[40][1] = 8;

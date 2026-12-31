@@ -54,6 +54,56 @@ TEST(PhraseMeterTest, AbstainsOnWeakEvidenceOddMeterAndChangingPhase) {
     EXPECT_FALSE(PhraseMeter::estimate(p.frames, p.grid));
 }
 
+TEST(PhraseMeterTest, EdgesResolveAmbiguityButCannotCreateMeter) {
+    Pattern p(4, 2);
+    for (int i = 0; i < 99; i += 4) {
+        p.frames[i * 5 + i / 20][3] = 4;
+    }
+    EXPECT_FALSE(PhraseMeter::estimate(p.frames, p.grid));
+    for (int i = 8; i < 99; i += 16) {
+        auto& frame = p.frames[i * 5 + i / 20];
+        frame[0] = frame[1] = 6;
+    }
+    std::vector<double> anchors;
+    EXPECT_EQ(PhraseMeter::estimate(p.frames, p.grid, &anchors), (PhraseMeter{4, 0}));
+    ASSERT_EQ(anchors.size(), 25);
+    EXPECT_EQ(anchors[12], p.grid[48]);
+    for (auto& frame : p.frames) {
+        frame[3] = 0;
+    }
+    EXPECT_FALSE(PhraseMeter::estimate(p.frames, p.grid, &anchors));
+    EXPECT_TRUE(anchors.empty());
+}
+
+TEST(PhraseMeterTest, TracksSustainedDisplacementWithoutOfferingAGlobalChange) {
+    Pattern p(4, 0);
+    const Pattern shifted(4, 2);
+    std::copy(shifted.frames.begin() + 240, shifted.frames.end(), p.frames.begin() + 240);
+    std::vector<double> anchors;
+    EXPECT_FALSE(PhraseMeter::estimate(p.frames, p.grid, &anchors));
+    std::vector<double> expected;
+    for (int i = 0; i < 99; ++i) {
+        if (i % 4 == (i < 48 ? 0 : 2)) {
+            expected.push_back(p.grid[i]);
+        }
+    }
+    EXPECT_EQ(anchors, expected);
+    EXPECT_FALSE(PhraseMeter::estimate(p.frames, {}, &anchors));
+    EXPECT_TRUE(anchors.empty());
+}
+
+TEST(PhraseMeterTest, RecoversALatePhaseShiftEvenWhenBothHalvesFavorTheEarlierPhase) {
+    Pattern p(4, 1);
+    const Pattern shifted(4, 2);
+    std::copy(shifted.frames.begin() + 400, shifted.frames.end(), p.frames.begin() + 400);
+    std::vector<double> anchors;
+    EXPECT_FALSE(PhraseMeter::estimate(p.frames, p.grid, &anchors));
+    ASSERT_EQ(anchors.size(), 25);
+    EXPECT_EQ(anchors[19], p.grid[77]);
+    EXPECT_EQ(anchors[20], p.grid[82]);
+    EXPECT_EQ(anchors.back(), p.grid[98]);
+}
+
 TEST(PhraseMeterTest, RejectsShortMissingOrBrokenGridAndCorruptScores) {
     Pattern p(4, 0);
     EXPECT_FALSE(PhraseMeter::estimate({}, p.grid));
