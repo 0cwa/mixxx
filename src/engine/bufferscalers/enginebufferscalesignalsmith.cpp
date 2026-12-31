@@ -30,11 +30,11 @@ void EngineBufferScaleSignalSmith::setScaleParameters(
             util_isfinite(parameters.pitchRatio);
     if (parameters.valid) {
         const double rate = std::min(
-                base_rate * std::fabs(parameters.tempoRatio), MAX_SEEK_SPEED);
+                base_rate * std::fabs(parameters.tempoRatio), kMaxTempoRatio);
         const double transpose = std::clamp(
                 base_rate * parameters.pitchRatio,
-                1.0 / MAX_SEEK_SPEED,
-                MAX_SEEK_SPEED);
+                1.0 / kMaxTempoRatio,
+                kMaxTempoRatio);
         parameters.tempoRatio =
                 std::copysign(rate / base_rate, parameters.tempoRatio);
         parameters.pitchRatio = transpose / base_rate;

@@ -119,9 +119,9 @@ void EngineBufferScaleBungee::setScaleParameters(double base_rate,
     m_bBackwards = *pTempoRatio < 0;
 
     double speedAbs = util_isfinite(*pTempoRatio) ? fabs(*pTempoRatio) : 0.0;
-    if (speedAbs > MAX_SEEK_SPEED) {
-        speedAbs = MAX_SEEK_SPEED;
-    } else if (speedAbs < MIN_SEEK_SPEED) {
+    if (speedAbs > kMaxTempoRatio) {
+        speedAbs = kMaxTempoRatio;
+    } else if (speedAbs < kMinTempoRatio) {
         speedAbs = 0.0;
     }
 

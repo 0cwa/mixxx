@@ -441,14 +441,14 @@ TEST_F(EngineBufferScaleSignalSmithSafetyTest,
     double tempo = -std::numeric_limits<double>::max();
     double pitch = 0;
     scaler.setScaleParameters(2, &tempo, &pitch);
-    EXPECT_DOUBLE_EQ(-MAX_SEEK_SPEED / 2, tempo);
-    EXPECT_DOUBLE_EQ(1.0 / MAX_SEEK_SPEED / 2, pitch);
+    EXPECT_DOUBLE_EQ(-kMaxTempoRatio / 2, tempo);
+    EXPECT_DOUBLE_EQ(1.0 / kMaxTempoRatio / 2, pitch);
     CSAMPLE output[2] = {};
-    EXPECT_DOUBLE_EQ(MAX_SEEK_SPEED, scaler.scaleBuffer(output, 2));
+    EXPECT_DOUBLE_EQ(kMaxTempoRatio, scaler.scaleBuffer(output, 2));
     EXPECT_LT(reader.lastRate, 0);
 
     const SINT highDemandFrames =
-            static_cast<SINT>(MAX_BUFFER_LEN / MAX_SEEK_SPEED) + 1;
+            static_cast<SINT>(MAX_BUFFER_LEN / kMaxTempoRatio) + 1;
     std::vector<CSAMPLE> highDemand(highDemandFrames * 2, 0.75f);
     const SINT callsBeforeHighDemand = reader.calls;
     EXPECT_DOUBLE_EQ(0,

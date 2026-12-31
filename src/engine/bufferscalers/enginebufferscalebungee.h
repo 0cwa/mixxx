@@ -17,7 +17,7 @@ class ReadAheadManager;
 //
 //   m_dBaseRate     - sample-rate ratio (input SR / output SR).
 //   m_dTempoRatio   - absolute (unsigned) tempo ratio; 1.0 = original speed.
-//                     Values < MIN_SEEK_SPEED are clamped to 0.0 (stopped).
+//                     Values < kMinTempoRatio are clamped to 0.0 (stopped).
 //   m_bBackwards    - true when the caller requested a negative tempo ratio.
 //                     ReadAheadManager delivers reversed frames when given a
 //                     negative rate, so Bungee always stretches forward along
