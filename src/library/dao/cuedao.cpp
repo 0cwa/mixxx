@@ -1,5 +1,7 @@
 #include "library/dao/cuedao.h"
 
+#include <QSet>
+#include <QSqlError>
 #include <QThread>
 #include <QVariant>
 #include <QtDebug>
@@ -148,100 +150,100 @@ bool CueDAO::deleteCuesForTracks(const QList<TrackId>& trackIds) const {
     return false;
 }
 
-bool CueDAO::saveCue(TrackId trackId, Cue* cue) const {
-    //qDebug() << "CueDAO::saveCue" << QThread::currentThread() << m_database.connectionName();
-    VERIFY_OR_DEBUG_ASSERT(cue) {
-        return false;
+void CueDAO::PendingSaves::acknowledgeCommit() {
+    for (const auto& write : std::as_const(m_writes)) {
+        if (auto cue = write.cue.lock()) {
+            const QMutexLocker lock(&cue->m_mutex);
+            cue->m_dbId = write.id;
+            if (cue->m_editRevision == write.revision) {
+                cue->m_bDirty = false;
+            }
+        }
     }
+    m_writes.clear();
+}
 
-    // Prepare query
+DbId CueDAO::saveCue(TrackId trackId,
+        const CuePointer& cue,
+        PendingSaves* pending) const {
     QSqlQuery query(m_database);
-    if (cue->getId().isValid()) {
-        // Update cue
+    const auto previous = cue->getId();
+    if (previous.isValid()) {
         query.prepare(QStringLiteral("UPDATE " CUE_TABLE " SET "
-                        "track_id=:track_id,"
-                        "type=:type,"
-                        "position=:position,"
-                        "length=:length,"
-                        "hotcue=:hotcue,"
-                        "label=:label,"
-                        "color=:color"
-                        " WHERE id=:id"));
-        query.bindValue(":id", cue->getId().toVariant());
+                                     "type=:type,position=:position,length=:length,"
+                                     "hotcue=:hotcue,label=:label,color=:color "
+                                     "WHERE id=:id AND track_id=:track_id"));
+        query.bindValue(":id", previous.toVariant());
     } else {
-        // New cue
-        query.prepare(
-                QStringLiteral("INSERT INTO " CUE_TABLE
-                               " (track_id, type, position, length, hotcue, "
-                               "label, color) VALUES (:track_id, :type, "
-                               ":position, :length, :hotcue, :label, :color)"));
+        query.prepare(QStringLiteral(
+                "INSERT INTO " CUE_TABLE
+                " (track_id, type, position, length, hotcue, label, color) "
+                "VALUES (:track_id, :type, :position, :length, :hotcue, "
+                ":label, :color)"));
+    }
+    query.bindValue(":track_id", trackId.toVariant());
+    quint64 revision;
+    {
+        const QMutexLocker lock(&cue->m_mutex);
+        if (cue->m_dbId != previous) {
+            return {};
+        }
+        revision = cue->m_editRevision;
+        query.bindValue(":type", static_cast<int>(cue->m_type));
+        query.bindValue(":position", cue->m_startPosition.toEngineSamplePosMaybeInvalid());
+        query.bindValue(":length",
+                cue->lengthFramesWhileLocked() *
+                        mixxx::kEngineChannelOutputCount);
+        query.bindValue(":hotcue", cue->m_iHotCue);
+        query.bindValue(":label", labelToQVariant(cue->m_label));
+        query.bindValue(":color", mixxx::RgbColor::toQVariant(cue->m_color));
+    }
+    if (!query.exec() || query.numRowsAffected() != 1) {
+        LOG_FAILED_QUERY(query);
+        return {};
+    }
+    const auto id = previous.isValid() ? previous : DbId(query.lastInsertId());
+    if (id.isValid()) {
+        pending->m_writes.append({cue, id, revision});
+    }
+    return id;
+}
+
+bool CueDAO::saveTrackCues(TrackId trackId,
+        const QList<CuePointer>& cueList,
+        PendingSaves* pending) const {
+    DEBUG_ASSERT(trackId.isValid());
+    QSet<DbId> expected;
+    QStringList cueIds;
+    cueIds.reserve(cueList.size());
+    for (const auto& pCue : cueList) {
+        const auto id = pCue->isDirty() ? saveCue(trackId, pCue, pending) : pCue->getId();
+        if (!id.isValid() || expected.contains(id)) {
+            return false;
+        }
+        expected.insert(id);
+        cueIds.append(id.toString());
     }
 
-    // Bind values and execute query
+    QSqlQuery query(m_database);
+    query.prepare(QStringLiteral("DELETE FROM " CUE_TABLE
+                                 " WHERE track_id=:track_id AND id NOT IN (%1)")
+                    .arg(cueIds.join(QChar(','))));
     query.bindValue(":track_id", trackId.toVariant());
-    query.bindValue(":type", static_cast<int>(cue->getType()));
-    query.bindValue(":position", cue->getPosition().toEngineSamplePosMaybeInvalid());
-    query.bindValue(":length", cue->getLengthFrames() * mixxx::kEngineChannelOutputCount);
-    query.bindValue(":hotcue", cue->getHotCue());
-    query.bindValue(":label", labelToQVariant(cue->getLabel()));
-    query.bindValue(":color", mixxx::RgbColor::toQVariant(cue->getColor()));
     if (!query.exec()) {
         LOG_FAILED_QUERY(query);
         return false;
     }
-
-    if (!cue->getId().isValid()) {
-        // New cue
-        const auto newId = DbId(query.lastInsertId());
-        DEBUG_ASSERT(newId.isValid());
-        cue->setId(newId);
+    query.prepare(QStringLiteral("SELECT id FROM " CUE_TABLE " WHERE track_id=:track_id"));
+    query.bindValue(":track_id", trackId.toVariant());
+    if (!query.exec()) {
+        LOG_FAILED_QUERY(query);
+        return false;
     }
-    DEBUG_ASSERT(cue->getId().isValid());
-    cue->setDirty(false);
-    return true;
-}
-
-void CueDAO::saveTrackCues(
-        TrackId trackId,
-        const QList<CuePointer>& cueList) const {
-    DEBUG_ASSERT(trackId.isValid());
-    QStringList cueIds;
-    cueIds.reserve(cueList.size());
-    for (const auto& pCue : cueList) {
-        // New cues (without an id) must always be marked as dirty
-        DEBUG_ASSERT(pCue->getId().isValid() || pCue->isDirty());
-        // Update or save cue
-        if (pCue->isDirty()) {
-            saveCue(trackId, pCue.get());
+    while (query.next()) {
+        if (!expected.remove(DbId(query.value(0)))) {
+            return false;
         }
-        // After saving each cue must have a valid id
-        VERIFY_OR_DEBUG_ASSERT(pCue->getId().isValid()) {
-            continue;
-        }
-        cueIds.append(pCue->getId().toString());
     }
-
-    // Delete orphaned cues
-    FwdSqlQuery query(
-            m_database,
-            QStringLiteral("DELETE FROM " CUE_TABLE " WHERE track_id=:track_id AND id NOT IN (%1)")
-                    .arg(cueIds.join(QChar(','))));
-    DEBUG_ASSERT(
-            query.isPrepared() &&
-            !query.hasError());
-    query.bindValue(":track_id", trackId);
-    if (!query.execPrepared()) {
-        kLogger.warning()
-                << "Failed to delete orphaned cues of track"
-                << trackId;
-        DEBUG_ASSERT(!"failed query");
-        return;
-    }
-    if (query.numRowsAffected() > 0) {
-        kLogger.debug()
-                << "Deleted"
-                << query.numRowsAffected()
-                << "orphaned cue(s) of track"
-                << trackId;
-    }
+    return !query.lastError().isValid() && expected.isEmpty();
 }

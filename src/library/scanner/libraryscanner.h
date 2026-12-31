@@ -5,6 +5,7 @@
 #include <QList>
 #include <QScopedPointer>
 #include <QSemaphore>
+#include <QSet>
 #include <QThread>
 #include <QThreadPool>
 
@@ -25,6 +26,7 @@ struct LibraryScanResultSummary;
 
 class LibraryScanner : public QThread {
     FRIEND_TEST(LibraryScannerTest, ScannerRoundtrip);
+    FRIEND_TEST(LibraryScannerTest, DirectoryRollbackKeepsVerifiedTrackPresent);
     Q_OBJECT
   public:
     LibraryScanner(
@@ -50,7 +52,7 @@ class LibraryScanner : public QThread {
     void progressHashing(const QString&);
     void progressLoading(const QString& path);
     void progressCoverArt(const QString& file);
-    void trackAdded(TrackPointer pTrack);
+    void tracksAdded(const QSet<TrackId>& trackIds);
     void tracksChanged(const QSet<TrackId>& changedTrackIds);
     void tracksRelocated(const QList<RelocatedTrack>& relocatedTracks);
 
@@ -99,7 +101,8 @@ class LibraryScanner : public QThread {
     // CANCELING -> IDLE
     bool changeScannerState(LibraryScanner::ScannerState newState);
 
-    void cleanUpScan();
+    bool cleanUpScan(QList<RelocatedTrack>* pRelocatedTracks);
+    void detectCoverArt();
 
     mixxx::DbConnectionPoolPtr m_pDbConnectionPool;
 
@@ -125,7 +128,6 @@ class LibraryScanner : public QThread {
     volatile ScannerState m_state;
 
     QSet<QString> m_previouslyMissingTracks;
-    int m_numRelocatedTracks;
 
     QList<mixxx::FileInfo> m_libraryRootDirs;
     std::unique_ptr<LibraryScannerDlg> m_pProgressDlg;

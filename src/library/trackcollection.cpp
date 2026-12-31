@@ -400,7 +400,8 @@ bool TrackCollection::purgeTracks(
     VERIFY_OR_DEBUG_ASSERT(transaction) {
         return false;
     }
-    VERIFY_OR_DEBUG_ASSERT(m_trackDao.onPurgingTracks(trackIds)) {
+    if (!m_trackDao.onPurgingTracks(trackIds) ||
+            !m_cueDao.deleteCuesForTracks(trackIds)) {
         return false;
     }
     // Collect crates of tracks that will be purged before actually purging
@@ -411,11 +412,15 @@ bool TrackCollection::purgeTracks(
     VERIFY_OR_DEBUG_ASSERT(m_crates.onPurgingTracks(trackIds)) {
         return false;
     }
-    VERIFY_OR_DEBUG_ASSERT(transaction.commit()) {
+    if (!transaction.commit()) {
         return false;
     }
+    // Keep the loaded track and its cue IDs intact on rollback. Invalidate
+    // them before notifying playlist observers of the committed deletion.
+    for (const auto& trackId : trackIds) {
+        GlobalTrackCacheLocker().purgeTrackId(trackId);
+    }
     // TODO(XXX): Move reversible actions inside transaction
-    m_cueDao.deleteCuesForTracks(trackIds);
     m_playlistDao.removeTracksFromPlaylists(trackIds, true);
     m_analysisDao.deleteAnalyses(trackIds);
 
@@ -578,10 +583,10 @@ bool TrackCollection::updateAutoDjCrate(
     return updateCrate(crate);
 }
 
-bool TrackCollection::saveTrack(Track* pTrack) const {
+bool TrackCollection::saveTrack(Track* pTrack, mixxx::TimelineEditor* pEditor) const {
     DEBUG_ASSERT_QOBJECT_THREAD_AFFINITY(this);
 
-    return m_trackDao.saveTrack(pTrack);
+    return m_trackDao.saveTrack(pTrack, pEditor);
 }
 
 TrackPointer TrackCollection::getTrackById(
@@ -611,8 +616,10 @@ TrackId TrackCollection::addTrack(
         bool unremove) {
     DEBUG_ASSERT_QOBJECT_THREAD_AFFINITY(this);
 
-    m_trackDao.addTracksPrepare();
+    m_trackDao.addTracksPrepare(/*importingFiles=*/false);
     const auto trackId = m_trackDao.addTracksAddTrack(pTrack, unremove);
-    m_trackDao.addTracksFinish(!trackId.isValid());
+    if (!m_trackDao.addTracksFinish(!trackId.isValid())) {
+        return {};
+    }
     return trackId;
 }

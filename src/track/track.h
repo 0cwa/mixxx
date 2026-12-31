@@ -24,6 +24,10 @@
 #include "util/performancetimer.h"
 #include "waveform/waveform.h"
 
+namespace mixxx {
+class MusicalTimeline;
+}
+
 class Track : public QObject {
     Q_OBJECT
 
@@ -86,13 +90,18 @@ class Track : public QObject {
     Q_PROPERTY(QDateTime sourceSynchronizedAt READ getSourceSynchronizedAt STORED false)
 
     mixxx::FileInfo getFileInfo() const {
-        // Copying mixxx::FileInfo based on QFileInfo is thread-safe due to implicit sharing,
-        // i.e. no locking needed.
-        static_assert(mixxx::FileInfo::isQFileInfo());
+        // A scanner relocation may replace the file access while a deck
+        // is opening the track. Protect the copy just like relocate().
+        const auto lock = QMutexLocker(&m_qMutex);
         return m_fileAccess.info();
     }
 
     TrackId getId() const;
+
+    std::shared_ptr<const mixxx::MusicalTimeline> getMusicalTimeline() const {
+        const auto lock = QMutexLocker(&m_qMutex);
+        return m_pMusicalTimeline;
+    }
 
     // Returns absolute path to the file, including the filename.
     QString getLocation() const {
@@ -489,6 +498,7 @@ class Track : public QObject {
     void waveformSummaryUpdated();
     void coverArtUpdated();
     void beatsUpdated();
+    void musicalTimelineChanged();
     void replayGainUpdated(mixxx::ReplayGain replayGain);
     // This signal indicates that ReplayGain is being adjusted, and pregains should be
     // adjusted in the opposite direction to compensate (no audible change).
@@ -610,6 +620,7 @@ class Track : public QObject {
     // Flag that indicates whether or not the TIO has changed. This is used by
     // TrackDAO to determine whether or not to write the Track back.
     bool m_bDirty;
+    quint64 m_dirtyRevision{0};
 
     // Flag indicating that the user has explicitly requested to save
     // the metadata.
@@ -625,6 +636,8 @@ class Track : public QObject {
 
     // Storage for the track's beats
     mixxx::BeatsPointer m_pBeats;
+    quint64 m_beatsGeneration{1};
+    std::shared_ptr<const mixxx::MusicalTimeline> m_pMusicalTimeline;
     QStack<mixxx::BeatsPointer> m_pBeatsUndoStack;
     bool m_undoingBeatsChange;
     PerformanceTimer m_beatChangeTimer;

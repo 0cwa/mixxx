@@ -62,7 +62,7 @@ mixxx::cache_key_t LibraryHashDAO::getDirectoryHash(const QString& dirPath) {
     return hash;
 }
 
-void LibraryHashDAO::saveDirectoryHash(const QString& dirPath, mixxx::cache_key_t hash) {
+bool LibraryHashDAO::saveDirectoryHash(const QString& dirPath, mixxx::cache_key_t hash) {
     //qDebug() << "LibraryHashDAO::saveDirectoryHash" << QThread::currentThread() << m_database.connectionName();
     QSqlQuery query(m_database);
     query.prepare("INSERT INTO LibraryHashes (directory_path, hash, directory_deleted) "
@@ -73,13 +73,14 @@ void LibraryHashDAO::saveDirectoryHash(const QString& dirPath, mixxx::cache_key_
 
     if (!query.exec()) {
         LOG_FAILED_QUERY(query) << "Creating new dirhash failed.";
+        return false;
     }
-    //qDebug() << "created new hash" << hash;
+    return true;
 }
 
-void LibraryHashDAO::updateDirectoryHash(const QString& dirPath,
-                                         mixxx::cache_key_t newHash,
-                                         int dir_deleted) {
+bool LibraryHashDAO::updateDirectoryHash(const QString& dirPath,
+        mixxx::cache_key_t newHash,
+        int dir_deleted) {
     //qDebug() << "LibraryHashDAO::updateDirectoryHash" << QThread::currentThread() << m_database.connectionName();
     QSqlQuery query(m_database);
     // By definition if we have calculated a new hash for a directory then it
@@ -94,14 +95,12 @@ void LibraryHashDAO::updateDirectoryHash(const QString& dirPath,
 
     if (!query.exec()) {
         LOG_FAILED_QUERY(query) << "Updating existing dirhash failed.";
+        return false;
     }
-    //qDebug() << "updated old existing hash" << newHash << dirPath << dir_deleted;
-
-    //DEBUG: Print out the directory hash we just saved to verify...
-    //qDebug() << getDirectoryHash(dirPath);
+    return true;
 }
 
-void LibraryHashDAO::clearDirectoryHash(const QString& dirPath) {
+bool LibraryHashDAO::clearDirectoryHash(const QString& dirPath) {
     // qDebug() << "LibraryHashDAO::clearDirectoryHash" <<
     // QThread::currentThread() << m_database.connectionName();
     QSqlQuery query(m_database);
@@ -114,16 +113,14 @@ void LibraryHashDAO::clearDirectoryHash(const QString& dirPath) {
 
     if (!query.exec()) {
         LOG_FAILED_QUERY(query) << "Clearing existing dirhash for" << dirPath << "failed.";
+        return false;
     }
-    // qDebug() << "cleared existing hash for" << dirPath;
-
-    // DEBUG: Print out the directory hash we just saved to verify...
-    // qDebug() << "--> test hash:" << getDirectoryHash(dirPath);
+    return true;
 }
 
-void LibraryHashDAO::updateDirectoryStatuses(const QStringList& dirPaths,
-                                             const bool deleted,
-                                             const bool verified) {
+bool LibraryHashDAO::updateDirectoryStatuses(const QStringList& dirPaths,
+        const bool deleted,
+        const bool verified) {
     //qDebug() << "LibraryHashDAO::updateDirectoryStatus" << QThread::currentThread() << m_database.connectionName();
     FieldEscaper escaper(m_database);
     QStringList escapedDirPaths = escaper.escapeStrings(dirPaths);
@@ -139,7 +136,9 @@ void LibraryHashDAO::updateDirectoryStatuses(const QStringList& dirPaths,
     query.bindValue(":needs_verification", !verified ? 1 : 0);
     if (!query.exec()) {
         LOG_FAILED_QUERY(query) << "Updating directory status failed.";
+        return false;
     }
+    return true;
 }
 
 void LibraryHashDAO::markAsExisting(const QString& dirPath) {
@@ -155,7 +154,7 @@ void LibraryHashDAO::markAsExisting(const QString& dirPath) {
     }
 }
 
-void LibraryHashDAO::invalidateAllDirectories() {
+bool LibraryHashDAO::invalidateAllDirectories() {
     //qDebug() << "LibraryHashDAO::invalidateAllDirectories"
     //<< QThread::currentThread() << m_database.connectionName();
     QSqlQuery query(m_database);
@@ -164,10 +163,12 @@ void LibraryHashDAO::invalidateAllDirectories() {
     if (!query.exec()) {
         LOG_FAILED_QUERY(query)
                 << "Couldn't mark directories previously hashed as needing verification.";
+        return false;
     }
+    return true;
 }
 
-void LibraryHashDAO::markUnverifiedDirectoriesAsDeleted() {
+bool LibraryHashDAO::markUnverifiedDirectoriesAsDeleted() {
     //qDebug() << "LibraryHashDAO::markUnverifiedDirectoriesAsDeleted"
     //<< QThread::currentThread() << m_database.connectionName();
     QSqlQuery query(m_database);
@@ -177,17 +178,21 @@ void LibraryHashDAO::markUnverifiedDirectoriesAsDeleted() {
     query.bindValue(":directory_deleted", 1);
     if (!query.exec()) {
         LOG_FAILED_QUERY(query);
+        return false;
     }
+    return true;
 }
 
-void LibraryHashDAO::removeDeletedDirectoryHashes() {
+bool LibraryHashDAO::removeDeletedDirectoryHashes() {
     QSqlQuery query(m_database);
     query.prepare("DELETE FROM LibraryHashes WHERE "
                "directory_deleted=:directory_deleted");
     query.bindValue(":directory_deleted", 1);
     if (!query.exec()) {
         LOG_FAILED_QUERY(query);
+        return false;
     }
+    return true;
 }
 
 QStringList LibraryHashDAO::getDeletedDirectories() {

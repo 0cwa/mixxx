@@ -118,6 +118,22 @@ void GlobalTrackCacheLocker::relocateCachedTracks(
     m_pInstance->relocateTracks(pRelocator);
 }
 
+bool GlobalTrackCacheLocker::relocateCachedTrack(
+        const TrackPointer& track, const QString& location) const {
+    DEBUG_ASSERT(m_pInstance);
+    return m_pInstance->relocateTrack(track, location);
+}
+
+void GlobalTrackCacheLocker::initTrackId(const TrackPointer& track, TrackId id) {
+    DEBUG_ASSERT(m_pInstance);
+    const auto ref = createTrackRef(*track);
+    if (!ref.hasId()) {
+        m_pInstance->initTrackId(track, ref, id);
+    } else {
+        DEBUG_ASSERT(ref.getId() == id);
+    }
+}
+
 void GlobalTrackCacheLocker::purgeTrackId(const TrackId& trackId) {
     DEBUG_ASSERT(m_pInstance);
     m_pInstance->purgeTrackId(trackId);
@@ -150,6 +166,19 @@ QSet<TrackId> GlobalTrackCacheLocker::getCachedTrackIds() const {
     return m_pInstance->getCachedTrackIds();
 }
 
+QHash<QString, TrackPointer> GlobalTrackCacheLocker::tracksByCanonicalLocation() const {
+    DEBUG_ASSERT(m_pInstance);
+    // Take the snapshot only after the current metadata load has finished.
+    while (m_pInstance->m_incompleteTrack) {
+        m_pInstance->m_isTrackCompleted.wait(&m_pInstance->m_mutex);
+    }
+    QHash<QString, TrackPointer> tracks;
+    for (const auto& [location, entry] : m_pInstance->m_tracksByCanonicalLocation) {
+        tracks.insert(location, m_pInstance->revive(entry));
+    }
+    return tracks;
+}
+
 GlobalTrackCacheResolver::GlobalTrackCacheResolver(
         mixxx::FileAccess fileAccess,
         bool temporary)
@@ -174,15 +203,23 @@ GlobalTrackCacheResolver::GlobalTrackCacheResolver(
 
 GlobalTrackCacheResolver::~GlobalTrackCacheResolver() {
     if (m_pInstance) {
-        // Temporarily obtain the lock to guard access to m_isTrackCompleted.
-        // Will be released by the parent class destructor
-        // ~GlobalTrackCacheLocker().
         m_pInstance->m_mutex.lock();
-        // Only one GlobalTrackCacheResolver has access to the unique
-        // incomplete Track. Others are suspended during construction.
-        // This call wakes them up.
-        m_pInstance->discardIncompleteTrack();
+        finishLookup();
     }
+}
+
+void GlobalTrackCacheResolver::finishLookup() {
+    // Only the resolver that allocated a track owns the pending metadata
+    // load. A cache hit (including a reimport after purge) can complete
+    // while another track is still being loaded.
+    if (m_lookupResult == GlobalTrackCacheLookupResult::Miss) {
+        DEBUG_ASSERT(m_strongPtr == m_pInstance->m_incompleteTrack);
+        m_pInstance->m_incompleteTrack.reset();
+        m_pInstance->m_isTrackCompleted.wakeAll();
+    }
+    // Dropping the last reference in ~GlobalTrackCacheResolver may evict
+    // the track synchronously on the main thread and lock the cache again.
+    unlockCache();
 }
 
 void GlobalTrackCacheResolver::initLookupResult(
@@ -213,7 +250,7 @@ void GlobalTrackCacheResolver::initTrackIdAndUnlockCache(TrackId trackId) {
                 trackId);
         DEBUG_ASSERT(m_trackRef.getId() == trackId);
     }
-    unlockCache();
+    finishLookup();
     DEBUG_ASSERT(m_trackRef == createTrackRef(*m_strongPtr));
 }
 
@@ -310,6 +347,32 @@ GlobalTrackCache::GlobalTrackCache(
 
 GlobalTrackCache::~GlobalTrackCache() {
     deactivate();
+}
+
+bool GlobalTrackCache::relocateTrack(const TrackPointer& track, const QString& location) {
+    const auto entry = m_tracksById.find(track->getId());
+    if (entry == m_tracksById.end() || entry->second->getPlainPtr() != track.get()) {
+        return false;
+    }
+    // The old canonical path can stay cached after a file disappears.
+    // Change the index and the live deck's file access under the same lock.
+    const auto oldKey = track->getFileInfo().canonicalLocation();
+    mixxx::FileInfo fileInfo(location);
+    const auto newKey = fileInfo.canonicalLocation();
+    if (!newKey.isEmpty()) {
+        const auto [it, inserted] = m_tracksByCanonicalLocation.emplace(newKey, entry->second);
+        if (!inserted && it->second != entry->second) {
+            return false;
+        }
+    }
+    if (oldKey != newKey) {
+        const auto old = m_tracksByCanonicalLocation.find(oldKey);
+        if (old != m_tracksByCanonicalLocation.end() && old->second == entry->second) {
+            m_tracksByCanonicalLocation.erase(old);
+        }
+    }
+    track->relocate(mixxx::FileAccess(std::move(fileInfo)));
+    return true;
 }
 
 void GlobalTrackCache::relocateTracks(
@@ -776,9 +839,6 @@ TrackRef GlobalTrackCache::initTrackId(
     EvictAndSaveFunctor* pDel = std::get_deleter<EvictAndSaveFunctor>(strongPtr);
     DEBUG_ASSERT(pDel);
 
-    DEBUG_ASSERT(strongPtr == m_incompleteTrack);
-    discardIncompleteTrack();
-
     // Insert item by id
     DEBUG_ASSERT(m_tracksById.find(trackId) == m_tracksById.end());
     m_tracksById.insert(std::make_pair(
@@ -790,11 +850,6 @@ TrackRef GlobalTrackCache::initTrackId(
     DEBUG_ASSERT(m_tracksById.find(trackId) != m_tracksById.end());
 
     return trackRefWithId;
-}
-
-void GlobalTrackCache::discardIncompleteTrack() {
-    m_incompleteTrack = nullptr;
-    m_isTrackCompleted.wakeAll();
 }
 
 void GlobalTrackCache::purgeTrackId(TrackId trackId) {

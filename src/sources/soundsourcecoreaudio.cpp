@@ -220,7 +220,10 @@ SoundSource::OpenResult SoundSourceCoreAudio::tryOpen(
 } // namespace mixxx
 
 void SoundSourceCoreAudio::close() {
-    ExtAudioFileDispose(m_audioFile);
+    if (m_audioFile) {
+        ExtAudioFileDispose(m_audioFile);
+        m_audioFile = nullptr;
+    }
 }
 
 SINT SoundSourceCoreAudio::seekSampleFrame(SINT frameIndex) {
