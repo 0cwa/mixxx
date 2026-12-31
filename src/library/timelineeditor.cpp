@@ -15,7 +15,11 @@ namespace mixxx {
 
 TimelineSource TimelineSource::read(const QString& path,
         std::vector<float>* pPeaks,
-        const std::atomic_bool* pCancel) {
+        const std::atomic_bool* pCancel,
+        std::vector<PhraseModel::Output>* pScores) {
+    if (pScores) {
+        pScores->clear();
+    }
     if (pPeaks) {
         pPeaks->clear();
     }
@@ -54,6 +58,14 @@ TimelineSource TimelineSource::read(const QString& path,
     QCryptographicHash hash(QCryptographicHash::Sha256);
     hash.addData(QByteArray::number(channels));
     const auto total = remaining.length();
+    std::optional<PhraseFeatures> analysis;
+    if (pScores) {
+        if (!PhraseModel::embedded().valid() ||
+                total > static_cast<SINT>(result.m_rate.value()) * 2 * 60 * 60) {
+            return {};
+        }
+        analysis.emplace(result.m_rate.value(), channels);
+    }
     const auto binCount = static_cast<size_t>(std::min<SINT>(total, 16384));
     std::vector<float> peaks(pPeaks ? binCount : 0);
     while (!remaining.empty()) {
@@ -76,6 +88,9 @@ TimelineSource TimelineSource::read(const QString& path,
             }
         }
         const auto samples = buffer.span().first(range.length() * channels);
+        if (analysis && !analysis->append(samples)) {
+            return {};
+        }
         if (pPeaks) {
             const auto* sample = samples.data();
             for (auto frame = range.start(); frame < range.end(); ++frame) {
@@ -89,12 +104,22 @@ TimelineSource TimelineSource::read(const QString& path,
         hash.addData(QByteArrayView(reinterpret_cast<const char*>(samples.data()),
                 static_cast<qsizetype>(samples.size_bytes())));
     }
+    std::vector<PhraseModel::Output> scores;
+    if (analysis) {
+        scores = PhraseModel::embedded().predict(analysis->finish(pCancel), pCancel);
+        if (scores.empty()) {
+            return {};
+        }
+    }
     result.m_fingerprint = hash.result();
     if (!result.isCurrent(path) || (pCancel && pCancel->load())) {
         return {};
     }
     if (pPeaks) {
         *pPeaks = std::move(peaks);
+    }
+    if (pScores) {
+        *pScores = std::move(scores);
     }
     return result;
 }
@@ -118,6 +143,58 @@ bool TimelineEditor::stage(Snapshot next) {
     m_redo.clear();
     m_draft = std::move(next);
     return true;
+}
+
+TimelineEditor::Snapshot TimelineEditor::preview(
+        const std::vector<MusicalTimeline::Point>& points) const {
+    if (!m_draft || points.empty()) {
+        return m_draft;
+    }
+    const auto request = m_draft->beginAnalysis(m_draft->job().analysisGeneration + 1);
+    if (!request) {
+        return {};
+    }
+    const auto radius = m_draft->identity().rate.value() * 0.25;
+    std::vector<MusicalTimeline::Point> candidates;
+    for (const auto& point : points) {
+        if (point.kind != MusicalTimeline::Kind::SectionEdge ||
+                point.source != MusicalTimeline::Source::Generated) {
+            return {};
+        }
+        const auto& existing = m_draft->points();
+        if (std::none_of(
+                    existing.begin(), existing.end(), [&](const auto& entry) {
+                        return point.id == entry.id ||
+                                (entry.kind == point.kind &&
+                                        std::abs(entry.frame - point.frame) <=
+                                                radius);
+                    })) {
+            candidates.push_back(point);
+        }
+    }
+    return request->publish(request->job(), candidates);
+}
+
+bool TimelineEditor::review(uint64_t revision, MusicalTimeline::Point proposal, Decision decision) {
+    if (!m_draft || revision != m_draft->editRevision()) {
+        return false;
+    }
+    const auto view = preview({proposal});
+    if (!view ||
+            std::find(view->points().begin(), view->points().end(), proposal) ==
+                    view->points().end()) {
+        return false;
+    }
+    if (decision == Decision::Accept) {
+        proposal.source = MusicalTimeline::Source::Accepted;
+        return edit(revision, std::move(proposal));
+    }
+    const auto radius = view->identity().rate.value() * 0.25;
+    return stage(view->dismiss(revision,
+            {proposal.id,
+                    proposal.kind,
+                    std::max(audio::kStartFramePos, proposal.frame - radius),
+                    std::min(view->identity().end, proposal.frame + radius)}));
 }
 
 bool TimelineEditor::edit(uint64_t revision, MusicalTimeline::Point point) {
