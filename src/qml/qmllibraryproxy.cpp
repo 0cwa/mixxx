@@ -1,7 +1,9 @@
 #include "qml/qmllibraryproxy.h"
 
 #include <QAbstractItemModel>
+#include <QApplication>
 #include <QLocale>
+#include <QMessageBox>
 #include <QQmlEngine>
 #include <QSqlDatabase>
 #include <QStringList>
@@ -9,6 +11,7 @@
 
 #include "control/controlobject.h"
 #include "library/dao/analysisdao.h"
+#include "library/dlgmusicaltimeline.h"
 #include "library/library.h"
 #include "library/library_prefs.h"
 #include "library/librarytablemodel.h"
@@ -298,6 +301,28 @@ QmlLibraryTrackListModel* QmlLibraryProxy::model() const {
             QList<QmlLibraryTrackListColumn*>{}, s_pLibrary->trackTableModel())
             .get();
 }
+void QmlLibraryProxy::prepareTimeline(const QmlTrackProxy* track, QWindow* window) const {
+    if (s_pLibrary && track && track->internal() && window) {
+        DlgMusicalTimeline::showFor(s_pLibrary->trackCollectionManager(),
+                track->internal(),
+                nullptr,
+                window);
+    }
+}
+
+void QmlLibraryProxy::setTimelineVisible(const QmlTrackProxy* track, bool visible) const {
+    if (!s_pLibrary || !track || !track->internal()) {
+        return;
+    }
+    auto& dao = s_pLibrary->trackCollectionManager()->internalCollection()->getTrackDAO();
+    if (!dao.setTimelineVisible({track->internal()->getId()}, visible)) {
+        QMessageBox::warning(QApplication::activeWindow(),
+                tr("Musical Timeline"),
+                tr("Could not change visibility. Check that this track is in "
+                   "the library."));
+    }
+}
+
 void QmlLibraryProxy::analyze(const QmlTrackProxy* track) const {
     VERIFY_OR_DEBUG_ASSERT(track && track->internal()) {
         return;

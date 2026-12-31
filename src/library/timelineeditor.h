@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QDateTime>
+#include <atomic>
 #include <optional>
 #include <vector>
 
@@ -12,9 +13,14 @@ namespace mixxx {
 
 class TimelineSource final {
   public:
-    static TimelineSource read(const QString& path);
+    static TimelineSource read(const QString& path,
+            std::vector<float>* pPeaks = nullptr,
+            const std::atomic_bool* pCancel = nullptr);
     bool isCurrent(const QString& path) const;
     bool operator==(const TimelineSource&) const = default;
+    qint64 summaryStart() const {
+        return m_summaryStart;
+    }
 
   private:
     friend class ::TrackDAO;
@@ -25,6 +31,7 @@ class TimelineSource final {
     QByteArray m_fingerprint;
     audio::SampleRate m_rate;
     audio::FramePos m_end;
+    qint64 m_summaryStart{0};
 };
 
 class TimelineEditor final {
@@ -59,6 +66,8 @@ class TimelineEditor final {
     bool edit(uint64_t revision, MusicalTimeline::Point point);
     bool dismiss(uint64_t revision, const MusicalTimeline::Dismissal& decision);
     bool setMeter(uint64_t revision, std::vector<MusicalTimeline::MeterSection> sections);
+    bool move(uint64_t revision, const QUuid& id, audio::FramePos frame, QString role);
+    bool remove(uint64_t revision, const QUuid& id);
     bool undo(uint64_t revision);
     bool redo(uint64_t revision);
 
