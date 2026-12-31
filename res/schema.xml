@@ -593,4 +593,57 @@ reapplying those migrations.
       ALTER TABLE library ADD COLUMN tuning_frequency_hz FLOAT DEFAULT 0.0;
     </sql>
   </revision>
+  <revision version="41" min_compatible="3">
+    <description>
+      Add active_loop column to cues table. An active loop starts looping by itself
+      when it is reached during playback.
+    </description>
+    <sql>
+      ALTER TABLE cues ADD COLUMN active_loop INTEGER DEFAULT 0 NOT NULL;
+    </sql>
+  </revision>
+  <revision version="42" min_compatible="3">
+    <description>
+      Store protected musical timeline decisions for each track.
+    </description>
+    <sql>
+      CREATE TABLE IF NOT EXISTS track_structure (
+        track_id INTEGER PRIMARY KEY REFERENCES library(id) ON DELETE CASCADE,
+        format_version INTEGER NOT NULL,
+        revision INTEGER NOT NULL CHECK (revision >= 0),
+        payload BLOB NOT NULL
+      );
+    </sql>
+  </revision>
+  <revision version="43" min_compatible="3">
+    <description>
+      Remember which library tracks should show a musical timeline.
+    </description>
+    <sql>
+      CREATE TABLE IF NOT EXISTS track_structure_visible (
+        track_id INTEGER PRIMARY KEY REFERENCES library(id) ON DELETE CASCADE
+      );
+    </sql>
+  </revision>
+  <revision version="44" min_compatible="3">
+    <!-- AI-generated migration rationale: 41 and 42 were used independently
+         by the active-loop and timeline branches. Reconcile both histories
+         using the existing duplicate-column handling and idempotent creates.
+         End AI-generated migration rationale. -->
+    <description>
+      Reconcile active-loop and musical-timeline storage from earlier branch builds.
+    </description>
+    <sql>
+      ALTER TABLE cues ADD COLUMN active_loop INTEGER DEFAULT 0 NOT NULL;
+      CREATE TABLE IF NOT EXISTS track_structure (
+        track_id INTEGER PRIMARY KEY REFERENCES library(id) ON DELETE CASCADE,
+        format_version INTEGER NOT NULL,
+        revision INTEGER NOT NULL CHECK (revision >= 0),
+        payload BLOB NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS track_structure_visible (
+        track_id INTEGER PRIMARY KEY REFERENCES library(id) ON DELETE CASCADE
+      );
+    </sql>
+  </revision>
 </schema>

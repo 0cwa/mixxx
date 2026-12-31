@@ -180,6 +180,10 @@
                               <TextColor>#FFFFFF</TextColor>
                               <Text> %1 </Text>
                             </DefaultMark>
+                            <MemoryCueMark>
+                              <VisibilityControl>[Skin],show_memory_cues</VisibilityControl>
+                              <Align>top|right</Align>
+                            </MemoryCueMark>
                             <Connection>
                               <ConfigKey>[PreviewDeck1],playposition</ConfigKey>
                               <EmitOnDownPress>false</EmitOnDownPress>

@@ -1,0 +1,50 @@
+cmake_minimum_required(VERSION 3.21)
+project(bungee VERSION 2.4.15 LANGUAGES C CXX)
+file(GLOB BUNGEE_SRCS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp")
+add_library(bungee STATIC
+  "${CMAKE_CURRENT_SOURCE_DIR}/submodules/pffft/pffft.c"
+  "${CMAKE_CURRENT_SOURCE_DIR}/submodules/pffft/fftpack.c"
+  ${BUNGEE_SRCS}
+)
+set_target_properties(bungee PROPERTIES
+  CXX_STANDARD 20
+  CXX_STANDARD_REQUIRED ON
+  POSITION_INDEPENDENT_CODE ON
+)
+target_include_directories(bungee PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}"
+  "${CMAKE_CURRENT_SOURCE_DIR}/submodules/eigen"
+  "${CMAKE_CURRENT_SOURCE_DIR}/submodules/pffft"
+)
+target_compile_definitions(bungee PRIVATE
+  BUNGEE_VISIBILITY=
+  BUNGEE_SELF_TEST=0
+  BUNGEE_VERSION="2.4.15"
+  EIGEN_DONT_PARALLELIZE=1
+  eigen_assert=BUNGEE_ASSERT1
+  $<$<OR:$<C_COMPILER_ID:MSVC>,$<CXX_COMPILER_ID:MSVC>>:_USE_MATH_DEFINES>
+  $<$<AND:$<C_COMPILER_ID:MSVC>,$<STREQUAL:${CMAKE_SYSTEM_PROCESSOR},ARM64>>:PFFFT_SIMD_DISABLE>
+)
+target_compile_options(bungee PRIVATE
+  $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-fwrapv>
+)
+set_source_files_properties(
+  "${CMAKE_CURRENT_SOURCE_DIR}/submodules/pffft/pffft.c"
+  "${CMAKE_CURRENT_SOURCE_DIR}/submodules/pffft/fftpack.c"
+  PROPERTIES COMPILE_OPTIONS "$<$<C_COMPILER_ID:GNU,Clang,AppleClang>:-ffast-math;-fno-finite-math-only>"
+)
+install(TARGETS bungee ARCHIVE DESTINATION lib)
+install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/bungee/"
+  DESTINATION include/bungee
+  FILES_MATCHING PATTERN "*.h"
+)
+install(FILES LICENSE DESTINATION share/licenses/bungee)
+install(FILES
+  submodules/eigen/COPYING.APACHE
+  submodules/eigen/COPYING.BSD
+  submodules/eigen/COPYING.MINPACK
+  submodules/eigen/COPYING.MPL2
+  submodules/eigen/COPYING.README
+  DESTINATION share/licenses/bungee/eigen)
+install(FILES submodules/pffft/pffft.h submodules/pffft/fftpack.h
+  DESTINATION share/licenses/bungee/pffft)

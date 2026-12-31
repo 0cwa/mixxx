@@ -37,6 +37,18 @@ class WaveformRenderMarkBase : public QObject, public WaveformRendererAbstract {
         m_marks.addMark(pMark);
     }
 
+    void setMemoryCueMark(const QString& group,
+            const QString& visibilityControl,
+            const QString& align) {
+        m_marks.setMemoryCueMark(group, visibilityControl, align);
+    }
+
+    /// Needs to be called once after adding the marks, so that they are shown
+    /// and hidden when their visibility control changes.
+    void connectMarkVisibility() {
+        m_marks.connectVisibleChanged(this, &WaveformRenderMarkBase::onMarkChanged);
+    }
+
   public slots:
     // Called when the loaded track's cues are added, deleted or modified and
     // when a new track is loaded.

@@ -171,6 +171,7 @@ WLibrarySidebar QMenu::indicator {
 
 WLibrarySidebar QMenu::indicator,
 WTrackTableViewHeader QMenu QCheckBox::indicator,
+WCueMenuPopup QCheckBox::indicator,
 WTrackMenu QMenu QCheckBox::indicator,
 WEffectChainPresetButton QMenu QCheckBox::indicator {
   width: 0.7em;

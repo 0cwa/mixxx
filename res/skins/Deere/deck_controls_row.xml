@@ -102,6 +102,13 @@
 
       <Template src="skin:special_cues.xml"/>
 
+      <WidgetGroup>
+        <Size>3min,1min</Size>
+        <MaximumSize>12,-1</MaximumSize>
+      </WidgetGroup>
+
+      <Template src="skin:memory_cues.xml"/>
+
       <!-- Expanding spacers in between control contexts -->
       <WidgetGroup><Size>3min,1min</Size></WidgetGroup>
 

@@ -16,6 +16,10 @@
 #include "track/trackref.h"
 #include "util/color/rgbcolor.h"
 #include "util/parented_ptr.h"
+#ifdef __STEM_CONVERSION__
+#include "stems/dlgstemconversion.h"
+#include "stems/stemconversionmanager.h"
+#endif
 
 class DlgTagFetcher;
 class DlgTrackInfo;
@@ -92,6 +96,11 @@ class WTrackMenu : public QMenu {
             TrackModel* trackModel = nullptr);
     ~WTrackMenu() override;
 
+#ifdef __STEM_CONVERSION__
+    /// Set the CoreServices-owned conversion manager used by context menus.
+    static void setStemConversionManager(StemConversionManager* pManager);
+#endif
+
     void loadTrackModelIndex(
             const QModelIndex& trackIndex) {
         loadTrackModelIndices(QModelIndexList{trackIndex});
@@ -149,6 +158,7 @@ class WTrackMenu : public QMenu {
     void slotClearComment();
     void slotResetMainCue();
     void slotClearHotCues();
+    void slotClearMemoryCues();
     void slotResetIntroCue();
     void slotResetOutroCue();
     void slotClearLoops();
@@ -163,6 +173,11 @@ class WTrackMenu : public QMenu {
     void slotReanalyzeWithFixedTempo();
     void slotReanalyzeWithVariableTempo();
 
+#ifdef __STEM_CONVERSION__
+    // STEMS Conversion
+    void slotConvertToStems();
+#endif
+
     // BPM
     void slotLockBpm();
     void slotUnlockBpm();
@@ -172,6 +187,7 @@ class WTrackMenu : public QMenu {
 
     // Hotcues
     void slotSortHotcuesByPosition(HotcueSortMode sortMode);
+    void slotCopyMemoryCuesToHotcues();
 
     // Info and metadata
     void slotUpdateReplayGainFromPregain();
@@ -326,6 +342,8 @@ class WTrackMenu : public QMenu {
     parented_ptr<QAction> m_pRemoveFromDiskAct;
 
     // Show track-editor action
+    parented_ptr<QMenu> m_pTimelineMenu;
+    parented_ptr<QAction> m_pPrepareTimeline;
     parented_ptr<QAction> m_pPropertiesAct;
 
     // Open file in default file browser
@@ -359,12 +377,18 @@ class WTrackMenu : public QMenu {
     parented_ptr<QAction> m_pReanalyzeConstBpmAction;
     parented_ptr<QAction> m_pReanalyzeVarBpmAction;
 
+#ifdef __STEM_CONVERSION__
+    // STEMS actions
+    parented_ptr<QAction> m_pConvertToStemsAction;
+#endif
+
     // Clear track metadata actions
     parented_ptr<QAction> m_pClearBeatsAction;
     parented_ptr<QAction> m_pClearPlayCountAction;
     parented_ptr<QAction> m_pClearRatingAction;
     parented_ptr<QAction> m_pClearMainCueAction;
     parented_ptr<QAction> m_pClearHotCuesAction;
+    parented_ptr<QAction> m_pClearMemoryCuesAction;
     parented_ptr<QAction> m_pClearIntroCueAction;
     parented_ptr<QAction> m_pClearOutroCueAction;
     parented_ptr<QAction> m_pClearLoopsAction;
@@ -374,6 +398,7 @@ class WTrackMenu : public QMenu {
     parented_ptr<QAction> m_pClearReplayGainAction;
     parented_ptr<QAction> m_pClearAllMetadataAction;
     parented_ptr<QAction> m_pSortHotcuesByPositionAction{};
+    parented_ptr<QAction> m_pCopyMemoryCuesToHotcuesAction{};
     parented_ptr<QAction> m_pSortHotcuesByPositionCompressAction{};
 
     const UserSettingsPointer m_pConfig;
@@ -386,6 +411,11 @@ class WTrackMenu : public QMenu {
     std::unique_ptr<DlgTrackInfo> m_pDlgTrackInfo;
     std::unique_ptr<DlgTrackInfoMulti> m_pDlgTrackInfoMulti;
     std::unique_ptr<DlgTagFetcher> m_pDlgTagFetcher;
+
+#ifdef __STEM_CONVERSION__
+    // STEMS conversion dialog (must be member to prevent destruction)
+    parented_ptr<DlgStemConversion> m_pStemConversionDialog;
+#endif
 
     struct UpdateExternalTrackCollection {
         QPointer<ExternalTrackCollection> pExternalTrackCollection;
@@ -403,6 +433,10 @@ class WTrackMenu : public QMenu {
     const Features m_eTrackModelFeatures;
 
     QString m_trackProperty;
+
+#ifdef __STEM_CONVERSION__
+    static QPointer<StemConversionManager> s_pStemConversionManager;
+#endif
 
     static bool s_showPurgeSuccessPopup;
     static bool s_confirmForAutoDjReplace;

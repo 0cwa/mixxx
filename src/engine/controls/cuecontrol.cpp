@@ -16,6 +16,18 @@
 
 namespace {
 
+/// While playing, going to the previous memory cue skips one that was passed
+/// this recently. Otherwise pressing the button repeatedly would never get past it.
+constexpr double kMemoryCuePrevToleranceSeconds = 1.5;
+
+/// Active loops are enabled this long before they start. The time stretching
+/// reads ahead of the play position, and would miss the end of very short loops
+/// otherwise.
+constexpr double kActiveLoopLookAheadSeconds = 0.1;
+
+/// The distance at which a memory cue can be deleted in tracks without beats
+constexpr double kMemoryCueDeleteToleranceSeconds = 0.5;
+
 /// This is the position of a fresh loaded tack without any seek
 constexpr int kNoHotCueNumber = 0;
 
@@ -198,7 +210,58 @@ mixxx::audio::FramePos CueControl::nextTrigger(bool reverse,
     return triggerPosition;
 }
 
+void CueControl::process(const double rate,
+        mixxx::audio::FramePos currentPosition,
+        const std::size_t bufferSize) {
+    Q_UNUSED(bufferSize);
+    if (!m_pPlay->toBool() || rate <= 0 || !currentPosition.isValid()) {
+        m_activeLoopsCheckedUntil = currentPosition;
+        return;
+    }
+    const auto lookAheadPosition = currentPosition +
+            kActiveLoopLookAheadSeconds * frameInfo().sampleRate;
+    if (!m_activeLoopsCheckedUntil.isValid() ||
+            m_activeLoopsCheckedUntil > lookAheadPosition) {
+        // Another loop has wrapped around
+        m_activeLoopsCheckedUntil = currentPosition;
+    }
+    if (m_pLoopEnabled->toBool()) {
+        // The loop that is already enabled has priority. An active loop right
+        // behind it starts when it is left.
+        m_activeLoopsCheckedUntil = currentPosition;
+        return;
+    }
+
+    const auto checkFrom = m_activeLoopsCheckedUntil;
+    m_activeLoopsCheckedUntil = lookAheadPosition;
+    const ActiveLoops activeLoops = m_activeLoops.getValue();
+    for (const auto& loop : activeLoops) {
+        if (!loop.startPosition.isValid() || loop.startPosition >= lookAheadPosition) {
+            return;
+        }
+        if (loop.startPosition < checkFrom) {
+            continue;
+        }
+        HotcueControl* pControl = nullptr;
+        if (loop.hotcueIndex != Cue::kNoHotCue) {
+            pControl = m_hotcueControls.value(loop.hotcueIndex);
+            if (!pControl || pControl->getType() != mixxx::CueType::Loop) {
+                continue;
+            }
+        }
+        // Also detaches the previous saved loop, which would be moved to the
+        // new position otherwise.
+        setCurrentSavedLoopControlAndActivate(pControl);
+        if (!pControl) {
+            setLoop(loop.startPosition, loop.endPosition, true);
+        }
+        return;
+    }
+}
+
 void CueControl::notifySeek(mixxx::audio::FramePos position) {
+    m_activeLoopsCheckedUntil = position;
+
     // Iterate over all the hotcues to find saved jump. If we sought inside the
     // jump range, ensure the jump is disabled to prevent double seek
     for (const auto& pControl : std::as_const(m_hotcueControls)) {
@@ -277,6 +340,24 @@ void CueControl::createControls() {
     m_pOutroEndClear = std::make_unique<ControlPushButton>(ConfigKey(m_group, "outro_end_clear"));
     m_pOutroEndActivate = std::make_unique<ControlPushButton>(
             ConfigKey(m_group, "outro_end_activate"));
+
+    m_pMemoryCueSet = std::make_unique<ControlPushButton>(
+            ConfigKey(m_group, "memory_cue_set"));
+    m_pMemoryCueGotoNext = std::make_unique<ControlPushButton>(
+            ConfigKey(m_group, "memory_cue_goto_next"));
+    m_pMemoryCueGotoPrev = std::make_unique<ControlPushButton>(
+            ConfigKey(m_group, "memory_cue_goto_prev"));
+    m_pMemoryCueCallNext = std::make_unique<ControlPushButton>(
+            ConfigKey(m_group, "memory_cue_call_next"));
+    m_pMemoryCueCallPrev = std::make_unique<ControlPushButton>(
+            ConfigKey(m_group, "memory_cue_call_prev"));
+    m_pMemoryCueDelete = std::make_unique<ControlPushButton>(
+            ConfigKey(m_group, "memory_cue_delete"));
+    // Names used by earlier builds of this fork, kept for existing mappings.
+    m_pMemoryCueSet->addAlias(ConfigKey(m_group, "memory_create_at_current"));
+    m_pMemoryCueGotoNext->addAlias(ConfigKey(m_group, "seek_30s"));
+    m_pMemoryCueGotoPrev->addAlias(ConfigKey(m_group, "seek_30Prev"));
+    m_pMemoryCueDelete->addAlias(ConfigKey(m_group, "memory_clear_nearest"));
 
 #ifdef __VINYLCONTROL__
     if (PlayerManager::isDeckGroup(m_group)) {
@@ -416,6 +497,37 @@ void CueControl::connectControls() {
             &CueControl::outroEndActivate,
             Qt::DirectConnection);
 
+    connect(m_pMemoryCueSet.get(),
+            &ControlObject::valueChanged,
+            this,
+            &CueControl::memoryCueSet,
+            Qt::DirectConnection);
+    connect(m_pMemoryCueGotoNext.get(),
+            &ControlObject::valueChanged,
+            this,
+            &CueControl::memoryCueGotoNext,
+            Qt::DirectConnection);
+    connect(m_pMemoryCueGotoPrev.get(),
+            &ControlObject::valueChanged,
+            this,
+            &CueControl::memoryCueGotoPrev,
+            Qt::DirectConnection);
+    connect(m_pMemoryCueCallNext.get(),
+            &ControlObject::valueChanged,
+            this,
+            &CueControl::memoryCueCallNext,
+            Qt::DirectConnection);
+    connect(m_pMemoryCueCallPrev.get(),
+            &ControlObject::valueChanged,
+            this,
+            &CueControl::memoryCueCallPrev,
+            Qt::DirectConnection);
+    connect(m_pMemoryCueDelete.get(),
+            &ControlObject::valueChanged,
+            this,
+            &CueControl::memoryCueDelete,
+            Qt::DirectConnection);
+
     connect(m_pHotcueFocusColorPrev.get(),
             &ControlObject::valueChanged,
             this,
@@ -516,6 +628,13 @@ void CueControl::disconnectControls() {
     disconnect(m_pOutroEndClear.get(), nullptr, this, nullptr);
     disconnect(m_pOutroEndActivate.get(), nullptr, this, nullptr);
 
+    disconnect(m_pMemoryCueSet.get(), nullptr, this, nullptr);
+    disconnect(m_pMemoryCueGotoNext.get(), nullptr, this, nullptr);
+    disconnect(m_pMemoryCueGotoPrev.get(), nullptr, this, nullptr);
+    disconnect(m_pMemoryCueCallNext.get(), nullptr, this, nullptr);
+    disconnect(m_pMemoryCueCallPrev.get(), nullptr, this, nullptr);
+    disconnect(m_pMemoryCueDelete.get(), nullptr, this, nullptr);
+
     disconnect(m_pHotcueFocusColorPrev.get(), nullptr, this, nullptr);
     disconnect(m_pHotcueFocusColorNext.get(), nullptr, this, nullptr);
 
@@ -595,6 +714,7 @@ void CueControl::trackLoaded(TrackPointer pNewTrack) {
         m_pOutroEndPosition->set(Cue::kNoPosition);
         m_pOutroEndEnabled->forceSet(0.0);
         m_n60dBSoundStartPosition.setValue(Cue::kNoPosition);
+        m_activeLoops.setValue(ActiveLoops());
         setHotcueFocusIndex(Cue::kNoHotCue);
         m_pLoadedTrack.reset();
         m_usedSeekOnLoadPosition.setValue(mixxx::audio::kStartFramePos);
@@ -856,6 +976,14 @@ void CueControl::loadCuesFromTrack() {
                     mixxx::audio::kInvalidFramePos);
         }
     }
+
+    MemoryCueHints memoryCueHints;
+    const QList<CuePointer> memoryCues = sortedMemoryCues();
+    for (int i = 0; i < std::min<int>(memoryCues.size(), kMaxMemoryCueHints); ++i) {
+        memoryCueHints[i] = memoryCues.at(i)->getPosition();
+    }
+    m_memoryCueHints.setValue(memoryCueHints);
+    updateActiveLoops();
 
     DEBUG_ASSERT(mainCuePosition.isValid());
     const auto quantizedMainCuePosition = quantizeCuePoint(mainCuePosition);
@@ -1438,6 +1566,22 @@ void CueControl::hintReader(gsl::not_null<HintVector*> pHintList) {
         appendCueHint(pHintList, pControl->getPosition(), Hint::Type::HotCue);
         if (isValidJumpCue(pControl, HotcueControl::Status::Set)) {
             appendCueHint(pHintList, pControl->getEndPosition(), Hint::Type::HotCue);
+        }
+    }
+
+    // Only the memory cues around the play position can be reached with one step
+    const auto currentPosition = frameInfo().currentPosition;
+    if (currentPosition.isValid()) {
+        const MemoryCueHints memoryCueHints = m_memoryCueHints.getValue();
+        const auto end = std::find_if(memoryCueHints.cbegin(),
+                memoryCueHints.cend(),
+                [](const auto& position) { return !position.isValid(); });
+        const auto next = std::upper_bound(
+                memoryCueHints.cbegin(), end, currentPosition);
+        const auto first = next - std::min<std::ptrdiff_t>(2, next - memoryCueHints.cbegin());
+        const auto last = next + std::min<std::ptrdiff_t>(2, end - next);
+        for (auto it = first; it != last; ++it) {
+            appendCueHint(pHintList, *it, Hint::Type::HotCue);
         }
     }
 
@@ -2165,6 +2309,260 @@ void CueControl::outroEndActivate(double value) {
         seekAbs(outroEnd);
     } else {
         outroEndSet(1.0);
+    }
+}
+
+mixxx::audio::FramePos CueControl::upcomingPosition() {
+    // A seek that is still queued counts, so that quick presses are not lost.
+    const auto queuedPosition = getEngineBuffer()->queuedSeekPosition();
+    return queuedPosition.isValid() ? queuedPosition : frameInfo().currentPosition;
+}
+
+QList<CuePointer> CueControl::sortedMemoryCues() const {
+    QList<CuePointer> cues;
+    if (!m_pLoadedTrack) {
+        return cues;
+    }
+    const QList<CuePointer> allCues = m_pLoadedTrack->getCuePoints();
+    for (const auto& pCue : allCues) {
+        if (pCue->getType() == mixxx::CueType::Memory && pCue->getPosition().isValid()) {
+            cues.append(pCue);
+        }
+    }
+    std::stable_sort(cues.begin(), cues.end(), [](const auto& pA, const auto& pB) {
+        return pA->getPosition() < pB->getPosition();
+    });
+    return cues;
+}
+
+void CueControl::updateActiveLoops() {
+    std::vector<ActiveLoop> loops;
+    const QList<CuePointer> cues = m_pLoadedTrack->getCuePoints();
+    for (const auto& pCue : cues) {
+        const auto type = pCue->getType();
+        const int hotcueIndex = pCue->getHotCue();
+        const bool isSavedLoop = type == mixxx::CueType::Loop && hotcueIndex != Cue::kNoHotCue;
+        const auto position = pCue->getStartAndEndPosition();
+        if (pCue->isActiveLoop() &&
+                (isSavedLoop || type == mixxx::CueType::Memory) &&
+                position.startPosition.isValid() && position.endPosition.isValid() &&
+                position.startPosition < position.endPosition) {
+            loops.push_back({position.startPosition, position.endPosition, hotcueIndex});
+        }
+    }
+    std::stable_sort(loops.begin(), loops.end(), [](const auto& lhs, const auto& rhs) {
+        return lhs.startPosition < rhs.startPosition;
+    });
+    ActiveLoops activeLoops;
+    std::copy_n(loops.cbegin(),
+            std::min(loops.size(), activeLoops.size()),
+            activeLoops.begin());
+    m_activeLoops.setValue(activeLoops);
+}
+
+CuePointer CueControl::nextMemoryCue() {
+    auto position = upcomingPosition();
+    if (!position.isValid()) {
+        return {};
+    }
+    if (m_pPlay->toBool() && m_pQuantizeEnabled->toBool() && m_pLoadedTrack) {
+        // Jumping to a cue while playing keeps the phase, so it can end up to
+        // half a beat before the cue. That cue must not be the next one again.
+        const mixxx::BeatsPointer pBeats = m_pLoadedTrack->getBeats();
+        if (pBeats) {
+            const auto halfBeatLater = pBeats->findNBeatsFromPosition(position, 0.5);
+            if (halfBeatLater.isValid()) {
+                position = halfBeatLater;
+            }
+        }
+    }
+    const QList<CuePointer> cues = sortedMemoryCues();
+    for (const auto& pCue : cues) {
+        // Allow for rounding of the current position
+        if (pCue->getPosition() - position > 0.5) {
+            return pCue;
+        }
+    }
+    return {};
+}
+
+CuePointer CueControl::prevMemoryCue() {
+    auto position = upcomingPosition();
+    if (!position.isValid()) {
+        return {};
+    }
+    if (m_pPlay->toBool()) {
+        position -= kMemoryCuePrevToleranceSeconds * frameInfo().sampleRate;
+    }
+    const QList<CuePointer> cues = sortedMemoryCues();
+    for (auto it = cues.crbegin(); it != cues.crend(); ++it) {
+        if (position - (*it)->getPosition() > 0.5) {
+            return *it;
+        }
+    }
+    return {};
+}
+
+CuePointer CueControl::nearestMemoryCue() {
+    const auto position = upcomingPosition();
+    if (!position.isValid() || !m_pLoadedTrack) {
+        return {};
+    }
+    double maxDistance = kMemoryCueDeleteToleranceSeconds * frameInfo().sampleRate;
+    const mixxx::BeatsPointer pBeats = m_pLoadedTrack->getBeats();
+    if (pBeats) {
+        const auto beatLater = pBeats->findNBeatsFromPosition(position, 1);
+        if (beatLater.isValid()) {
+            maxDistance = beatLater - position;
+        }
+    }
+    CuePointer pNearest;
+    CuePointer pSurroundingLoop;
+    const QList<CuePointer> cues = sortedMemoryCues();
+    for (const auto& pCue : cues) {
+        const auto cuePosition = pCue->getStartAndEndPosition();
+        const double distance = std::abs(cuePosition.startPosition - position);
+        // Allow for rounding of the current position
+        if (distance <= maxDistance + 0.5) {
+            pNearest = pCue;
+            maxDistance = distance;
+        }
+        if (cuePosition.endPosition.isValid() &&
+                cuePosition.startPosition <= position &&
+                position < cuePosition.endPosition) {
+            pSurroundingLoop = pCue;
+        }
+    }
+    // Inside of a memory loop its start can be more than a beat away
+    return pNearest ? pNearest : pSurroundingLoop;
+}
+
+void CueControl::gotoMemoryCue(const CuePointer& pCue) {
+    if (pCue) {
+        seekAbs(pCue->getPosition());
+    }
+}
+
+void CueControl::callMemoryCue(const CuePointer& pCue) {
+    if (!pCue) {
+        return;
+    }
+    const auto position = pCue->getStartAndEndPosition();
+    TrackPointer pLoadedTrack;
+    {
+        const auto lock = QMutexLocker(&m_trackMutex);
+        pLoadedTrack = m_pLoadedTrack;
+    }
+    if (!pLoadedTrack) {
+        return;
+    }
+
+    // End previewing to not jump back when the cue button is released
+    updateCurrentlyPreviewingIndex(Cue::kNoHotCue);
+    m_pPlay->set(0.0);
+    pLoadedTrack->setMainCuePosition(position.startPosition);
+    seekExact(position.startPosition);
+
+    if (position.endPosition.isValid() && position.startPosition < position.endPosition) {
+        // Detach the saved loop, it would be moved to the new position otherwise.
+        setCurrentSavedLoopControlAndActivate(nullptr);
+        setLoop(position.startPosition, position.endPosition, true);
+    }
+}
+
+void CueControl::memoryCueSet(double value) {
+    if (value <= 0) {
+        return;
+    }
+
+    auto lock = QMutexLocker(&m_trackMutex);
+    if (!m_pLoadedTrack) {
+        return;
+    }
+
+    mixxx::audio::FramePos startPosition;
+    mixxx::audio::FramePos endPosition;
+    const bool loopEnabled = m_pLoopEnabled->toBool();
+    if (loopEnabled) {
+        startPosition = mixxx::audio::FramePos::fromEngineSamplePosMaybeInvalid(
+                m_pLoopStartPosition->get());
+        endPosition = mixxx::audio::FramePos::fromEngineSamplePosMaybeInvalid(
+                m_pLoopEndPosition->get());
+    } else {
+        startPosition = getQuantizedCurrentPosition();
+    }
+    if (!startPosition.isValid() || (loopEnabled && !endPosition.isValid())) {
+        return;
+    }
+
+    const QList<CuePointer> cues = sortedMemoryCues();
+    const bool exists = std::any_of(cues.cbegin(), cues.cend(), [&](const auto& pCue) {
+        const auto position = pCue->getStartAndEndPosition();
+        return position.startPosition == startPosition && position.endPosition == endPosition;
+    });
+    if (!exists) {
+        m_pLoadedTrack->createAndAddCue(mixxx::CueType::Memory,
+                Cue::kNoHotCue,
+                startPosition,
+                endPosition,
+                mixxx::PredefinedColorPalettes::kDefaultMemoryCueColor);
+    }
+
+    // As for hot cues: when paused, move to the beat the cue was placed on.
+    if (!loopEnabled && !m_pPlay->toBool() && m_pQuantizeEnabled->toBool()) {
+        lock.unlock(); // prevent deadlock.
+        seekAbs(startPosition);
+    }
+}
+
+void CueControl::memoryCueGotoNext(double value) {
+    if (value <= 0) {
+        return;
+    }
+    auto lock = QMutexLocker(&m_trackMutex);
+    const CuePointer pCue = nextMemoryCue();
+    lock.unlock(); // prevent deadlock.
+    gotoMemoryCue(pCue);
+}
+
+void CueControl::memoryCueGotoPrev(double value) {
+    if (value <= 0) {
+        return;
+    }
+    auto lock = QMutexLocker(&m_trackMutex);
+    const CuePointer pCue = prevMemoryCue();
+    lock.unlock(); // prevent deadlock.
+    gotoMemoryCue(pCue);
+}
+
+void CueControl::memoryCueCallNext(double value) {
+    if (value <= 0) {
+        return;
+    }
+    auto lock = QMutexLocker(&m_trackMutex);
+    const CuePointer pCue = nextMemoryCue();
+    lock.unlock(); // prevent deadlock.
+    callMemoryCue(pCue);
+}
+
+void CueControl::memoryCueCallPrev(double value) {
+    if (value <= 0) {
+        return;
+    }
+    auto lock = QMutexLocker(&m_trackMutex);
+    const CuePointer pCue = prevMemoryCue();
+    lock.unlock(); // prevent deadlock.
+    callMemoryCue(pCue);
+}
+
+void CueControl::memoryCueDelete(double value) {
+    if (value <= 0) {
+        return;
+    }
+    const auto lock = QMutexLocker(&m_trackMutex);
+    const CuePointer pCue = nearestMemoryCue();
+    if (pCue) {
+        m_pLoadedTrack->removeCue(pCue);
     }
 }
 

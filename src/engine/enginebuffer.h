@@ -4,7 +4,10 @@
 
 #include <QAtomicInt>
 #include <QMutex>
+#include <atomic>
+#include <cstdint>
 #include <initializer_list>
+#include <memory>
 
 #include "audio/frame.h"
 #include "audio/types.h"
@@ -21,6 +24,9 @@
 
 #ifdef __RUBBERBAND__
 #include "engine/bufferscalers/enginebufferscalerubberband.h"
+#endif
+#ifdef __SIGNALSMITH__
+#include "engine/bufferscalers/enginebufferscalesignalsmith.h"
 #endif
 
 //for the writer
@@ -47,6 +53,18 @@ class ControlPotmeter;
 class EngineBufferScale;
 class EngineBufferScaleLinear;
 class EngineBufferScaleST;
+#ifdef __BUNGEE__
+class EngineBufferScaleBungee;
+struct EngineBufferBungeePublishedState {
+    // Immutable after publication. The scaler is owned by the worker that
+    // published this state; callbacks hold the state alive through the
+    // callback reader/acknowledgement protocol in EngineBuffer.
+    EngineBufferScaleBungee* pScaler;
+    int sampleRate;
+    int channelCount;
+};
+class EngineBufferBungeeWorker;
+#endif
 class EngineSync;
 class EngineWorkerScheduler;
 class VisualPlayPosition;
@@ -90,6 +108,13 @@ class EngineBuffer : public EngineObject {
         RubberBandFiner = 2,
         RubberBandR3ShortWindow = 3,
 #endif
+#ifdef __BUNGEE__
+        Bungee = 4,
+#endif
+#ifdef __SIGNALSMITH__
+        SignalSmithDefault = 5,
+        SignalSmithCheaper = 6,
+#endif
     };
     Q_ENUM(KeylockEngine);
 
@@ -100,6 +125,13 @@ class EngineBuffer : public EngineObject {
             KeylockEngine::RubberBandFaster,
             KeylockEngine::RubberBandFiner,
             KeylockEngine::RubberBandR3ShortWindow,
+#endif
+#ifdef __BUNGEE__
+            KeylockEngine::Bungee,
+#endif
+#ifdef __SIGNALSMITH__
+            KeylockEngine::SignalSmithDefault,
+            KeylockEngine::SignalSmithCheaper,
 #endif
     };
 
@@ -191,6 +223,16 @@ class EngineBuffer : public EngineObject {
             }
             [[fallthrough]];
 #endif
+#ifdef __BUNGEE__
+        case KeylockEngine::Bungee:
+            return tr("Bungee (high quality)");
+#endif
+#ifdef __SIGNALSMITH__
+        case KeylockEngine::SignalSmithCheaper:
+            return tr("Signalsmith Stretch (Cheaper)");
+        case KeylockEngine::SignalSmithDefault:
+            return tr("Signalsmith Stretch (Default)");
+#endif
         default:
 #ifdef __RUBBERBAND__
             return tr("Unknown, using Rubberband (fast, medium quality)");
@@ -210,6 +252,15 @@ class EngineBuffer : public EngineObject {
         case KeylockEngine::RubberBandFiner:
         case KeylockEngine::RubberBandR3ShortWindow:
             return EngineBufferScaleRubberBand::isEngineFinerAvailable();
+#endif
+#ifdef __BUNGEE__
+        case KeylockEngine::Bungee:
+            return true;
+#endif
+#ifdef __SIGNALSMITH__
+        case KeylockEngine::SignalSmithDefault:
+        case KeylockEngine::SignalSmithCheaper:
+            return true;
 #endif
         default:
             return false;
@@ -280,6 +331,9 @@ class EngineBuffer : public EngineObject {
     // Fired when passthrough mode is enabled or disabled.
     void slotPassthroughChanged(double v);
     void slotUpdatedTrackBeats();
+#ifdef __BUNGEE__
+    void slotSampleRateChanged(double sampleRate);
+#endif
 
   private:
     struct QueuedSeek {
@@ -290,6 +344,10 @@ class EngineBuffer : public EngineObject {
     // Add an engine control to the EngineBuffer
     // must not be called outside the Constructor
     void addControl(EngineControl* pControl);
+
+    bool isScalerLayoutCompatible(
+            const EngineBufferScale* pScale,
+            mixxx::audio::ChannelCount channelCount) const;
 
     void enableIndependentPitchTempoScaling(bool bEnable,
             const std::size_t bufferSize);
@@ -320,6 +378,14 @@ class EngineBuffer : public EngineObject {
     }
     bool updateIndicatorsAndModifyPlay(bool newPlay, bool oldPlay);
     void notifyTrackLoaded(TrackPointer pNewTrack, TrackPointer pOldTrack);
+#ifdef __BUNGEE__
+    // Publishes a Bungee configuration request. Preparation and replacement
+    // happen in EngineBufferBungeeWorker, never in the audio callback.
+    void requestBungeeConfiguration(
+            mixxx::audio::SampleRate sampleRate,
+            mixxx::audio::ChannelCount channelCount);
+    void finishBungeeCallback();
+#endif
     void processTrackLocked(CSAMPLE* pOutput,
             const std::size_t bufferSize,
             mixxx::audio::SampleRate sampleRate);
@@ -344,6 +410,7 @@ class EngineBuffer : public EngineObject {
     FRIEND_TEST(EngineSyncTest, FollowerUserTweakPreservedInLeaderChange);
     FRIEND_TEST(EngineSyncTest, BeatMapQuantizePlay);
     FRIEND_TEST(EngineBufferTest, ScalerNoTransport);
+    FRIEND_TEST(EngineBufferTest, FractionalPlayposPreservesNegativePositionAndClampsTrackEnd);
     EngineSync* m_pEngineSync;
     SyncControl* m_pSyncControl;
     VinylControlControl* m_pVinylControlControl;
@@ -434,6 +501,11 @@ class EngineBuffer : public EngineObject {
     ControlPotmeter* m_playposSlider;
     ControlProxy* m_pSampleRate;
     ControlProxy* m_pKeylockEngine;
+    // The selected keylock engine is the publication gate for the fixed
+    // scalers. For Bungee, the callback resolves the scaler from the
+    // immutable worker-published state after acquiring this value.
+    QAtomicInt m_iKeylockEngine;
+    int m_keylockEngine;
     ControlPushButton* m_pKeylock;
     ControlProxy* m_pReplayGain;
 
@@ -460,10 +532,15 @@ class EngineBuffer : public EngineObject {
     FRIEND_TEST(EngineBufferTest, ReadFadeOut);
     FRIEND_TEST(EngineBufferTest, RateTempTest);
     FRIEND_TEST(EngineBufferTest, RatePermTest);
+#ifdef __BUNGEE__
+    FRIEND_TEST(EngineBufferBungeeTest, BungeeRapidReconfigurationAndEngineChanges);
+    FRIEND_TEST(EngineBufferBungeeLayoutTest, StaleScalerLayoutIsClearedBothDirections);
+#endif
     EngineBufferScale* m_pScaleVinyl;
-    // The keylock engine is configurable, so it could flip flop between
-    // ScaleST and ScaleRB during a single callback.
-    EngineBufferScale* volatile m_pScaleKeylock;
+    // Used for test scaler injection and diagnostic/test mirroring. Production
+    // selection is derived from the single m_iKeylockEngine publication and
+    // fixed scaler members; Bungee is resolved from m_pBungeePublishedState.
+    QAtomicPointer<EngineBufferScale> m_pScaleKeylock;
 
     // Object used for vinyl-style interpolation scaling of the audio
     EngineBufferScaleLinear* m_pScaleLinear;
@@ -471,6 +548,33 @@ class EngineBuffer : public EngineObject {
     EngineBufferScaleST* m_pScaleST;
 #ifdef __RUBBERBAND__
     EngineBufferScaleRubberBand* m_pScaleRB;
+#endif
+#ifdef __BUNGEE__
+    friend class EngineBufferBungeeWorker;
+    static_assert(std::atomic<uint64_t>::is_always_lock_free,
+            "Bungee configuration publication must not use a callback lock");
+    static_assert(std::atomic<EngineBufferBungeePublishedState*>::is_always_lock_free,
+            "Bungee state publication must not use a callback lock");
+    static_assert(std::atomic<int>::is_always_lock_free,
+            "Bungee callback ownership must not use a callback lock");
+    // Worker-owned Bungee scaler and immutable publication state.
+    std::unique_ptr<EngineBufferBungeeWorker> m_pBungeeWorker;
+    std::atomic<EngineBufferBungeePublishedState*> m_pBungeePublishedState{nullptr};
+    std::atomic<EngineBufferBungeePublishedState*> m_pBungeeCallbackState{nullptr};
+    std::atomic<int> m_iBungeeCallbackReaders{0};
+    // Updated by the callback only while it owns a reader slot. Its value is
+    // acknowledged to the worker at the end of each callback.
+    EngineBufferBungeePublishedState* m_pBungeeStateForCallback{nullptr};
+    // Sample rate and channel count are packed so the worker never observes
+    // a mixed request while a control and track-load notification are being
+    // published. The generation separately tells the worker whether a
+    // replacement became stale while it was being prepared.
+    std::atomic<uint64_t> m_iBungeeConfiguration{0};
+    QAtomicInt m_iBungeeConfigurationGeneration;
+#endif
+#ifdef __SIGNALSMITH__
+    EngineBufferScaleSignalSmith* m_pScaleSignalSmith;
+    FRIEND_TEST(EngineBufferE2ETest, SignalSmithPresetSwitchUsesEngineBoundary);
 #endif
 
     // Indicates whether the scaler has changed since the last process()

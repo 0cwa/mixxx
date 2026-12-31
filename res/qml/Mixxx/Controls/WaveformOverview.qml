@@ -12,6 +12,7 @@ Mixxx.WaveformOverview {
     property string playPositionMarkerColor: "white"
     property color analyzerStatusColor: "orangered"
     property bool showAnalyzerStatus: false
+    property bool showMemoryCues: false
     readonly property var player: Mixxx.PlayerManager.getPlayer(root.group)
     readonly property double playerAnalyzerProgress: root.player?.analyzerProgress ?? -1
     readonly property string analyzerStatusText: {
@@ -32,6 +33,9 @@ Mixxx.WaveformOverview {
         }
         return "";
     }
+
+    /// Emitted when a memory cue is clicked with the right button
+    signal memoryCueMenuRequested(var cue, real cueX)
 
     minuteMarkers: Mixxx.Config.waveformOverviewMinuteMarkers
     analyzerProgress: root.playerAnalyzerProgress
@@ -88,6 +92,14 @@ Mixxx.WaveformOverview {
             showHotcueLabels: false
             showIntroOutroLabels: false
             showLoopLabel: false
+        }
+        MixxxControls.WaveformOverviewMemoryCues {
+            anchors.fill: parent
+            group: root.group
+            track: root.track
+            visible: root.showMemoryCues
+
+            onMenuRequested: (cue, cueX) => root.memoryCueMenuRequested(cue, cueX)
         }
         MixxxControls.WaveformOverviewMarker {
             id: playPositionMarker

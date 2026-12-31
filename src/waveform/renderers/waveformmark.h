@@ -15,6 +15,7 @@
 
 class SkinContext;
 class QOpenGLTexture;
+class QPainter;
 
 class WaveformMark;
 typedef QSharedPointer<WaveformMark> WaveformMarkPointer;
@@ -92,7 +93,18 @@ class WaveformMark {
     int getPriority() const {
         return m_iPriority;
     };
+    /// The cue of a memory cue mark, or null for all other marks. Those are
+    /// connected to controls, but memory cues have none.
+    const CuePointer& getMemoryCue() const {
+        return m_pMemoryCue;
+    }
+    /// Turns this into the mark of a memory cue, or updates it if the cue was changed.
+    void setMemoryCue(const CuePointer& pCue, int dimBrightThreshold);
+
     mixxx::CueType getType() const {
+        if (m_pMemoryCue) {
+            return mixxx::CueType::Memory;
+        }
         if (!m_typeCO) {
             return mixxx::CueType::Invalid;
         }
@@ -101,10 +113,13 @@ class WaveformMark {
 
     // The m_pPositionCO related function
     bool isValid() const {
-        return m_pPositionCO && m_pPositionCO->valid();
+        return m_pMemoryCue || (m_pPositionCO && m_pPositionCO->valid());
     }
 
     double getSamplePosition() const {
+        if (m_pMemoryCue) {
+            return m_memoryCuePosition;
+        }
         return m_pPositionCO->get();
     }
     bool isJump() const {
@@ -113,6 +128,9 @@ class WaveformMark {
                 mixxx::CueType::Jump;
     }
     bool isLoop() const {
+        if (m_pMemoryCue) {
+            return m_memoryCueEndPosition != Cue::kNoPosition;
+        }
         return m_typeCO &&
                 static_cast<mixxx::CueType>(m_typeCO->get()) ==
                 mixxx::CueType::Loop;
@@ -123,6 +141,9 @@ class WaveformMark {
         return !isLoop() && !isJump();
     }
     double getSampleEndPosition() const {
+        if (m_pMemoryCue) {
+            return m_memoryCueEndPosition;
+        }
         if (!m_pEndPositionCO ||
                 // A hotcue may have an end position although it isn't a saved
                 // loop or jump anymore. This happens when the user changes the cue
@@ -161,6 +182,14 @@ class WaveformMark {
     template<typename Receiver, typename Slot>
     void connectVisibleChanged(Receiver receiver, Slot slot) const {
         m_pVisibleCO->connectValueChanged(receiver, slot, Qt::AutoConnection);
+    }
+
+    /// Adds a sign to the label of loops that start by themselves
+    void setActiveLoop(bool activeLoop) {
+        if (m_activeLoop != activeLoop) {
+            m_activeLoop = activeLoop;
+            setNeedsImageUpdate();
+        }
     }
 
     void setText(const QString& text) {
@@ -225,11 +254,16 @@ class WaveformMark {
     // Check if a point (in image coordinates) lies on drawn image.
     bool contains(QPoint point, Qt::Orientation orientation) const;
 
+    /// Draws the triangle that identifies a memory cue, with the center of
+    /// its base at the given point.
+    void drawMemoryCueTriangle(QPainter* pPainter, QPointF base, bool pointsUp) const;
+
     QImage generateImage(qreal devicePixelRatio);
     QImage generateEndImage(qreal devicePixelRatio);
 
     QColor m_textColor;
     QString m_text;
+    bool m_activeLoop = false;
     Qt::Alignment m_align;
     QString m_pixmapPath;
     QString m_endPixmapPath;
@@ -279,6 +313,8 @@ class WaveformMark {
             WaveformMarkLabel* labelMark,
             const QString& iconPath);
 
+    QImage generateMemoryCueImage(qreal devicePixelRatio);
+
     std::unique_ptr<ControlProxy> m_pPositionCO;
     std::unique_ptr<ControlProxy> m_pEndPositionCO;
     std::unique_ptr<ControlProxy> m_pVisibleCO;
@@ -290,6 +326,10 @@ class WaveformMark {
 
     int m_iPriority;
     int m_iHotCue;
+
+    CuePointer m_pMemoryCue;
+    double m_memoryCuePosition{Cue::kNoPosition};
+    double m_memoryCueEndPosition{Cue::kNoPosition};
 
     // Whether this marker is used in the show beats/time until next marker display.
     bool m_showUntilNext;

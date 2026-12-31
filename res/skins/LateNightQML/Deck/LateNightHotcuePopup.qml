@@ -15,6 +15,7 @@ Popup {
     readonly property Mixxx.Player deckPlayer: Mixxx.PlayerManager.getPlayer(root.group)
     readonly property Mixxx.Track currentTrack: deckPlayer?.currentTrack
     property Mixxx.Track popupTrack: null
+    property Mixxx.Cue popupCue: null
     property int cueRevision: 0
     property int jumpDirectionRevision: 0
     readonly property string hotcueLabel: root.getHotcueLabel(root.cueRevision)
@@ -28,9 +29,11 @@ Popup {
     dim: false
     focus: true
     modal: true
+    // Stay inside the window
+    margins: 0
     padding: 0
     width: 224
-    height: 248
+    height: cueOptions.visible ? 234 + cueOptions.height : 248
 
     function formatHotcueTime() {
         if (trackSamplesProxy.value <= 0 ||
@@ -84,6 +87,7 @@ Popup {
 
     onOpened: {
         popupTrack = currentTrack;
+        popupCue = popupTrack?.getHotcue(root.hotcueNumber) ?? null;
         labelInput.text = root.hotcueLabel;
         labelInput.forceActiveFocus(Qt.PopupFocusReason);
         labelInput.selectAll();
@@ -94,6 +98,7 @@ Popup {
             Mixxx.Library.cleanupDeckHotcuePopup(popupTrack, root.hotcueNumber);
         }
         popupTrack = null;
+        popupCue = null;
     }
 
     Connections {
@@ -230,25 +235,14 @@ Popup {
             verticalAlignment: Text.AlignVCenter
         }
 
-        TextField {
+        LateNightCueLabelField {
             id: labelInput
 
             x: 20
             y: 52
-            width: 137
-            height: 25
-            focus: true
             text: root.hotcueLabel
-            placeholderText: "Label..."
-            placeholderTextColor: "#77716c"
-            selectByMouse: true
-            color: LateNightTheme.primaryDeckTextColor
-            font.family: "Open Sans"
-            font.pixelSize: 13
-            verticalAlignment: TextInput.AlignVCenter
-            leftPadding: 4
-            clip: true
 
+            onCloseRequested: root.close()
             onTextEdited: {
                 if (root.popupTrack && root.hotcueNumber > 0) {
                     Mixxx.Library.setDeckHotcueLabel(root.popupTrack,
@@ -256,81 +250,14 @@ Popup {
                             text);
                 }
             }
-
-            Keys.onReturnPressed: root.close()
-            Keys.onEnterPressed: root.close()
-            Keys.onEscapePressed: root.close()
-
-            background: Rectangle {
-                color: "#030303"
-                border.color: LateNightTheme.isClassic ? "#f0bb2b" : "#2e2e2e"
-                border.width: LateNightTheme.isClassic ? 1 : 0
-            }
         }
 
-        GridLayout {
+        LateNightCueColorGrid {
             x: 20
             y: 84
-            width: 137
-            height: 138
-            columns: 3
-            rowSpacing: 12
-            columnSpacing: 11
+            selectedColor: root.selectedColor
 
-            Repeater {
-                model: Mixxx.Config.hotcueColorPalette
-
-                delegate: Item {
-                    required property color modelData
-
-                    Layout.preferredWidth: 38
-                    Layout.preferredHeight: 38
-
-                    Rectangle {
-                        anchors.fill: parent
-                        anchors.margins: 1
-                        color: parent.modelData
-                    }
-
-                    BorderImage {
-                        anchors.fill: parent
-                        source: LateNightTheme.isPaleMoon ? LateNightTheme.lateNightButton(root.selectedColor.toString().toLowerCase() === parent.modelData.toString().toLowerCase()
-                                && LateNightTheme.isPaleMoon ? "btn_colorpicker_active.svg" : "btn_colorpicker.svg")
-                                : ""
-                        border {
-                            top: 2
-                            bottom: 2
-                            left: 2
-                            right: 2
-                        }
-                        visible: LateNightTheme.isPaleMoon
-                    }
-
-                    Rectangle {
-                        anchors.fill: parent
-                        color: "transparent"
-                        border.color: "#060606"
-                        border.width: 1
-                        visible: LateNightTheme.isClassic
-                    }
-
-                    Text {
-                        anchors.centerIn: parent
-                        text: "✓"
-                        font.pixelSize: 23
-                        font.bold: true
-                        color: "white"
-                        style: Text.Outline
-                        styleColor: "#222222"
-                        visible: parent.modelData.toString().toLowerCase() === root.selectedColor.toString().toLowerCase()
-                    }
-
-                    MouseArea {
-                        anchors.fill: parent
-                        onClicked: root.setHotcueColor(parent.modelData)
-                    }
-                }
-            }
+            onColorSelected: newColor => root.setHotcueColor(newColor)
         }
 
         LateNightCueMenuButton {
@@ -376,6 +303,18 @@ Popup {
             activeIconSuffix: LateNightTheme.isPaleMoon ? "active" : ""
             onClicked: root.setCueType("jump-auto")
             onRightClicked: root.setCueType("jump-manual")
+        }
+
+        LateNightCueOptions {
+            id: cueOptions
+
+            x: 20
+            y: 234
+            cue: root.popupCue
+            // A jump has no equivalent among the memory cues
+            visible: root.popupCue !== null && Math.round(typeProxy.value) !== 5
+
+            onCloseRequested: root.close()
         }
     }
 }

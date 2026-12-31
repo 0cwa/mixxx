@@ -14,6 +14,7 @@
 #include "control/controlobject.h"
 #include "library/coverartutils.h"
 #include "library/dao/trackschema.h"
+#include "library/dlgmusicaltimeline.h"
 #include "library/dlgtagfetcher.h"
 #include "library/dlgtrackinfo.h"
 #include "library/dlgtrackinfomulti.h"
@@ -55,11 +56,21 @@
 #ifdef __STEM__
 #include "widget/wtrackstemmenu.h"
 #endif
+#ifdef __STEM_CONVERSION__
+#include "stems/dlgstemconversion.h"
+#include "stems/stemconversionmanager.h"
+#include "widget/dlgstemconversionoptions.h"
+#endif
+
+#ifdef __STEM_CONVERSION__
+QPointer<StemConversionManager> WTrackMenu::s_pStemConversionManager;
+#endif
 
 constexpr WTrackMenu::Features WTrackMenu::kDeckTrackMenuFeatures;
 
 namespace {
 const QString kAppGroup = QStringLiteral("[App]");
+constexpr int kMaxFilesToOpenInBrowser = 10;
 
 constexpr char kCrateIdProp[] = "crateId";
 
@@ -133,6 +144,12 @@ WTrackMenu::WTrackMenu(
     createActions();
     setupActions();
 }
+
+#ifdef __STEM_CONVERSION__
+void WTrackMenu::setStemConversionManager(StemConversionManager* pManager) {
+    s_pStemConversionManager = pManager;
+}
+#endif
 
 WTrackMenu::~WTrackMenu() {
     // ~QPointer() needs the definition of the wrapped type
@@ -365,6 +382,40 @@ void WTrackMenu::createActions() {
     }
 
     if (featureIsEnabled(Feature::Properties)) {
+        if (m_pLibrary) {
+            m_pTimelineMenu = make_parented<QMenu>(tr("Musical Timeline"), this);
+            m_pTimelineMenu->setObjectName("timelineMenu");
+            m_pPrepareTimeline = make_parented<QAction>(tr("Prepare Timeline…"), this);
+            m_pPrepareTimeline->setObjectName("prepareTimeline");
+            m_pTimelineMenu->addAction(m_pPrepareTimeline);
+            connect(m_pPrepareTimeline, &QAction::triggered, this, [this] {
+                if (getTrackCount() == 1) {
+                    DlgMusicalTimeline::showFor(m_pLibrary->trackCollectionManager(),
+                            getFirstTrackPointer(),
+                            parentWidget() ? parentWidget()->window() : nullptr);
+                }
+            });
+            m_pTimelineMenu->addSeparator();
+            for (const bool visible : {true, false}) {
+                auto* action = m_pTimelineMenu->addAction(visible
+                                ? tr("Show on Decks")
+                                : tr("Hide on Decks"));
+                action->setObjectName(visible ? "showTimeline" : "hideTimeline");
+                connect(action, &QAction::triggered, this, [this, visible] {
+                    auto& dao = m_pLibrary->trackCollectionManager()
+                                        ->internalCollection()
+                                        ->getTrackDAO();
+                    const auto ids = getTrackIds();
+                    if (ids.size() != getTrackCount() || !dao.setTimelineVisible(ids, visible)) {
+                        QMessageBox::warning(parentWidget(),
+                                tr("Musical Timeline"),
+                                tr("Could not change visibility for the "
+                                   "selection. Check that all tracks are in "
+                                   "the library."));
+                    }
+                });
+            }
+        }
         m_pPropertiesAct = make_parented<QAction>(tr("Properties"), this);
         // This is just for having the shortcut displayed next to the action
         // when the menu is invoked from the tracks table.
@@ -448,6 +499,13 @@ void WTrackMenu::createActions() {
         m_pClearHotCuesAction = make_parented<QAction>(tr("Hotcues"), m_pClearMetadataMenu);
         connect(m_pClearHotCuesAction, &QAction::triggered, this, &WTrackMenu::slotClearHotCues);
 
+        m_pClearMemoryCuesAction =
+                make_parented<QAction>(tr("Memory Cues"), m_pClearMetadataMenu);
+        connect(m_pClearMemoryCuesAction,
+                &QAction::triggered,
+                this,
+                &WTrackMenu::slotClearMemoryCues);
+
         m_pClearIntroCueAction = make_parented<QAction>(tr("Intro"), m_pClearMetadataMenu);
         connect(m_pClearIntroCueAction, &QAction::triggered, this, &WTrackMenu::slotResetIntroCue);
 
@@ -488,6 +546,12 @@ void WTrackMenu::createActions() {
                 [this]() {
                     slotSortHotcuesByPosition(HotcueSortMode::KeepOffsets);
                 });
+        m_pCopyMemoryCuesToHotcuesAction = make_parented<QAction>(
+                tr("Copy memory cues to free hotcues"), m_pHotcueMenu);
+        connect(m_pCopyMemoryCuesToHotcuesAction,
+                &QAction::triggered,
+                this,
+                &WTrackMenu::slotCopyMemoryCuesToHotcues);
     }
 
     if (featureIsEnabled(Feature::BPM)) {
@@ -579,6 +643,14 @@ void WTrackMenu::createActions() {
                 &QAction::triggered,
                 this,
                 &WTrackMenu::slotReanalyzeWithVariableTempo);
+
+#ifdef __STEM_CONVERSION__
+        m_pConvertToStemsAction = make_parented<QAction>(tr("Convert to Stems"), this);
+        connect(m_pConvertToStemsAction,
+                &QAction::triggered,
+                this,
+                &WTrackMenu::slotConvertToStems);
+#endif
     }
 
     // This action is only usable when m_deckGroup is set. That is true only
@@ -727,6 +799,7 @@ void WTrackMenu::setupActions() {
 
         m_pHotcueMenu->addAction(m_pSortHotcuesByPositionCompressAction);
         m_pHotcueMenu->addAction(m_pSortHotcuesByPositionAction);
+        m_pHotcueMenu->addAction(m_pCopyMemoryCuesToHotcuesAction);
         addMenu(m_pHotcueMenu);
     }
 
@@ -737,6 +810,7 @@ void WTrackMenu::setupActions() {
         m_pClearMetadataMenu->addAction(m_pClearCommentAction);
         m_pClearMetadataMenu->addAction(m_pClearMainCueAction);
         m_pClearMetadataMenu->addAction(m_pClearHotCuesAction);
+        m_pClearMetadataMenu->addAction(m_pClearMemoryCuesAction);
         m_pClearMetadataMenu->addAction(m_pClearIntroCueAction);
         m_pClearMetadataMenu->addAction(m_pClearOutroCueAction);
         m_pClearMetadataMenu->addAction(m_pClearLoopsAction);
@@ -754,6 +828,13 @@ void WTrackMenu::setupActions() {
         m_pAnalyzeMenu->addAction(m_pReanalyzeAction);
         m_pAnalyzeMenu->addAction(m_pReanalyzeConstBpmAction);
         m_pAnalyzeMenu->addAction(m_pReanalyzeVarBpmAction);
+
+#ifdef __STEM_CONVERSION__
+        // Add separator and Convert to Stems action
+        m_pAnalyzeMenu->addSeparator();
+        m_pAnalyzeMenu->addAction(m_pConvertToStemsAction);
+#endif
+
         addMenu(m_pAnalyzeMenu);
     }
 
@@ -787,6 +868,9 @@ void WTrackMenu::setupActions() {
 
     if (featureIsEnabled(Feature::Properties)) {
         addSeparator();
+        if (m_pTimelineMenu) {
+            addMenu(m_pTimelineMenu);
+        }
         addAction(m_pPropertiesAct);
     }
 }
@@ -1231,6 +1315,10 @@ void WTrackMenu::updateMenus() {
     }
 
     if (featureIsEnabled(Feature::Properties)) {
+        if (m_pTimelineMenu) {
+            m_pPrepareTimeline->setEnabled(singleTrackSelected);
+            m_pTimelineMenu->setEnabled(getTrackCount() > 0);
+        }
         m_pPropertiesAct->setEnabled(true);
     }
 
@@ -1401,7 +1489,6 @@ const QModelIndexList& WTrackMenu::getTrackIndices() const {
 void WTrackMenu::slotOpenInFileBrowser() {
     const auto trackRefs = getTrackRefs();
     // Warn when opening many files to prevent system hangs
-    constexpr int kMaxFilesToOpenInBrowser = 10;
     if (getTrackCount() > kMaxFilesToOpenInBrowser) {
         QMessageBox::StandardButton reply = QMessageBox::question(
                 nullptr,
@@ -1805,6 +1892,76 @@ void WTrackMenu::slotReanalyzeWithVariableTempo() {
     options.useFixedTempo = false;
     addToAnalysis(options);
 }
+
+#ifdef __STEM_CONVERSION__
+void WTrackMenu::slotConvertToStems() {
+    if (!s_pStemConversionManager) {
+        qWarning() << "Stem conversion manager is not initialized";
+        return;
+    }
+
+    TrackPointerList tracks = getTrackPointers();
+    if (tracks.isEmpty()) {
+        qWarning() << "No tracks selected for stem conversion";
+        return;
+    }
+
+    // Get track path from the menu's first selected track
+    const TrackPointer pTrack = getFirstTrackPointer();
+    if (!pTrack) {
+        return;
+    }
+
+    // Show options dialog first to let user select resolution
+    DlgStemConversionOptions optionsDialog(pTrack->getLocation(), this);
+    if (optionsDialog.exec() != QDialog::Accepted) {
+        // User cancelled the dialog
+        return;
+    }
+
+    // Get selected resolution from dialog
+    auto dialogResolution = optionsDialog.getSelectedResolution();
+
+    // Convert DlgStemConversionOptions::Resolution to StemConverter::Resolution
+    StemConverter::Resolution converterResolution;
+    if (dialogResolution == DlgStemConversionOptions::Resolution::High) {
+        converterResolution = StemConverter::Resolution::High;
+    } else {
+        converterResolution = StemConverter::Resolution::Low;
+    }
+
+    if (getTrackCount() > kMaxFilesToOpenInBrowser) {
+        const QMessageBox::StandardButton reply = QMessageBox::question(
+                nullptr,
+                tr("Convert Many Tracks to Stems"),
+                tr("You are about to queue %n tracks for stem conversion. "
+                   "This may take a long time. Are you sure you want to continue?",
+                        "",
+                        getTrackCount()),
+                QMessageBox::Yes | QMessageBox::No,
+                QMessageBox::No);
+        if (reply != QMessageBox::Yes) {
+            return;
+        }
+    }
+
+    // Queue all selected tracks for conversion with the selected resolution
+    for (const auto& track : tracks) {
+        if (track) {
+            s_pStemConversionManager->convertTrack(track, converterResolution);
+        }
+    }
+
+    // Open the conversion dialog (modeless - non-blocking)
+    if (!m_pStemConversionDialog) {
+        m_pStemConversionDialog =
+                make_parented<DlgStemConversion>(s_pStemConversionManager, this);
+    }
+    m_pStemConversionDialog->show();
+    m_pStemConversionDialog->raise();
+    m_pStemConversionDialog->activateWindow();
+}
+#endif
 
 void WTrackMenu::slotLockBpm() {
     lockBpm(true);
@@ -2216,6 +2373,13 @@ class SortHotcuesByPositionTrackPointerOperation : public mixxx::TrackPointerOpe
     HotcueSortMode m_sortMode;
 };
 
+class CopyMemoryCuesToHotcuesTrackPointerOperation : public mixxx::TrackPointerOperation {
+  private:
+    void doApply(const TrackPointer& pTrack) const override {
+        pTrack->copyMemoryCuesToHotcues();
+    }
+};
+
 } // anonymous namespace
 
 void WTrackMenu::slotResetMainCue() {
@@ -2263,6 +2427,25 @@ void WTrackMenu::slotClearHotCues() {
             tr("Removing hot cues from %n track(s)", "", getTrackCount());
     const auto trackOperator =
             RemoveCuesOfTypeTrackPointerOperation(mixxx::CueType::HotCue);
+    applyTrackPointerOperation(
+            progressLabelText,
+            &trackOperator);
+}
+
+void WTrackMenu::slotClearMemoryCues() {
+    const auto progressLabelText =
+            tr("Removing memory cues from %n track(s)", "", getTrackCount());
+    const auto trackOperator =
+            RemoveCuesOfTypeTrackPointerOperation(mixxx::CueType::Memory);
+    applyTrackPointerOperation(
+            progressLabelText,
+            &trackOperator);
+}
+
+void WTrackMenu::slotCopyMemoryCuesToHotcues() {
+    const auto progressLabelText =
+            tr("Copying memory cues of %n track(s)", "", getTrackCount());
+    const auto trackOperator = CopyMemoryCuesToHotcuesTrackPointerOperation();
     applyTrackPointerOperation(
             progressLabelText,
             &trackOperator);
@@ -2379,6 +2562,7 @@ class ClearAllPerformanceMetadataTrackPointerOperation : public mixxx::TrackPoin
               m_removeIntroCue(mixxx::CueType::Intro),
               m_removeOutroCue(mixxx::CueType::Outro),
               m_removeHotCues(mixxx::CueType::HotCue),
+              m_removeMemoryCues(mixxx::CueType::Memory),
               m_removeLoopCues(mixxx::CueType::Loop),
               m_resetWaveform(analysisDao) {
     }
@@ -2390,6 +2574,7 @@ class ClearAllPerformanceMetadataTrackPointerOperation : public mixxx::TrackPoin
         m_resetPlayCounter.apply(pTrack);
         m_removeMainCue.apply(pTrack);
         m_removeHotCues.apply(pTrack);
+        m_removeMemoryCues.apply(pTrack);
         m_removeLoopCues.apply(pTrack);
         m_resetKeys.apply(pTrack);
         m_resetReplayGain.apply(pTrack);
@@ -2405,6 +2590,7 @@ class ClearAllPerformanceMetadataTrackPointerOperation : public mixxx::TrackPoin
     const RemoveCuesOfTypeTrackPointerOperation m_removeIntroCue;
     const RemoveCuesOfTypeTrackPointerOperation m_removeOutroCue;
     const RemoveCuesOfTypeTrackPointerOperation m_removeHotCues;
+    const RemoveCuesOfTypeTrackPointerOperation m_removeMemoryCues;
     const RemoveCuesOfTypeTrackPointerOperation m_removeLoopCues;
     const ResetKeysTrackPointerOperation m_resetKeys;
     const ResetReplayGainTrackPointerOperation m_resetReplayGain;

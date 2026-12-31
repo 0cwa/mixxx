@@ -62,6 +62,7 @@ class allshader::WaveformRendererTextured final : public allshader::WaveformRend
     GLint m_unitQuadListId;
     GLuint m_textureId;
 
+    QWeakPointer<const Waveform> m_textureWaveform;
     TrackPointer m_loadedTrack;
     int m_textureRenderedWaveformCompletion;
 

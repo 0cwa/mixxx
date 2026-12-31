@@ -1040,6 +1040,33 @@ void Tooltips::addStandardTooltips() {
             "channel that have no stem may render with a shorter height in "
             "order to honor the waveform container size you have requested..");
 
+    add("show_memory_cues")
+            << tr("Show/hide memory cue markers and buttons.");
+
+    add("memory_cue_set")
+            << tr("Set Memory Cue")
+            << tr("Saves the current play position as memory cue.")
+            << quantizeSnap
+            << tr("If a loop is active, saves the loop.");
+
+    add("memory_cue_prev")
+            << tr("Previous Memory Cue")
+            << QString("%1: %2").arg(leftClick, tr("Jumps to the previous memory cue."))
+            << QString("%1: %2").arg(rightClick,
+                       tr("Jumps to the previous memory cue, pauses and sets the "
+                          "main cue there. If it is a loop, activates the loop."));
+
+    add("memory_cue_next")
+            << tr("Next Memory Cue")
+            << QString("%1: %2").arg(leftClick, tr("Jumps to the next memory cue."))
+            << QString("%1: %2").arg(rightClick,
+                       tr("Jumps to the next memory cue, pauses and sets the "
+                          "main cue there. If it is a loop, activates the loop."));
+
+    add("memory_cue_delete")
+            << tr("Delete Memory Cue")
+            << tr("Deletes the nearest memory cue within a beat of the play position.");
+
     add("intro_start")
             << tr("Intro Start Marker")
             << QString("%1: %2").arg(leftClick, tr("If marker is set, jumps to the marker."))

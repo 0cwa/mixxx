@@ -15,6 +15,9 @@
 #include "util/desktophelper.h"
 #include "util/experiment.h"
 #include "vinylcontrol/defs_vinylcontrol.h"
+#ifdef __STEM_CONVERSION__
+#include "stems/stemconversionmanager.h"
+#endif
 
 namespace {
 
@@ -167,17 +170,14 @@ void WMainMenuBar::initialize() {
     connect(this, &WMainMenuBar::internalLibraryScanActive, pLibraryRescan, &QAction::setDisabled);
     pLibraryMenu->addAction(pLibraryRescan);
 
-#ifdef __ENGINEPRIME__
-    //: "Engine DJ" must not be translated
-    QString exportTitle = tr("E&xport Library to Engine DJ");
-    QString exportText = tr("Export the library to the Engine DJ format");
+    QString exportTitle = tr("E&xport Library...");
+    QString exportText = tr("Export the library for other DJ software and players");
     auto* pLibraryExport = new QAction(exportTitle, this);
     pLibraryExport->setStatusTip(exportText);
     pLibraryExport->setWhatsThis(buildWhatsThis(exportTitle, exportText));
     pLibraryExport->setCheckable(false);
     connect(pLibraryExport, &QAction::triggered, this, &WMainMenuBar::exportLibrary);
     pLibraryMenu->addAction(pLibraryExport);
-#endif
 
     pLibraryMenu->addSeparator();
 
@@ -540,6 +540,21 @@ void WMainMenuBar::initialize() {
     pOptionsMenu->addAction(pOptionsKeyboard);
 
     pOptionsMenu->addSeparator();
+
+#ifdef __STEM_CONVERSION__
+    QString stemConversionTitle = tr("&Stem Conversion...");
+    QString stemConversionText = tr("Open the Stem Conversion dialog.");
+    auto* pOptionsStemConversion = new QAction(stemConversionTitle, this);
+    pOptionsStemConversion->setStatusTip(stemConversionText);
+    pOptionsStemConversion->setWhatsThis(buildWhatsThis(stemConversionTitle, stemConversionText));
+    connect(pOptionsStemConversion,
+            &QAction::triggered,
+            this,
+            &WMainMenuBar::showStemConversionDialog);
+    pOptionsMenu->addAction(pOptionsStemConversion);
+
+    pOptionsMenu->addSeparator();
+#endif
 
     QString preferencesTitle = tr("&Preferences");
     QString preferencesText = tr("Change Mixxx settings (e.g. playback, MIDI, controls)");

@@ -25,6 +25,9 @@
 #include "dialog/dlgabout.h"
 #include "dialog/dlgdevelopertools.h"
 #include "dialog/dlgkeywheel.h"
+#ifdef __STEM_CONVERSION__
+#include "stems/dlgstemconversion.h"
+#endif
 #include "moc_mixxxmainwindow.cpp"
 #include "preferences/dialog/dlgpreferences.h"
 #ifdef __BROADCAST__
@@ -35,9 +38,7 @@
 #include "library/library_decl.h"
 #include "library/library_prefs.h"
 #include "library/parser.h"
-#ifdef __ENGINEPRIME__
 #include "library/export/libraryexporter.h"
-#endif
 #include "library/library_prefs.h"
 #include "library/trackcollectionmanager.h"
 #include "mixer/playerinfo.h"
@@ -61,6 +62,9 @@
 #include "waveform/waveformwidgetfactory.h"
 #include "widget/wglwidget.h"
 #include "widget/wmainmenubar.h"
+#ifdef __STEM_CONVERSION__
+#include "widget/wtrackmenu.h"
+#endif
 
 #ifdef __VINYLCONTROL__
 #include "vinylcontrol/vinylcontrolmanager.h"
@@ -89,8 +93,15 @@ MixxxMainWindow::MixxxMainWindow(std::shared_ptr<mixxx::CoreServices> pCoreServi
           m_inRebootMixxxView(false),
           m_pDeveloperToolsDlg(nullptr),
           m_pPrefDlg(nullptr),
+#ifdef __STEM_CONVERSION__
+          m_pStemConversionDlg(nullptr),
+#endif
           m_toolTipsCfg(mixxx::preferences::Tooltips::On) {
     DEBUG_ASSERT(pCoreServices);
+#ifdef __STEM_CONVERSION__
+    WTrackMenu::setStemConversionManager(
+            m_pCoreServices->getStemConversionManager().get());
+#endif
     // These depend on the settings
 #ifdef __LINUX__
     // If the desktop features a global menubar and we'll go fullscreen during
@@ -183,7 +194,6 @@ void MixxxMainWindow::initialize() {
             m_toolTipsCfg == mixxx::preferences::Tooltips::On);
 #endif
 
-#ifdef __ENGINEPRIME__
     // Initialise library exporter
     // This has to be done before switching to fullscreen
     m_pLibraryExporter = m_pCoreServices->getLibrary()->makeLibraryExporter(this);
@@ -199,7 +209,6 @@ void MixxxMainWindow::initialize() {
             &Library::exportPlaylist,
             m_pLibraryExporter.get(),
             &mixxx::LibraryExporter::slotRequestExportWithInitialPlaylist);
-#endif
 
     // Turn on fullscreen mode
     // if we were told to start in fullscreen mode on the command-line
@@ -466,6 +475,10 @@ MixxxMainWindow::~MixxxMainWindow() {
     Timer t("~MixxxMainWindow");
     t.start();
 
+#ifdef __STEM_CONVERSION__
+    WTrackMenu::setStemConversionManager(nullptr);
+#endif
+
     // Save the current window state (position, maximized, etc)
     // Note(ronso0): Unfortunately saveGeometry() also stores the fullscreen state.
     // On next start restoreGeometry would enable fullscreen mode even though that
@@ -540,10 +553,8 @@ MixxxMainWindow::~MixxxMainWindow() {
     qDebug() << t.elapsed(false).debugMillisWithUnit() << "deleting DeveloperToolsDlg";
     delete m_pDeveloperToolsDlg;
 
-#ifdef __ENGINEPRIME__
     qDebug() << t.elapsed(false).debugMillisWithUnit() << "deleting LibraryExporter";
     m_pLibraryExporter.reset();
-#endif
 
     qDebug() << t.elapsed(false).debugMillisWithUnit() << "deleting DlgPreferences";
     delete m_pPrefDlg;
@@ -850,6 +861,14 @@ void MixxxMainWindow::connectMenuBar() {
             &MixxxMainWindow::slotFileLoadSongPlayer,
             Qt::UniqueConnection);
 
+#ifdef __STEM_CONVERSION__
+    connect(m_pMenuBar,
+            &WMainMenuBar::showStemConversionDialog,
+            this,
+            &MixxxMainWindow::slotShowStemConversionDialog,
+            Qt::UniqueConnection);
+#endif
+
     connect(m_pMenuBar,
             &WMainMenuBar::showKeywheel,
             this,
@@ -999,14 +1018,12 @@ void MixxxMainWindow::connectMenuBar() {
                 Qt::UniqueConnection);
     }
 
-#ifdef __ENGINEPRIME__
     DEBUG_ASSERT(m_pLibraryExporter);
     connect(m_pMenuBar,
             &WMainMenuBar::exportLibrary,
             m_pLibraryExporter.get(),
             &mixxx::LibraryExporter::slotRequestExport,
             Qt::UniqueConnection);
-#endif
 }
 
 /// Enable/disable listening to Alt key press for toggling the menubar.
@@ -1638,3 +1655,15 @@ void MixxxMainWindow::initializationProgressUpdate(int progress, const QString& 
     }
     qApp->processEvents();
 }
+
+#ifdef __STEM_CONVERSION__
+void MixxxMainWindow::slotShowStemConversionDialog() {
+    if (!m_pStemConversionDlg) {
+        m_pStemConversionDlg = make_parented<DlgStemConversion>(
+                m_pCoreServices->getStemConversionManager().get(), this);
+    }
+    m_pStemConversionDlg->show();
+    m_pStemConversionDlg->raise();
+    m_pStemConversionDlg->activateWindow();
+}
+#endif

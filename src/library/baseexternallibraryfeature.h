@@ -10,6 +10,7 @@
 #include "util/parented_ptr.h"
 
 class BaseSqlTableModel;
+class QMenu;
 class TrackCollection;
 
 class BaseExternalLibraryFeature : public LibraryFeature {
@@ -33,6 +34,8 @@ class BaseExternalLibraryFeature : public LibraryFeature {
     // Must be implemented by external Libraries not copied to Mixxx DB
     virtual void appendTrackIdsFromRightClickIndex(QList<TrackId>* trackIds,
             QString* pPlaylist);
+    /// Appends actions to the context menu of a playlist or folder
+    virtual void addContextMenuActions(QMenu* pMenu, const QModelIndex& index);
 
   private slots:
     void slotAddToAutoDJ();

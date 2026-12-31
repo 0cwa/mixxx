@@ -1,7 +1,9 @@
 #pragma once
 
 #include <QList>
+#include <functional>
 #include <optional>
+#include <utility>
 
 #include "skin/legacy/skincontext.h"
 #include "waveformmark.h"
@@ -40,6 +42,9 @@ class WaveformMarkSet {
                 pMark->connectVisibleChanged(receiver, slot);
             }
         }
+        if (m_pMemoryCueTemplate && m_pMemoryCueTemplate->hasVisible()) {
+            m_pMemoryCueTemplate->connectVisibleChanged(receiver, slot);
+        }
     }
 
     inline QList<WaveformMarkPointer>::const_iterator begin() const {
@@ -62,12 +67,27 @@ class WaveformMarkSet {
 
     void update();
 
+    /// Creates, updates and removes marks so that there is one for each memory
+    /// cue. Does nothing if the skin has no <MemoryCueMark>. Needs to be
+    /// followed by update().
+    void updateMemoryCues(const QList<CuePointer>& cues, int dimBrightThreshold);
+
+    /// The marks removed by updateMemoryCues() since the last call. A renderer
+    /// that refers to its marks has to give up those references first.
+    QList<WaveformMarkPointer> takeRemovedMarks() {
+        return std::exchange(m_removedMarks, {});
+    }
+
     void setBreadth(float breadth);
 
     void clear() {
         m_marks.clear();
         m_marksToRender.clear();
         m_hotCueMarks.clear();
+        m_memoryCueMarks.clear();
+        m_removedMarks.clear();
+        m_pMemoryCueTemplate.reset();
+        m_createMemoryCueMark = nullptr;
         m_pDefaultMark.reset();
     }
 
@@ -79,6 +99,12 @@ class WaveformMarkSet {
             const DefaultMarkerStyle& model,
             const WaveformSignalColors& signalColors = {});
 
+    /// Shows a mark for each memory cue passed to updateMemoryCues()
+    void setMemoryCueMark(const QString& group,
+            const QString& visibilityControl,
+            const QString& align,
+            const WaveformSignalColors& signalColors = {});
+
   private:
     WaveformMarkPointer m_pDefaultMark;
     QList<WaveformMarkPointer> m_marks;
@@ -86,6 +112,14 @@ class WaveformMarkSet {
     QList<WaveformMarkPointer> m_marksToRender;
 
     QMap<int, WaveformMarkPointer> m_hotCueMarks;
+
+    // Memory cues have no number and no controls, so their marks come and go
+    // with the cues.
+    std::function<WaveformMarkPointer()> m_createMemoryCueMark;
+    WaveformMarkPointer m_pMemoryCueTemplate;
+    QList<WaveformMarkPointer> m_memoryCueMarks;
+    QList<WaveformMarkPointer> m_removedMarks;
+    float m_breadth{};
 
     DISALLOW_COPY_AND_ASSIGN(WaveformMarkSet);
 };

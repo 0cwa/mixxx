@@ -36,14 +36,10 @@ public:
       return samples / channelCount;
   }
 
-    // Returns the corresponding chunk index for a frame index
-    static SINT indexForFrame(
-            /*const mixxx::AudioSourcePointer& pAudioSource,*/
-            SINT frameIndex) {
-        // DEBUG_ASSERT(pAudioSource->frameIndexRange().contains(frameIndex));
-        const SINT frameIndexOffset = frameIndex /*- pAudioSource->frameIndexMin()*/;
-        return frameIndexOffset / kFrames;
-    }
+  // Chunk boundaries are fixed on the playback clock.
+  static SINT indexForFrame(SINT frameIndex) {
+      return frameIndex / kFrames;
+  }
 
     // Disable copy and move constructors
     CachingReaderChunk(const CachingReaderChunk&) = delete;
@@ -53,9 +49,8 @@ public:
         return m_index;
     }
 
-    // Frame index range of this chunk for the given audio source.
-    mixxx::IndexRange frameIndexRange(
-            const mixxx::AudioSourcePointer& pAudioSource) const;
+    // Clip this chunk to the readable frames of the audio source.
+    mixxx::IndexRange frameIndexRange(mixxx::IndexRange readable) const;
 
     // Read sample frames from the audio source and return the
     // range of frames that have been read.

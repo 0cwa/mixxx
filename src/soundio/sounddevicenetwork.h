@@ -8,6 +8,7 @@
 #include <pthread.h>
 #endif
 
+#include <atomic>
 #include <memory>
 
 #include "control/pollingcontrolproxy.h"
@@ -102,5 +103,5 @@ class SoundDeviceNetworkThread : public QThread {
         }
     }
     SoundDeviceNetwork* m_pParent;
-    bool m_stop;
+    std::atomic_bool m_stop;
 };

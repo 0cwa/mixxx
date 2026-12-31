@@ -227,6 +227,8 @@ class WaveformWidgetRenderer {
   protected:
     QString m_group;
     TrackPointer m_pTrack;
+    // A hidden renderer must not keep a replaced waveform alive.
+    QWeakPointer<const Waveform> m_frameWaveform;
 #ifdef __STEM__
     uint m_selectedStems;
 #endif

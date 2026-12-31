@@ -896,6 +896,7 @@ QLineEdit QMenu,
 QPlainTextEdit QMenu,
 WCueMenuPopup,
 WCueMenuPopup QLabel,
+WCueMenuPopup QCheckBox,
 WCueMenuPopup QLineEdit,
 WCoverArtMenu,
 WTrackMenu,
@@ -2110,6 +2111,7 @@ WCoverArtMenu,
 WCoverArtMenu::item,
 WCueMenuPopup,
 WCueMenuPopup QLabel,
+WCueMenuPopup QCheckBox,
 #TrackColorPopup,
 WEffectSelector::item:!selected,
 WEffectSelector QAbstractScrollArea,
@@ -2364,6 +2366,7 @@ QPlainTextEdit QMenu::separator {
 
 WLibrarySidebar QMenu::indicator,
 WTrackTableViewHeader QMenu QCheckBox::indicator,
+WCueMenuPopup QCheckBox::indicator,
 WTrackMenu QMenu QCheckBox::indicator {
   border: 1px solid #555;
   border-radius: 1px;
@@ -2378,6 +2381,7 @@ WSearchRelatedTracksMenu #SearchSelectedAction::indicator {
 
 WLibrarySidebar QMenu::indicator:selected,
 WTrackTableViewHeader QMenu QCheckBox::indicator:selected,
+WCueMenuPopup QCheckBox::indicator:selected,
 WTrackMenu QMenu QCheckBox::indicator:selected {
   border: 1px solid #999;
 }
@@ -2399,6 +2403,7 @@ WTrackMenu QMenu QCheckBox::indicator:disabled {
 }
 WLibrarySidebar QMenu::indicator:checked,
 WTrackTableViewHeader QMenu QCheckBox::indicator:checked,
+WCueMenuPopup QCheckBox::indicator:checked,
 WTrackMenu QMenu QCheckBox::indicator:checked {
   image: url(skin:/../Deere/icon/ic_library_checkmark_orange.svg);
 }

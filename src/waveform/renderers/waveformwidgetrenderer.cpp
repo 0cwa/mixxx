@@ -146,6 +146,7 @@ void WaveformWidgetRenderer::fetchVSyncPositions(VSyncTimeProvider* pVsyncThread
 }
 
 void WaveformWidgetRenderer::onPreRender() {
+    m_frameWaveform.clear();
     if (m_passthroughEnabled) {
         // Disables renderers in draw()
         for (int type = ::WaveformRendererAbstract::Play;
@@ -180,10 +181,11 @@ void WaveformWidgetRenderer::onPreRender() {
     double visualSamplePerPixel = m_zoomFactor * rateRatio / m_scaleFactor;
     m_visualSamplePerPixel = math_max(0.01, visualSamplePerPixel);
 
-    TrackPointer pTrack = m_pTrack;
+    // Only draw the waveform that supplied this frame's horizontal scale.
+    const auto pTrack = m_pTrack;
     if (pTrack) {
-        ConstWaveformPointer pWaveform = pTrack->getWaveform();
-        if (pWaveform) {
+        if (const auto pWaveform = pTrack->getWaveform()) {
+            m_frameWaveform = pWaveform;
             m_audioSamplePerPixel = m_visualSamplePerPixel * pWaveform->getAudioVisualRatio();
         }
     }
@@ -471,10 +473,7 @@ void WaveformWidgetRenderer::setTrack(TrackPointer track) {
 }
 
 ConstWaveformPointer WaveformWidgetRenderer::getWaveform() const {
-    if (m_pTrack) {
-        return m_pTrack->getWaveform();
-    }
-    return {};
+    return m_frameWaveform.toStrongRef();
 }
 
 WaveformMarkPointer WaveformWidgetRenderer::getCueMarkAtPoint(QPoint point) const {

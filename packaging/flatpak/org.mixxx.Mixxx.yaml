@@ -58,6 +58,10 @@ modules:
   - modules/libebur128.yaml
   - modules/libkeyfinder.yaml
   - modules/libdjinterop.yaml
+  - modules/bungee.yaml
+  - modules/gpac.yaml
+  - modules/onnxruntime.yaml
+  - modules/stemgen-model.yaml
   - name: mixxx
     buildsystem: cmake-ninja
     run-tests: true
@@ -71,6 +75,17 @@ modules:
       - -DINSTALL_USER_UDEV_RULES=OFF
       - -DBUILD_BENCH=OFF
       - -DBUILD_TESTING=ON
+      - -DBUNGEE=ON
+      - -DBungee_INCLUDE_DIR=/app/include
+      - -DBungee_LIBRARY=/app/lib/libbungee.a
+      - -DSIGNALSMITH=ON
+      - -DSIGNALSMITH_SOURCE=BUNDLED
+      - -DMIXXX_REQUIRE_BOTH_KEYLOCK_ENGINES=ON
+      - -DSTEM=ON
+      - -DMIXXX_FLATPAK=ON
+      # The model module stages a verified source outside the final model
+      # directory; CMake rechecks it and installs it with the app resources.
+      - -DMIXXX_STEM_MODEL_FILE=/app/share/mixxx/stemgen-model/htdemucs.onnx
     sources:
       - type: dir
         path: ../../
@@ -88,3 +103,6 @@ modules:
       - install -Dm755 mixxx.sh ${FLATPAK_DEST}/bin/mixxx
       - install -Dm644 ./res/linux/org.mixxx.Mixxx.metainfo.xml /app/share/metainfo/org.mixxx.Mixxx.metainfo.xml
       - install -d /app/extensions/Plugins
+      # The staged source was used by CMake to validate and install the model;
+      # do not leave a second 304 MB copy in the final Flatpak.
+      - rm -f ${FLATPAK_DEST}/share/mixxx/stemgen-model/htdemucs.onnx

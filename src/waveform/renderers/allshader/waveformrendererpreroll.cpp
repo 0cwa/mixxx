@@ -127,8 +127,9 @@ bool WaveformRendererPreroll::preprocessInner() {
     }
 
 #ifdef __STEM__
+    const auto pWaveform = m_pWaveformRenderer->getWaveform();
     const bool isStemTrack = trackInfo && trackInfo->hasStem() &&
-            trackInfo->getWaveform() && trackInfo->getWaveform()->hasStem();
+            pWaveform && pWaveform->hasStem();
     const bool splitStemTracks = isStemTrack &&
             WaveformWidgetFactory::instance()->isStemSplitTracks();
 #else
