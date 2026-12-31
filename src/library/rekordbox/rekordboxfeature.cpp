@@ -671,9 +671,10 @@ void RekordboxFeature::slotImportIntoLibrary() {
     QMap<Result, int> playlistResults;
     int missing = 0;
     int done = 0;
+    QList<TrackId> playlistTrackIds;
     for (const auto& [path, name] : std::as_const(playlists)) {
         const int rows = selectPlaylist(path);
-        QList<TrackId> playlistTrackIds;
+        playlistTrackIds.clear();
         for (int row = 0; row < rows && !progress.wasCanceled(); ++row) {
             const QModelIndex index = model.index(row, 0);
             const qint64 rowId = model.getRowId(index).toLongLong();

@@ -164,7 +164,7 @@ QByteArray readFile(const QString& path) {
     return file.readAll();
 }
 
-Analysis merge(Analysis analysis, CueLists cues) {
+Analysis merge(Analysis analysis, CueLists&& cues) {
     for (auto& [index, cue] : cues.hotCues) {
         analysis.cues.push_back(std::move(cue));
     }

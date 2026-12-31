@@ -261,13 +261,14 @@ class Codec {
         return pageNumber == 1 ? kSaltSize : 0;
     }
 
-    static QByteArray deriveMacKey(const QByteArray& key, QByteArray salt) {
-        for (char& byte : salt) {
+    static QByteArray deriveMacKey(const QByteArray& key, const QByteArray& salt) {
+        QByteArray macSalt = salt;
+        for (char& byte : macSalt) {
             byte ^= kMacSaltMask;
         }
         return QPasswordDigestor::deriveKeyPbkdf2(QCryptographicHash::Sha512,
                 key,
-                salt,
+                macSalt,
                 kMacKeyIterations,
                 kKeySize);
     }

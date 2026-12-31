@@ -5579,9 +5579,10 @@ option(
 )
 include(RequireBothKeylockEngines)
 if(MIXXX_REQUIRE_BOTH_KEYLOCK_ENGINES)
+  # mixxx-test reuses the mixxx-lib precompiled header and must see the same definitions.
   target_compile_definitions(
     mixxx-lib
-    PRIVATE MIXXX_REQUIRE_BOTH_KEYLOCK_ENGINES
+    PUBLIC MIXXX_REQUIRE_BOTH_KEYLOCK_ENGINES
   )
 endif()
 if(BUNGEE)

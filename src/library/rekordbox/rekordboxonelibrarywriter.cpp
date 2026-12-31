@@ -100,14 +100,18 @@ constexpr const char* kSchema[] = {
 const QString kDatabaseVersion = QStringLiteral("10000");
 
 void insert(const QSqlDatabase& database, const QString& table, const QVariantMap& row) {
+    QStringList columns;
     QStringList placeholders;
-    for (const auto& column : row.keys()) {
-        placeholders += QChar(':') + column;
+    columns.reserve(row.size());
+    placeholders.reserve(row.size());
+    for (auto it = row.constBegin(); it != row.constEnd(); ++it) {
+        columns.append(it.key());
+        placeholders.append(QChar(':') + it.key());
     }
     QSqlQuery query(database);
     query.prepare(QStringLiteral("INSERT INTO %1 (%2) VALUES (%3)")
                     .arg(table,
-                            QStringList(row.keys()).join(QChar(',')),
+                            columns.join(QChar(',')),
                             placeholders.join(QChar(','))));
     for (auto it = row.constBegin(); it != row.constEnd(); ++it) {
         query.bindValue(QChar(':') + it.key(), it.value());
@@ -188,9 +192,9 @@ void insertTrack(const QSqlDatabase& database, const ExportNames& names, const T
                     {QStringLiteral("djComment"), track.comment},
                     {QStringLiteral("rating"), track.rating},
                     {QStringLiteral("releaseYear"), track.year},
-                    {QStringLiteral("releaseDate"), QStringLiteral("")},
-                    {QStringLiteral("dateCreated"), QStringLiteral("")},
-                    {QStringLiteral("isrc"), QStringLiteral("")},
+                    {QStringLiteral("releaseDate"), QString(QLatin1String(""))},
+                    {QStringLiteral("dateCreated"), QString(QLatin1String(""))},
+                    {QStringLiteral("isrc"), QString(QLatin1String(""))},
                     {QStringLiteral("analysedBits"), 0},
                     {QStringLiteral("dateAdded"), track.dateAdded.toString(Qt::ISODate)},
                     {QStringLiteral("path"), track.location},
