@@ -196,7 +196,7 @@ class SoundManager : public QObject {
 
     EngineMixer* m_pEngineMixer;
     UserSettingsPointer m_pConfig;
-    QList<SoundDevicePointer> m_devices;
+    SoundDevicePointer m_pClockReference;
     QHash<AudioInput, CSAMPLE*> m_inputBuffers;
 
     SoundManagerConfig m_config;

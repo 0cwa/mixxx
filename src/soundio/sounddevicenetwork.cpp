@@ -133,13 +133,13 @@ bool SoundDeviceNetwork::isOpen() const {
 
 SoundDeviceStatus SoundDeviceNetwork::close() {
     //kLogger.debug() << "close:" << getInternalName();
-    m_pNetworkStream->stopStream();
     if (m_pThread) {
         m_pThread->stop();
         m_pThread->wait();
         m_pThread.reset();
     }
 
+    m_pNetworkStream->stopStream();
     m_outputFifo.reset();
     m_inputFifo.reset();
 

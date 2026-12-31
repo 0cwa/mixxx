@@ -211,6 +211,16 @@ void SoundManager::closeDevices(
 #ifdef __LINUX__
     bool closed = false;
 #endif
+    // The clock callback reads and writes the other devices' FIFOs, including
+    // the network stream. Wait for it to finish before freeing those buffers.
+    if (m_pClockReference && m_pClockReference->isOpen()) {
+        m_pClockReference->close();
+#ifdef __LINUX__
+        closed = m_pClockReference != m_pNetworkDevice;
+#endif
+    }
+    m_pClockReference.clear();
+
     if (m_pNetworkDevice->isOpen()) {
         m_pNetworkDevice->close();
     }
@@ -328,18 +338,9 @@ void SoundManager::clearAndQueryDevices() {
 }
 
 SoundDeviceStatus SoundManager::setupDevices() {
-    // NOTE(rryan): Big warning: This function is concurrent with calls to
-    // pushBuffer and onDeviceOutputCallback until closeDevices() below.
-
     qDebug() << "SoundManager::setupDevices()";
     m_pControlObjectSoundStatusCO->set(SOUNDMANAGER_CONNECTING);
     SoundDeviceStatus status = SoundDeviceStatus::Ok;
-    // NOTE(rryan): Do not clear m_pClkRefDevice here. If we didn't touch the
-    // SoundDevice that is the clock reference, then it is safe to leave it as
-    // it was. Clearing it causes the engine to stop being processed which
-    // results in a stuttering noise (sometimes a loud buzz noise at low
-    // latencies) when changing devices.
-    //m_pClkRefDevice = NULL;
     m_pErrorDevice.clear();
     int outputDevicesOpened = 0;
     int inputDevicesOpened = 0;
@@ -357,8 +358,6 @@ SoundDeviceStatus SoundManager::setupDevices() {
     // callback from the logic in SoundDevicePortAudio. They should communicate
     // via message passing over a request/response FIFO.
 
-    // Instead of clearing m_pClkRefDevice and then assigning it directly,
-    // compute the new one then atomically hand off below.
     SoundDevicePointer pNewMainClockRef;
 
     m_audioLatencyOverloadCount.set(0);
@@ -460,10 +459,9 @@ SoundDeviceStatus SoundManager::setupDevices() {
         }
     }
 
-    for (const auto& mode: toOpen) {
-        SoundDevicePointer pDevice = mode.pDevice;
-        m_pErrorDevice = pDevice;
-
+    for (qsizetype i = 0; i < toOpen.size(); ++i) {
+        const auto& mode = toOpen.at(i);
+        const auto& pDevice = mode.pDevice;
         // Don't use network clock unless forced with PipeWire
         // as PipeWire callbacks run even without any devices configured
         const bool isNetworkDevice = pDevice->getDeviceId().name == kNetworkDeviceInternalName;
@@ -478,6 +476,18 @@ SoundDeviceStatus SoundManager::setupDevices() {
                        << pDevice->getDisplayName();
         }
 
+        if (pDevice == pNewMainClockRef) {
+            // Opening the clock can immediately run its callback. Make all
+            // the buffers it uses available first, in their original order.
+            toOpen.move(i, toOpen.size() - 1);
+            break;
+        }
+    }
+
+    m_pClockReference = pNewMainClockRef;
+    for (const auto& mode : std::as_const(toOpen)) {
+        const auto& pDevice = mode.pDevice;
+        m_pErrorDevice = pDevice;
         int syncBuffers = m_config.getSyncBuffers();
         // If we are in safe mode and using experimental polling support, use
         // the default of 2 sync buffers instead.
