@@ -21,6 +21,7 @@ class PhraseFeatures final {
     struct Levels {
         float full;
         float subBass;
+        float contrast{0};
     };
 
     PhraseFeatures(int rate, int channels, Layout layout = Layout::Classic);

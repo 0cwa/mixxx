@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <utility>
 
 #include "util/fpclassify.h"
 
@@ -10,6 +11,9 @@ namespace mixxx {
 namespace {
 
 constexpr int kFps = PhraseFeatures::kFramesPerSecond;
+constexpr double kMinContrast = 0.10;
+constexpr double kSwitchCost = 1.25;
+constexpr size_t kWindow = 16; // Four bars in 4/4.
 
 struct Pulse {
     double downbeat;
@@ -49,7 +53,7 @@ std::optional<PhraseMeter> choose(std::span<const Pulse> pulses, int offset) {
             // Section edges can break a near-tie between beat one and beat three.
             // They cannot establish a meter without downbeat support.
             const double bonus = total >= 1.5 ? 0.08 * aligned / total : 0;
-            const double score = contrast >= 0.10 ? contrast + bonus : contrast;
+            const double score = contrast >= kMinContrast ? contrast + bonus : contrast;
             if (score > best) {
                 runnerUp = best;
                 best = score;
@@ -59,17 +63,80 @@ std::optional<PhraseMeter> choose(std::span<const Pulse> pulses, int offset) {
             }
         }
     }
-    if (best < 0.10 || best - runnerUp < 0.05) {
+    if (best < kMinContrast || best - runnerUp < 0.05) {
         return std::nullopt;
     }
     return result;
+}
+
+// Reconsider an isolated disagreement only if independent section
+// boundaries support the same downbeat at least four bars apart.
+bool hasSectionSupport(std::span<const Pulse> all, PhraseMeter meter) {
+    if (meter.pulses != 4) {
+        return false;
+    }
+    size_t first = all.size();
+    size_t last = 0;
+    double aligned = 0;
+    double other = 0;
+    for (size_t i = 0; i < all.size(); ++i) {
+        if (all[i].boundary > 0 && static_cast<int>(i % 4) == meter.firstDownbeat) {
+            first = std::min(first, i);
+            last = i;
+            aligned += all[i].boundary;
+        } else {
+            other += all[i].boundary;
+        }
+    }
+    return last >= first + kWindow && aligned >= 2 * other;
+}
+
+double downbeatSupport(std::span<const Pulse> pulses, size_t offset, PhraseMeter meter) {
+    double sum = 0;
+    int count = 0;
+    for (size_t i = 0; i < pulses.size(); ++i) {
+        if (static_cast<int>(i + offset) % meter.pulses == meter.firstDownbeat) {
+            sum += pulses[i].downbeat;
+            ++count;
+        }
+    }
+    return sum / count;
+}
+
+// Keep a strong local veto. A smaller advantage must persist across
+// neighboring windows to overrule both halves of a track.
+bool contradictsMeter(std::span<const Pulse> all,
+        size_t start,
+        PhraseMeter meter,
+        PhraseMeter local) {
+    const auto window = all.subspan(start, kWindow);
+    const double advantage = downbeatSupport(window, start, local) -
+            downbeatSupport(window, start, meter);
+    if ((kWindow / 4) * advantage >= kSwitchCost) {
+        return true;
+    }
+    const size_t wider = std::min(start < kWindow / 2 ? 0 : start - kWindow / 2,
+            all.size() - 2 * kWindow);
+    // A section change on the competing phase is evidence of a real
+    // displacement. Do not count the opening pickup as a section change.
+    if (local.pulses == meter.pulses) {
+        for (size_t i = std::max(wider, static_cast<size_t>(local.pulses));
+                i < wider + 2 * kWindow;
+                ++i) {
+            if (static_cast<int>(i % local.pulses) == local.firstDownbeat &&
+                    all[i].downbeat > 0.5 && all[i].boundary > 0) {
+                return true;
+            }
+        }
+    }
+    const auto surrounding = choose(all.subspan(wider, 2 * kWindow), static_cast<int>(wider));
+    return surrounding && *surrounding != meter;
 }
 
 // Follow a displaced four-beat pattern locally without offering a misleading
 // global meter. Crossing an extra beat must outweigh several contrary bars.
 std::vector<double> trackPhase(std::span<const Pulse> pulses, std::span<const double> grid) {
     constexpr int kPeriod = 4;
-    constexpr double kSwitchCost = 1.25;
     std::array<double, kPeriod> costs{};
     std::vector<std::array<int, kPeriod>> previous(pulses.size());
     for (size_t i = 0; i < pulses.size(); ++i) {
@@ -84,7 +151,10 @@ std::vector<double> trackPhase(std::span<const Pulse> pulses, std::span<const do
             previous[i][phase] = change ? static_cast<int>(best - costs.begin()) : phase;
             next[phase] = change ? *best + kSwitchCost : costs[phase];
             if (aligned) {
-                next[phase] -= std::max(0.0, pulses[i].downbeat - 0.5);
+                // Both boundary heads must agree. Give an edge at most
+                // the weight of one strong downbeat, never a free switch.
+                next[phase] -= std::max(0.0, pulses[i].downbeat - 0.5) +
+                        0.5 * pulses[i].boundary;
             }
         }
         costs = next;
@@ -102,7 +172,7 @@ std::vector<double> trackPhase(std::span<const Pulse> pulses, std::span<const do
         if (i == 0 || previous[i][phase] != phase) {
             // A vetoed global meter cannot be restored by a path that
             // never changed phase.
-            if ((i == 0 && end == pulses.size()) || end - i < 16 ||
+            if ((i == 0 && end == pulses.size()) || end - i < kWindow ||
                     choose(pulses.subspan(i, end - i), static_cast<int>(i)) !=
                             PhraseMeter{kPeriod, phase}) {
                 return {};
@@ -124,7 +194,7 @@ std::optional<PhraseMeter> PhraseMeter::estimate(
     if (pDownbeats) {
         pDownbeats->clear();
     }
-    if (gridSeconds.size() < 32 || frames.empty() || frames.size() > 2 * 60 * 60 * kFps ||
+    if (gridSeconds.size() < 2 * kWindow || frames.empty() || frames.size() > 2 * 60 * 60 * kFps ||
             gridSeconds.size() > frames.size()) {
         return std::nullopt;
     }
@@ -165,7 +235,7 @@ std::optional<PhraseMeter> PhraseMeter::estimate(
         support += beat;
         strengths.push_back(pulse);
     }
-    if (strengths.size() < 32 || support < 0.53 * strengths.size()) {
+    if (strengths.size() < 2 * kWindow || support < 0.53 * strengths.size()) {
         return std::nullopt;
     }
     const auto all = std::span<const Pulse>(strengths);
@@ -180,19 +250,39 @@ std::optional<PhraseMeter> PhraseMeter::estimate(
         }
         return std::nullopt;
     }
-    constexpr size_t kWindow = 16;
+    const bool anchored = hasSectionSupport(all, *result);
+    bool checkedPath = false;
+    bool previousConflict = false;
     const auto lastWindow = all.size() - kWindow;
     for (size_t start = 0;; start = std::min(start + kWindow, lastWindow)) {
         const auto local = choose(all.subspan(start, kWindow), static_cast<int>(start));
-        if (local && local != result) {
-            if (pDownbeats && result->pulses == 4 && local->pulses == 4) {
-                *pDownbeats = trackPhase(all, gridSeconds);
+        const bool conflict = local && local != result;
+        if (conflict) {
+            // A fill may briefly favor another phase. Preserve supported
+            // phase changes even if the global estimate looks convincing.
+            std::vector<double> anchors;
+            if (!checkedPath && result->pulses == 4 && local->pulses == 4) {
+                checkedPath = true;
+                anchors = trackPhase(all, gridSeconds);
             }
-            return std::nullopt;
+            if (!anchors.empty() || !anchored || previousConflict ||
+                    contradictsMeter(all, start, *result, *local)) {
+                if (pDownbeats) {
+                    *pDownbeats = std::move(anchors);
+                }
+                return std::nullopt;
+            }
         }
+        previousConflict = conflict;
         if (start == lastWindow) {
             break;
         }
+    }
+    // Winning by contrast alone is misleading if all phases are weak.
+    // Without independent section support, require the same margin above
+    // neutral as above the other beats. Preserve local changes first.
+    if (!anchored && downbeatSupport(all, 0, *result) < 0.5 + kMinContrast) {
+        return std::nullopt;
     }
     if (pDownbeats) {
         for (size_t i = result->firstDownbeat; i < strengths.size(); i += result->pulses) {

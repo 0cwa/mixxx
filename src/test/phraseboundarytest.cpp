@@ -29,8 +29,12 @@ TEST(PhraseBoundaryTest, UsesPlateauCenterAndAbstainsForAmbiguousOrShortRoles) {
     for (int i : {50, 51, 52, 110, 185}) {
         frames[i][0] = frames[i][1] = 5;
     }
+    // With five competing logits at zero, these give about 62% and 57%.
     for (int i = 51; i < 110; ++i) {
-        frames[i][6] = 6;
+        frames[i][6] = 2.1f;
+    }
+    for (int i = 110; i < 185; ++i) {
+        frames[i][5] = 1.9f;
     }
     for (int i = 185; i < 200; ++i) {
         frames[i][8] = 6;
@@ -64,6 +68,23 @@ TEST(PhraseBoundaryTest, ClassifiesTheFullSpanAndCoalescesOnlyWeakRepeatedRoles)
         frame[9] = 0;
     }
     EXPECT_EQ(PhraseBoundary::decode(frames, 0.85f).size(), 3);
+}
+
+TEST(PhraseBoundaryTest, KeepsIntroAndOutroAtTheEdgesOfTheArrangement) {
+    std::vector<PhraseModel::Output> frames(300);
+    for (int step : {40, 100, 160, 220}) {
+        frames[step][0] = frames[step][1] = 8;
+    }
+    for (int i = 40; i < 300; ++i) {
+        const bool intro = i < 100 || (i >= 160 && i < 220);
+        frames[i][intro ? 4 : 8] = 6;
+    }
+    const auto edges = PhraseBoundary::decode(frames, 0.85f);
+    ASSERT_EQ(edges.size(), 4);
+    EXPECT_EQ(edges.front().role, PhraseBoundary::Role::Intro);
+    EXPECT_FALSE(edges[1].role);
+    EXPECT_FALSE(edges[2].role);
+    EXPECT_EQ(edges.back().role, PhraseBoundary::Role::Outro);
 }
 
 TEST(PhraseBoundaryTest, SnapsOnlyNearbyEdgesAndPreservesModelIdentity) {
@@ -127,6 +148,24 @@ TEST(PhraseBoundaryTest, PrefersLongerPhrasesOnExtendedRuns) {
     ASSERT_EQ(edges.size(), 2);
     EXPECT_EQ(edges[0].step, 32 * 20);
     EXPECT_EQ(edges[1].step, 64 * 20);
+}
+
+TEST(PhraseBoundaryTest, SplitsAnUnlabelledGrooveOnSpectralAndSoftEdgeEvidence) {
+    Groove groove(32);
+    for (auto& frame : groove.frames) {
+        frame[9] = 0;
+        frame[0] = -6;
+    }
+    constexpr int kMiddle = 16 * 20;
+    groove.levels[kMiddle].contrast = 0.15f;
+    EXPECT_TRUE(groove.decode().empty());
+    groove.frames[kMiddle][0] = 1;
+    const auto edges = groove.decode();
+    ASSERT_EQ(edges.size(), 1);
+    EXPECT_EQ(edges.front().seconds, 32.0);
+    EXPECT_FALSE(edges.front().role);
+    groove.levels[kMiddle].contrast = 0;
+    EXPECT_TRUE(groove.decode().empty());
 }
 
 TEST(PhraseBoundaryTest, KeepsALateChangeWithoutInventingIntermediateCuts) {

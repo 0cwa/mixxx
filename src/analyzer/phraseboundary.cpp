@@ -32,7 +32,7 @@ std::optional<PhraseBoundary::Role> classify(std::span<const PhraseModel::Output
         }
     }
     const auto strongest = std::max_element(support.begin(), support.end());
-    if (*strongest < 0.55 * frames.size()) {
+    if (*strongest < 0.60 * frames.size()) {
         return std::nullopt;
     }
     return static_cast<PhraseBoundary::Role>(strongest - support.begin());
@@ -76,7 +76,10 @@ double evidence(std::span<const Output> frames,
     };
     // A missing vocal head is constant, so its contribution cancels.
     const double voice = std::abs(coverage(left, center) - coverage(center, right));
-    const double change = std::min(1.0, std::max({full, bass, voice}));
+    // A lasting change of instrumentation can leave both levels unchanged.
+    // A squared distance of 1/8 is about 20 degrees between unit spectra.
+    const double spectral = 8.0 * levels[center].contrast;
+    const double change = std::min(1.0, std::max({full, bass, voice, spectral}));
     const auto edge = std::max({frames[center - 1][0], frames[center][0], frames[center + 1][0]});
     const double soft = 1.0 / (1.0 + std::exp(-static_cast<double>(edge)));
     return 0.5 * soft + 0.5 * change;
@@ -266,10 +269,21 @@ std::vector<PhraseBoundary> PhraseBoundary::decode(
         previous = role;
     }
     result.resize(kept);
+    // A sparse break can resemble the outro. Reserve edge labels for the
+    // first change (possibly after a pickup) and the final structural span.
+    // Later subdivisions of those spans can carry the same role.
+    for (size_t i = 0; i < result.size(); ++i) {
+        auto& role = result[i].role;
+        if ((role == Role::Intro && i != 0) ||
+                (role == Role::Outro && i + 1 != result.size())) {
+            role.reset();
+        }
+    }
     if (levels.size() != frames.size() || downbeats.size() < 16 ||
             !std::all_of(levels.begin(), levels.end(), [](Levels level) {
                 return util_isfinite(static_cast<double>(level.full)) &&
-                        util_isfinite(static_cast<double>(level.subBass));
+                        util_isfinite(static_cast<double>(level.subBass)) &&
+                        util_isfinite(static_cast<double>(level.contrast));
             })) {
         return result;
     }
@@ -286,7 +300,7 @@ std::vector<PhraseBoundary> PhraseBoundary::decode(
     }
     std::vector<PhraseBoundary> phrases;
     double begin = 0;
-    auto role = opening;
+    auto role = opening == Role::Outro ? std::nullopt : opening;
     for (const auto& edge : result) {
         subdivide(frames, levels, downbeats, begin, edge.seconds, role, &phrases);
         phrases.push_back(edge);

@@ -189,6 +189,13 @@ std::vector<PhraseFeatures::Frame> PhraseFeatures::finish(
             }
             auto& f = m_frames[i];
             f[out] = std::max(0.0f, left + right - 2 * cross);
+            // The classic extractor already compares normalized spectra
+            // across each step. Require separation over both 4 and 8 seconds.
+            if (width == 40) {
+                m_levels[i].contrast = f[out];
+            } else if (width == 80) {
+                m_levels[i].contrast = std::min(m_levels[i].contrast, f[out]);
+            }
             f[out + 1] = f[out] / std::max(0.04f, 2 - left - right + 0.04f);
             f[out + 2] = right - left;
             for (int j = 0; j < 5; ++j) {
