@@ -353,7 +353,7 @@ BeatsPointer Beats::fromBeatMapByteArray(
             beatPositions,
             subVersion,
             map.has_downbeats_offset() ? std::optional<int>(map.downbeats_offset())
-                                      : std::nullopt);
+                                       : std::nullopt);
 }
 
 QByteArray Beats::toByteArray() const {
@@ -738,7 +738,8 @@ std::optional<BeatsPointer> Beats::tryScale(BpmScale scale) const {
 
 std::optional<BeatsPointer> Beats::trySetBpm(mixxx::Bpm bpm) const {
     const auto it = cfirstmarker();
-    return BeatsPointer(new Beats({}, *it, bpm, m_sampleRate, m_subVersion, m_legacyDownbeatsOffset));
+    return BeatsPointer(new Beats(
+            {}, *it, bpm, m_sampleRate, m_subVersion, m_legacyDownbeatsOffset));
 }
 
 bool Beats::isValid() const {

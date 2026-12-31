@@ -1,6 +1,6 @@
-> **AI-assisted fork-maintenance guidance; review by a human before merging.**
-
 # Fork delivery workflow for 0cwa/mixxx
+
+> **AI-assisted fork-maintenance guidance; review by a human before merging.**
 
 This applies to the **fork only**. It supplements rather than replaces the human-contribution, review, and AI-assistance rules in [AGENTS.md](../AGENTS.md) and [CONTRIBUTING.md](../CONTRIBUTING.md). It does not authorize autonomous upstream submissions, PR-thread responses, bug reports, commits or merges. The owner must explicitly direct and review repository changes. Actual DJ/audio hardware testing cannot be replaced by simulated CI tests.
 

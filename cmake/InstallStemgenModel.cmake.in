@@ -99,8 +99,14 @@ function(_mixxx_stem_model_has_single_link input_path result_var)
 endfunction()
 
 set(_mixxx_stem_model_path "@MIXXX_STEM_MODEL_STAGED_FILE@")
-set(_mixxx_stem_model_destination_dir "${CMAKE_INSTALL_PREFIX}/@MIXXX_INSTALL_DATADIR@/models")
-set(_mixxx_stem_model_destination_path "${_mixxx_stem_model_destination_dir}/@MIXXX_STEM_MODEL_NAME@")
+set(
+  _mixxx_stem_model_destination_dir
+  "${CMAKE_INSTALL_PREFIX}/@MIXXX_INSTALL_DATADIR@/models"
+)
+set(
+  _mixxx_stem_model_destination_path
+  "${_mixxx_stem_model_destination_dir}/@MIXXX_STEM_MODEL_NAME@"
+)
 
 set(_mixxx_stem_model_path_has_symlink_component FALSE)
 _mixxx_stem_model_path_has_symlink_component(
@@ -158,7 +164,10 @@ if(_mixxx_stem_model_destination_path_has_symlink_component)
   )
 endif()
 
-set(_mixxx_stem_model_lock_path "${_mixxx_stem_model_destination_dir}/.stemgen-model.lock")
+set(
+  _mixxx_stem_model_lock_path
+  "${_mixxx_stem_model_destination_dir}/.stemgen-model.lock"
+)
 if(IS_SYMLINK "${_mixxx_stem_model_lock_path}")
   message(
     FATAL_ERROR
@@ -166,8 +175,7 @@ if(IS_SYMLINK "${_mixxx_stem_model_lock_path}")
   )
 endif()
 file(
-  LOCK
-  "${_mixxx_stem_model_lock_path}"
+  LOCK "${_mixxx_stem_model_lock_path}"
   GUARD PROCESS
   TIMEOUT 60
   RESULT_VARIABLE _mixxx_stem_model_lock_result
@@ -215,7 +223,10 @@ if(EXISTS "${_mixxx_stem_model_destination_path}")
     _mixxx_stem_model_destination_matches
   )
   if(_mixxx_stem_model_destination_matches)
-    message(STATUS "Reusing the existing verified Stemgen model: ${_mixxx_stem_model_destination_path}")
+    message(
+      STATUS
+      "Reusing the existing verified Stemgen model: ${_mixxx_stem_model_destination_path}"
+    )
     return()
   endif()
   message(
@@ -224,7 +235,11 @@ if(EXISTS "${_mixxx_stem_model_destination_path}")
   )
 endif()
 
-get_filename_component(_mixxx_stem_model_name "${_mixxx_stem_model_destination_path}" NAME)
+get_filename_component(
+  _mixxx_stem_model_name
+  "${_mixxx_stem_model_destination_path}"
+  NAME
+)
 string(RANDOM LENGTH 32 ALPHABET "0123456789abcdef" _mixxx_stem_model_nonce)
 set(
   _mixxx_stem_model_temporary_path
@@ -245,8 +260,7 @@ endif()
 # destination or an unrecognized backup.
 set(_mixxx_stem_model_temporary_owned TRUE)
 file(
-  COPY_FILE
-  "${_mixxx_stem_model_path}"
+  COPY_FILE "${_mixxx_stem_model_path}"
   "${_mixxx_stem_model_temporary_path}"
   RESULT _mixxx_stem_model_copy_result
 )
@@ -295,8 +309,7 @@ if(
 endif()
 
 file(
-  RENAME
-  "${_mixxx_stem_model_temporary_path}"
+  RENAME "${_mixxx_stem_model_temporary_path}"
   "${_mixxx_stem_model_destination_path}"
   RESULT _mixxx_stem_model_rename_result
 )

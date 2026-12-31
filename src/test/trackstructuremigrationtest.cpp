@@ -53,17 +53,18 @@ TEST_P(HistoricalTimelineMigrationTest, ReconcilesBothFeatureHistories) {
     ASSERT_TRUE(MixxxDb::initDatabaseSchema(database, 40));
     QSqlQuery query(database);
     ASSERT_TRUE(query.exec("INSERT INTO library (id, bpm_lock, cuepoint) VALUES (17, 1, 12345)"));
-    ASSERT_TRUE(query.exec("INSERT INTO cues (id, track_id, position, length) "
-                           "VALUES (9, 17, 400, 800)"));
+    ASSERT_TRUE(query.exec(
+            "INSERT INTO cues (id, track_id, position, length) "
+            "VALUES (9, 17, 400, 800)"));
     const auto history = GetParam();
     const bool hasActiveLoops = history == HistoricalSchema::ActiveLoops41 ||
             history == HistoricalSchema::Combined43;
     const bool hasTimeline = history != HistoricalSchema::ActiveLoops41;
     const bool hasVisibility = history == HistoricalSchema::Timeline42 ||
             history == HistoricalSchema::Combined43;
-    const int version = history == HistoricalSchema::Combined43 ? 43 :
-            history == HistoricalSchema::Timeline42             ? 42
-                                                               : 41;
+    const int version = history == HistoricalSchema::Combined43 ? 43
+            : history == HistoricalSchema::Timeline42           ? 42
+                                                                : 41;
     if (hasActiveLoops) {
         ASSERT_TRUE(query.exec(
                 "ALTER TABLE cues ADD COLUMN active_loop INTEGER DEFAULT 0 NOT NULL"));
@@ -86,7 +87,8 @@ TEST_P(HistoricalTimelineMigrationTest, ReconcilesBothFeatureHistories) {
                 "format_version INTEGER NOT NULL,"
                 "revision INTEGER NOT NULL CHECK (revision >= 0),"
                 "payload BLOB NOT NULL)"));
-        ASSERT_EQ(store.save(store.load(track), *timeline), TrackStructureDao::WriteStatus::Written);
+        ASSERT_EQ(store.save(store.load(track), *timeline),
+                TrackStructureDao::WriteStatus::Written);
         ASSERT_TRUE(query.exec("SELECT payload FROM track_structure WHERE track_id = 17"));
         ASSERT_TRUE(query.next());
         originalPayload = query.value(0).toByteArray();
@@ -120,7 +122,8 @@ TEST_P(HistoricalTimelineMigrationTest, ReconcilesBothFeatureHistories) {
         query.finish();
     } else {
         ASSERT_EQ(store.load(track).status(), TrackStructureDao::ReadStatus::Missing);
-        ASSERT_EQ(store.save(store.load(track), *timeline), TrackStructureDao::WriteStatus::Written);
+        ASSERT_EQ(store.save(store.load(track), *timeline),
+                TrackStructureDao::WriteStatus::Written);
     }
     ASSERT_TRUE(query.exec("SELECT COUNT(*) FROM track_structure_visible WHERE track_id = 17"));
     ASSERT_TRUE(query.next());

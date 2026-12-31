@@ -1147,6 +1147,7 @@ python3 - \
     "$repository_root/cmake/InstallStemgenModel.cmake.in" \
     "$repository_root/.github/workflows/build.yml" <<'PY'
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -1274,34 +1275,38 @@ staged_hash_position = cmake_lists.index(
     'mixxx_stem_model_matches_manifest(\n    "${MIXXX_STEM_MODEL_STAGED_FILE}"'
 )
 
-stage_module = stage_module_path.read_text()
-assert 'CMAKE_VERSION VERSION_LESS "3.22"' in stage_module
-assert 'file(\n    COPY_FILE' in stage_module
-assert 'file(\n    RENAME' in stage_module
-assert 'staging_temporary_owned' in stage_module
-assert 'RENAME\n    NO_REPLACE' not in stage_module
+# Compare CMake command tokens rather than formatter-dependent line breaks.
+def cmake_tokens(path):
+    return re.sub(r"\(\s+", "(", " ".join(path.read_text().split()))
 
-cmake_install_script = cmake_install_script_path.read_text()
+stage_module = cmake_tokens(stage_module_path)
+assert 'CMAKE_VERSION VERSION_LESS "3.22"' in stage_module
+assert 'file(COPY_FILE' in stage_module
+assert 'file(RENAME' in stage_module
+assert 'staging_temporary_owned' in stage_module
+assert 'file(RENAME NO_REPLACE' not in stage_module
+
+cmake_install_script = cmake_tokens(cmake_install_script_path)
 assert 'function(_mixxx_stem_model_path_has_symlink_component' in cmake_install_script
 assert 'file(SHA256 "${input_path}" actual_sha256)' in cmake_install_script
 assert 'file(MAKE_DIRECTORY "${_mixxx_stem_model_destination_dir}")' in cmake_install_script
-assert 'file(\n  COPY_FILE\n  "${_mixxx_stem_model_path}"\n  "${_mixxx_stem_model_temporary_path}"' in cmake_install_script
-assert 'file(\n  RENAME\n  "${_mixxx_stem_model_temporary_path}"' in cmake_install_script
+assert 'file(COPY_FILE "${_mixxx_stem_model_path}" "${_mixxx_stem_model_temporary_path}"' in cmake_install_script
+assert 'file(RENAME "${_mixxx_stem_model_temporary_path}"' in cmake_install_script
 assert '_mixxx_stem_model_file_matches' in cmake_install_script
 assert 'function(_mixxx_stem_model_has_single_link' in cmake_install_script
-assert 'file(\n  LOCK' in cmake_install_script
+assert 'file(LOCK' in cmake_install_script
 assert 'GUARD PROCESS' in cmake_install_script
 assert 'RESULT_VARIABLE _mixxx_stem_model_lock_result' in cmake_install_script
 assert cmake_install_script.index(
     'file(MAKE_DIRECTORY "${_mixxx_stem_model_destination_dir}")'
 ) < cmake_install_script.index(
-    'file(\n  COPY_FILE\n  "${_mixxx_stem_model_path}"'
+    'file(COPY_FILE "${_mixxx_stem_model_path}"'
 )
 assert "cooperative boundary" in cmake_install_script
 assert "descriptor-relative atomicity" in cmake_install_script
 assert "refusing to replace" in cmake_install_script
 assert "return()" in cmake_install_script
-assert "RENAME\n  NO_REPLACE" not in cmake_install_script
+assert "file(RENAME NO_REPLACE" not in cmake_install_script
 
 verifier = powershell_verifier_path.read_text()
 assert "FileAttributes]::ReparsePoint" in verifier

@@ -9,14 +9,12 @@ mark_as_advanced(Signalsmith_STRETCH_INCLUDE_DIR Signalsmith_LINEAR_INCLUDE_DIR)
 unset(Signalsmith_VERSION)
 if(EXISTS "${Signalsmith_STRETCH_INCLUDE_DIR}/signalsmith-stretch.h")
   file(
-    STRINGS
-    "${Signalsmith_STRETCH_INCLUDE_DIR}/signalsmith-stretch.h"
+    STRINGS "${Signalsmith_STRETCH_INCLUDE_DIR}/signalsmith-stretch.h"
     _signalsmith_version_line
     REGEX "static constexpr size_t version\\[3\\]"
   )
   string(
-    REGEX MATCH
-    "\\{[ \t]*([0-9]+),[ \t]*([0-9]+),[ \t]*([0-9]+)[ \t]*\\}"
+    REGEX MATCH "\\{[ \t]*([0-9]+),[ \t]*([0-9]+),[ \t]*([0-9]+)[ \t]*\\}"
     _signalsmith_version_match
     "${_signalsmith_version_line}"
   )

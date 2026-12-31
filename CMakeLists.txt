@@ -2456,8 +2456,7 @@ if(MIXXX_INSTALL_RUNTIME_DEPENDENCIES)
     )
       if(IS_DIRECTORY "${MIXXX_RUNTIME_LIBDIR}")
         list(
-          APPEND
-          MIXXX_RUNTIME_DEPENDENCY_DIRECTORIES
+          APPEND MIXXX_RUNTIME_DEPENDENCY_DIRECTORIES
           "${MIXXX_RUNTIME_LIBDIR}"
         )
       endif()
@@ -3245,8 +3244,7 @@ if(NOT EXISTS "${MIXXX_STEM_MODEL_MANIFEST}")
 endif()
 file(READ "${MIXXX_STEM_MODEL_MANIFEST}" MIXXX_STEM_MODEL_MANIFEST_JSON)
 string(
-  JSON
-  MIXXX_STEM_MODEL_NAME
+  JSON MIXXX_STEM_MODEL_NAME
   ERROR_VARIABLE MIXXX_STEM_MODEL_MANIFEST_ERROR
   GET "${MIXXX_STEM_MODEL_MANIFEST_JSON}"
   filename
@@ -3258,8 +3256,7 @@ if(NOT MIXXX_STEM_MODEL_MANIFEST_ERROR STREQUAL "NOTFOUND")
   )
 endif()
 string(
-  JSON
-  MIXXX_STEM_MODEL_SIZE
+  JSON MIXXX_STEM_MODEL_SIZE
   ERROR_VARIABLE MIXXX_STEM_MODEL_MANIFEST_ERROR
   GET "${MIXXX_STEM_MODEL_MANIFEST_JSON}"
   size_bytes
@@ -3271,8 +3268,7 @@ if(NOT MIXXX_STEM_MODEL_MANIFEST_ERROR STREQUAL "NOTFOUND")
   )
 endif()
 string(
-  JSON
-  MIXXX_STEM_MODEL_SHA256
+  JSON MIXXX_STEM_MODEL_SHA256
   ERROR_VARIABLE MIXXX_STEM_MODEL_MANIFEST_ERROR
   GET "${MIXXX_STEM_MODEL_MANIFEST_JSON}"
   sha256
@@ -3326,8 +3322,7 @@ function(mixxx_stem_model_is_lfs_pointer model_file result_variable)
 
   file(READ "${model_file}" model_prefix LIMIT 64)
   string(
-    FIND
-    "${model_prefix}"
+    FIND "${model_prefix}"
     "${MIXXX_STEM_LFS_POINTER_HEADER}"
     header_offset
   )
@@ -5577,10 +5572,17 @@ endif()
 
 # Bungee
 option(BUNGEE "Enable the Bungee engine for pitch-bending" OFF)
-option(MIXXX_REQUIRE_BOTH_KEYLOCK_ENGINES "Require both optional keylock engines" OFF)
+option(
+  MIXXX_REQUIRE_BOTH_KEYLOCK_ENGINES
+  "Require both optional keylock engines"
+  OFF
+)
 include(RequireBothKeylockEngines)
 if(MIXXX_REQUIRE_BOTH_KEYLOCK_ENGINES)
-  target_compile_definitions(mixxx-lib PRIVATE MIXXX_REQUIRE_BOTH_KEYLOCK_ENGINES)
+  target_compile_definitions(
+    mixxx-lib
+    PRIVATE MIXXX_REQUIRE_BOTH_KEYLOCK_ENGINES
+  )
 endif()
 if(BUNGEE)
   set(MIXXX_BUNGEE_TARGET "")

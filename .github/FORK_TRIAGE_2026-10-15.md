@@ -1,6 +1,6 @@
-> **AI-assisted administrative snapshot; human review required before merging.**
-
 # Fork PR triage — 2026-10-15
+
+> **AI-assisted administrative snapshot; human review required before merging.**
 
 A **dated decision ledger** for 0cwa/mixxx, not an up-to-date PR API report. Before acting, confirm each PR's current branch, head SHA, tests, merged status, and downstream dependents. Scope is project management and low-risk administration, **not** a feature implementation plan.
 

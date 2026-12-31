@@ -961,26 +961,26 @@ QString Track::getURL() const {
 }
 
 ConstWaveformPointer Track::getWaveform() const {
-    const auto locked = lockMutex(&m_qMutex);
+    const auto locked = QMutexLocker(&m_qMutex);
     return m_waveform;
 }
 
 void Track::setWaveform(ConstWaveformPointer pWaveform) {
     {
-        const auto locked = lockMutex(&m_qMutex);
+        const auto locked = QMutexLocker(&m_qMutex);
         m_waveform.swap(pWaveform);
     }
     emit waveformUpdated();
 }
 
 ConstWaveformPointer Track::getWaveformSummary() const {
-    const auto locked = lockMutex(&m_qMutex);
+    const auto locked = QMutexLocker(&m_qMutex);
     return m_waveformSummary;
 }
 
 void Track::setWaveformSummary(ConstWaveformPointer pWaveform) {
     {
-        const auto locked = lockMutex(&m_qMutex);
+        const auto locked = QMutexLocker(&m_qMutex);
         m_waveformSummary.swap(pWaveform);
     }
     emit waveformSummaryUpdated();

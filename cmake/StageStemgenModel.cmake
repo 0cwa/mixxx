@@ -139,8 +139,7 @@ function(
   # occupied, fail rather than treating the entry as ours.
   set(staging_temporary_owned TRUE)
   file(
-    COPY_FILE
-    "${source_path}"
+    COPY_FILE "${source_path}"
     "${staging_temporary_path}"
     RESULT staging_copy_result
   )
@@ -195,8 +194,7 @@ function(
   endif()
 
   file(
-    RENAME
-    "${staging_temporary_path}"
+    RENAME "${staging_temporary_path}"
     "${staged_path}"
     RESULT staging_rename_result
   )

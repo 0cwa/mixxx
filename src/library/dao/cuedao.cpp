@@ -194,10 +194,12 @@ DbId CueDAO::saveCue(TrackId trackId,
     QSqlQuery query(m_database);
     const auto previous = cue->getId();
     if (previous.isValid()) {
-        query.prepare(QStringLiteral("UPDATE " CUE_TABLE " SET "
-                                     "type=:type,position=:position,length=:length,"
-                                     "hotcue=:hotcue,label=:label,color=:color,active_loop=:active_loop "
-                                     "WHERE id=:id AND track_id=:track_id"));
+        query.prepare(
+                QStringLiteral("UPDATE " CUE_TABLE " SET "
+                               "type=:type,position=:position,length=:length,"
+                               "hotcue=:hotcue,label=:label,color=:color,"
+                               "active_loop=:active_loop "
+                               "WHERE id=:id AND track_id=:track_id"));
         query.bindValue(":id", previous.toVariant());
     } else {
         query.prepare(QStringLiteral(
