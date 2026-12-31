@@ -32,9 +32,13 @@ TEST(PhraseModelTest, StreamBoundariesAndChannelPolarityPreserveFeatures) {
         ASSERT_TRUE(split.append(std::span(stereo).subspan(
                 i, std::min<size_t>(622, stereo.size() - i))));
     }
-    const auto a = full.finish();
+    std::vector<PhraseFeatures::Levels> levels;
+    const auto a = full.finish(nullptr, &levels);
+    ASSERT_EQ(levels.size(), a.size());
+    ASSERT_EQ(levels.size(), 40);
+    EXPECT_NEAR(levels[12].full, levels[25].full, 0.01);
+    EXPECT_GT(levels[12].subBass, levels[25].subBass + 2.0);
     const auto b = split.finish();
-    ASSERT_EQ(a.size(), 40);
     ASSERT_EQ(b.size(), a.size());
     EXPECT_GT(a[20][8], a[14][8] + 0.5f);
     for (size_t i = 0; i < a.size(); ++i) {

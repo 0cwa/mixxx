@@ -469,11 +469,7 @@ void DlgMusicalTimeline::detect() {
         status(tr("This track changed. Reopen the timeline to analyze it."), true);
         return;
     }
-    const auto rate = m_original->identity().rate.value();
-    std::vector<double> grid;
-    for (auto pulse : m_strip->view().pulses) {
-        grid.push_back(pulse.value() / rate);
-    }
+    mixxx::TimelineReader::Grid grid(*m_editor->snapshot(), m_strip->view().pulses);
     m_analyzing = m_busy = true;
     updateActions();
     status(tr("Detecting phrases on this computer…"));

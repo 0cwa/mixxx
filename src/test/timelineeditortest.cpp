@@ -593,6 +593,30 @@ TEST_F(TimelineEditorTest, SuggestionsCannotReplaceManualEdgesOrAlterPlayableCut
     EXPECT_EQ(editor.snapshot()->points().back(), manual);
 }
 
+TEST_F(TimelineEditorTest, ReviewedBarOriginsTakePriorityOverInferredMeter) {
+    using Grid = mixxx::TimelineReader::Grid;
+    auto editor = open();
+    ASSERT_TRUE(editor.snapshot());
+    const auto rate = editor.snapshot()->identity().rate.value();
+    std::vector<FramePos> beats;
+    for (int i = 0; i < 16; ++i) {
+        beats.emplace_back(i * rate / 2.0);
+    }
+    const Grid unmarked(*editor.snapshot(), beats);
+    EXPECT_EQ(unmarked.unit, Grid::Unit::Pulse);
+    EXPECT_EQ(unmarked.seconds.size(), beats.size());
+    Timeline::MeterSection section{beats[2], 4, 4, {1, 1, 1, 1}};
+    ASSERT_TRUE(editor.setMeter(0, {section}));
+    const Grid marked(*editor.snapshot(), beats);
+    EXPECT_EQ(marked.unit, Grid::Unit::FourBeatBar);
+    EXPECT_EQ(marked.seconds, (std::vector<double>{1, 3, 5, 7}));
+    section.firstBarPulses = 2;
+    ASSERT_TRUE(editor.setMeter(1, {section}));
+    const Grid pickup(*editor.snapshot(), beats);
+    EXPECT_EQ(pickup.unit, Grid::Unit::Bar);
+    EXPECT_EQ(pickup.seconds, (std::vector<double>{1, 2, 4, 6}));
+}
+
 TEST_F(TimelineEditorTest, SupersededAudioReadCannotPublishAndPeaksKeepTheSourceIdentity) {
     mixxx::TimelineReader reader;
     QEventLoop wait;

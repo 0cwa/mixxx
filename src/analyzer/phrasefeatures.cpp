@@ -95,12 +95,19 @@ void PhraseFeatures::analyze(const float* samples) {
         }
     }
     Frame f{};
+    float subBass = 0;
     for (int band = 0; band < kBands; ++band) {
         const float power = spectrum[band] / m_channels;
+        // The first five quarter-octave bands extend to about 83 Hz.
+        if (band < 5) {
+            subBass += power;
+        }
         f[0] += power;
         f[1 + (band >= 8) + (band >= 20)] += power;
         spectrum[band] = std::sqrt(std::sqrt(power));
     }
+    m_levels.push_back({0.5f * std::log(std::max(f[0], 1.0e-10f)),
+            0.5f * std::log(std::max(subBass, 1.0e-10f))});
     for (int j = 0; j < 4; ++j) {
         f[j] = 0.5f * level(f[j] + 1.0e-10f);
     }
@@ -120,7 +127,11 @@ void PhraseFeatures::analyze(const float* samples) {
     m_frames.push_back(f);
 }
 
-std::vector<PhraseFeatures::Frame> PhraseFeatures::finish(const std::atomic_bool* cancel) {
+std::vector<PhraseFeatures::Frame> PhraseFeatures::finish(
+        const std::atomic_bool* cancel, std::vector<Levels>* pLevels) {
+    if (pLevels) {
+        pLevels->clear();
+    }
     if (!m_fft || m_frames.size() < 2) {
         return {};
     }
@@ -204,7 +215,9 @@ std::vector<PhraseFeatures::Frame> PhraseFeatures::finish(const std::atomic_bool
             }
         }
     }
+    if (pLevels) {
+        *pLevels = std::move(m_levels);
+    }
     return std::move(m_frames);
 }
-
 } // namespace mixxx

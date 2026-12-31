@@ -16,9 +16,9 @@ namespace mixxx {
 TimelineSource TimelineSource::read(const QString& path,
         std::vector<float>* pPeaks,
         const std::atomic_bool* pCancel,
-        std::vector<PhraseModel::Output>* pScores) {
-    if (pScores) {
-        pScores->clear();
+        Analysis* pAnalysis) {
+    if (pAnalysis) {
+        *pAnalysis = {};
     }
     if (pPeaks) {
         pPeaks->clear();
@@ -59,7 +59,7 @@ TimelineSource TimelineSource::read(const QString& path,
     hash.addData(QByteArray::number(channels));
     const auto total = remaining.length();
     std::optional<PhraseFeatures> analysis;
-    if (pScores) {
+    if (pAnalysis) {
         if (!PhraseModel::embedded().valid() ||
                 total > static_cast<SINT>(result.m_rate.value()) * 2 * 60 * 60) {
             return {};
@@ -104,10 +104,11 @@ TimelineSource TimelineSource::read(const QString& path,
         hash.addData(QByteArrayView(reinterpret_cast<const char*>(samples.data()),
                 static_cast<qsizetype>(samples.size_bytes())));
     }
-    std::vector<PhraseModel::Output> scores;
+    Analysis output;
     if (analysis) {
-        scores = PhraseModel::embedded().predict(analysis->finish(pCancel), pCancel);
-        if (scores.empty()) {
+        output.scores = PhraseModel::embedded().predict(
+                analysis->finish(pCancel, &output.levels), pCancel);
+        if (output.scores.empty()) {
             return {};
         }
     }
@@ -118,8 +119,8 @@ TimelineSource TimelineSource::read(const QString& path,
     if (pPeaks) {
         *pPeaks = std::move(peaks);
     }
-    if (pScores) {
-        *pScores = std::move(scores);
+    if (pAnalysis) {
+        *pAnalysis = std::move(output);
     }
     return result;
 }

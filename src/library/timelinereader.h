@@ -4,6 +4,7 @@
 #include <atomic>
 #include <functional>
 #include <memory>
+#include <span>
 
 #include "analyzer/phraseboundary.h"
 #include "analyzer/phrasemeter.h"
@@ -16,6 +17,17 @@ class TimelineReader final {
     enum class Request { Fingerprint,
         Waveform,
         Phrases };
+    struct Grid {
+        enum class Unit { Pulse,
+            Bar,
+            FourBeatBar };
+        Grid()
+                : unit(Unit::Pulse) {
+        }
+        Grid(const MusicalTimeline& timeline, std::span<const audio::FramePos> beats);
+        Unit unit;
+        std::vector<double> seconds;
+    };
     struct Result {
         TimelineSource source;
         std::vector<float> peaks;
@@ -32,7 +44,7 @@ class TimelineReader final {
             const QString& path,
             Request request,
             std::function<void(Result)> finished,
-            std::vector<double> gridSeconds = {});
+            Grid grid = {});
 
   private:
     std::shared_ptr<std::atomic_bool> m_cancelled;
