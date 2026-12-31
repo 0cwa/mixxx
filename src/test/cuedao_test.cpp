@@ -72,7 +72,9 @@ TEST_F(CueDAOTest, MemoryCues) {
     cues[1]->setActiveLoop(false);
     EXPECT_TRUE(cues[1]->isDirty());
     ASSERT_TRUE(saveCues(cues));
-    EXPECT_FALSE(m_cueDao.getCuesForTrack(m_trackId)[1]->isActiveLoop());
+    const auto updatedCues = m_cueDao.getCuesForTrack(m_trackId);
+    ASSERT_EQ(updatedCues.size(), 2);
+    EXPECT_FALSE(updatedCues[1]->isActiveLoop());
 }
 
 TEST_F(CueDAOTest, RepairMemoryCues) {

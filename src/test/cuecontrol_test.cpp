@@ -630,7 +630,8 @@ class MemoryCueControlTest : public CueControlTest {
 
     QList<CuePointer> memoryCues() const {
         QList<CuePointer> cues;
-        for (const auto& pCue : m_pTrack->getCuePoints()) {
+        const auto trackCues = m_pTrack->getCuePoints();
+        for (const auto& pCue : trackCues) {
             if (pCue->getType() == mixxx::CueType::Memory) {
                 cues.append(pCue);
             }
@@ -869,8 +870,9 @@ TEST_F(MemoryCueControlTest, DeleteRemovesNearestWithinABeat) {
 
     setPosition(108000);
     press("memory_cue_delete");
-    ASSERT_EQ(2, memoryCues().size());
-    EXPECT_EQ(mixxx::audio::FramePos(100000), memoryCues().first()->getPosition());
+    const auto remainingCues = memoryCues();
+    ASSERT_EQ(2, remainingCues.size());
+    EXPECT_EQ(mixxx::audio::FramePos(100000), remainingCues.first()->getPosition());
 
     // Anywhere in a memory loop
     setPosition(300000 + 4 * kBeat);

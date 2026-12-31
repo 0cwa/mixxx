@@ -306,8 +306,15 @@ TEST_F(PlayerManagerTest, RapidReplacementAndEjectCannotPublishAnOldTimeline) {
                 mixxx::StemChannelSelection(),
 #endif
                 false);
-        m_pEngine->process(1024);
-        ASSERT_TRUE(!loaded.isEmpty() || loaded.wait(5000));
+        // The test has no real audio callback. Keep driving the engine while
+        // waiting for the reader and queued player notification.
+        ASSERT_TRUE(QTest::qWaitFor([&] {
+            m_pEngine->process(1024);
+            return !loaded.isEmpty();
+        },
+                5000));
+        ASSERT_EQ(loaded.constFirst().constFirst().value<TrackPointer>(), track);
+        ASSERT_EQ(deck->getLoadedTrack(), track);
         for (int i = 0; i < 8; ++i) {
             QTest::qWait(5);
             m_pEngine->process(1024);
@@ -350,8 +357,13 @@ TEST_F(PlayerManagerTest, EjectAfterPrefetchDiscardsPendingChunks) {
             mixxx::StemChannelSelection(),
 #endif
             false);
-    m_pEngine->process(1024);
-    ASSERT_TRUE(!loaded.isEmpty() || loaded.wait(5000));
+    ASSERT_TRUE(QTest::qWaitFor([&] {
+        m_pEngine->process(1024);
+        return !loaded.isEmpty();
+    },
+            5000));
+    ASSERT_EQ(loaded.constFirst().constFirst().value<TrackPointer>(), track);
+    ASSERT_EQ(deck->getLoadedTrack(), track);
     m_pEngine->process(1024);
     QTest::qWait(50);
     buffer->ejectTrack();
