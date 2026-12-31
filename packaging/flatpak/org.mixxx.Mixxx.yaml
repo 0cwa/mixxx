@@ -70,6 +70,9 @@ modules:
         GTEST_COLOR: "1"
         CTEST_OUTPUT_ON_FAILURE: "1"
         CTEST_PARALLEL_LEVEL: "1"
+        # Run model-enabled tests against the verified installed model,
+        # not the Git LFS pointer or the removed staging copy.
+        MIXXX_STEM_MODEL_DIR: /app/share/mixxx/models
     config-opts:
       - -DCMAKE_BUILD_TYPE=RelWithDebInfo
       - -DINSTALL_USER_UDEV_RULES=OFF

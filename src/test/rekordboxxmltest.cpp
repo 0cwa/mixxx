@@ -121,7 +121,7 @@ class RekordboxXmlImportTest : public MixxxDbTest {
         pTrack->setAudioProperties(audio::ChannelCount(2),
                 audio::SampleRate(kSampleRate),
                 audio::Bitrate(),
-                Duration::fromSeconds(10));
+                mixxx::Duration::fromSeconds(10));
         rekordbox::applyAnalysis(pTrack.get(), *importedTrack.analysis, 0);
         return pTrack;
     }

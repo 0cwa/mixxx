@@ -44,7 +44,7 @@ TrackPointer makeTrack() {
     pTrack->setAudioProperties(audio::ChannelCount(2),
             kSampleRate,
             audio::Bitrate(320),
-            Duration::fromSeconds(10));
+            mixxx::Duration::fromSeconds(10));
     return pTrack;
 }
 

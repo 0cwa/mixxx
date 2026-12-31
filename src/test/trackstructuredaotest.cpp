@@ -32,7 +32,7 @@ class TrackStructureDaoTest : public testing::Test {
         while (!reader.atEnd()) {
             if (reader.readNext() == QXmlStreamReader::StartElement &&
                     reader.name() == QStringLiteral("revision") &&
-                    reader.attributes().value("version") == QStringLiteral("41")) {
+                    reader.attributes().value("version") == QStringLiteral("42")) {
                 break;
             }
         }

@@ -437,7 +437,7 @@ TEST(StemConverterTest, MissingVerifiedBaseModelFailsBeforeProcessing) {
 
 TEST_F(StemgenMasterConversionTest, ConvertsRealAudioWithStemgenModel) {
     const QString inputPath = getTestDataDir().filePath("stemgen-smoke.wav");
-    ASSERT_TRUE(QFile::copy(getTestDir().filePath("stems/mainmix.wav"), inputPath));
+    ASSERT_TRUE(QFile::copy(getTestDir().filePath("stems/stem02/trance_mainmix.wav"), inputPath));
 
     const auto pTrack = Track::newTemporary(inputPath);
     ASSERT_TRUE(pTrack);

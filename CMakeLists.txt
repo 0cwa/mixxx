@@ -2821,6 +2821,7 @@ add_custom_command(
 )
 
 add_custom_target(mixxx_pack_license ALL DEPENDS "${MIXXX_PACK_LICENSE_FILE}")
+add_dependencies(mixxx mixxx_pack_license)
 
 set_property(
   DIRECTORY

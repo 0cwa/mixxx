@@ -91,7 +91,7 @@ TrackPointer newTrack() {
     pTrack->setAudioProperties(audio::ChannelCount(2),
             audio::SampleRate(44100),
             audio::Bitrate(),
-            Duration::fromSeconds(300));
+            mixxx::Duration::fromSeconds(300));
     return pTrack;
 }
 
