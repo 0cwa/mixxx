@@ -13,6 +13,7 @@
 #include "signalsmith-stretch.h"
 #include "test/mixxxtest.h"
 #include "util/defs.h"
+#include "util/fpclassify.h"
 #include "util/sample.h"
 
 namespace {
@@ -232,7 +233,7 @@ TEST_F(EngineBufferScaleSignalSmithTest,
             recoveredOutput.end(),
             [](CSAMPLE sample) { return sample == 0.0f; }));
 
-    double tempo = std::numeric_limits<double>::quiet_NaN();
+    double tempo = util_double_nan();
     double pitch = 1;
     recoveringScaler.setScaleParameters(1, &tempo, &pitch);
     EXPECT_DOUBLE_EQ(0, tempo);
@@ -279,7 +280,7 @@ TEST_F(EngineBufferScaleSignalSmithTest,
 
     reader.retrySteps = {{8, false}, {0, true}};
     EXPECT_DOUBLE_EQ(0, scaler.scaleBuffer(output.data(), output.size()));
-    double invalidTempo = std::numeric_limits<double>::quiet_NaN();
+    double invalidTempo = util_double_nan();
     double invalidPitch = 1;
     scaler.setScaleParameters(1, &invalidTempo, &invalidPitch);
     scaler.clear();
@@ -472,11 +473,11 @@ TEST_F(EngineBufferScaleSignalSmithSafetyTest,
         EXPECT_EQ(0, output[1]);
     };
     expectInvalidParametersSilenced(
-            1, std::numeric_limits<double>::quiet_NaN(), 1);
+            1, util_double_nan(), 1);
     expectInvalidParametersSilenced(
-            1, 1, std::numeric_limits<double>::infinity());
+            1, 1, util_double_infinity());
     expectInvalidParametersSilenced(
-            std::numeric_limits<double>::infinity(), 1, 1);
+            util_double_infinity(), 1, 1);
 
     tempo = pitch = 1;
     scaler.setScaleParameters(1, &tempo, &pitch);
