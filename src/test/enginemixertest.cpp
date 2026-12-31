@@ -110,6 +110,36 @@ TEST_F(EngineMixerShutdownTest, StopsSchedulerBeforeDestroyingChannelWorkers) {
     EXPECT_TRUE(scheduler.isNull());
 }
 
+class EngineMixerKeylockStartupTest
+        : public MixxxTest,
+          public testing::WithParamInterface<EngineBuffer::KeylockEngine> {
+};
+
+TEST_P(EngineMixerKeylockStartupTest, LoadsSavedAppEngineBeforePreferencesApply) {
+    const ConfigKey appKey(QStringLiteral("[App]"), QStringLiteral("keylock_engine"));
+    const ConfigKey legacyKey(QStringLiteral("[Master]"), QStringLiteral("keylock_engine"));
+    const auto engine = GetParam();
+    config()->setValue(appKey, engine);
+    // The old initializer accidentally converted this value to the persist flag.
+    config()->setValue(legacyKey, 0);
+    saveAndReloadConfig();
+
+    {
+        mixxx::ControlIndicatorTimer indicatorTimer;
+        const auto handles = std::make_shared<ChannelHandleFactory>();
+        EffectsManager effects(config(), handles);
+        EngineMixer mixer(config(), QStringLiteral("[Master]"), &effects, handles, false);
+        EXPECT_DOUBLE_EQ(static_cast<double>(engine), ControlObject::get(appKey));
+    }
+
+    saveAndReloadConfig();
+    EXPECT_EQ(engine, config()->getValue(appKey, EngineBuffer::defaultKeylockEngine()));
+}
+
+INSTANTIATE_TEST_SUITE_P(SavedKeylockEngines,
+        EngineMixerKeylockStartupTest,
+        testing::ValuesIn(EngineBuffer::kKeylockEngines));
+
 class EngineMixerTest
         : public BaseSignalPathTest,
           public testing::WithParamInterface<std::tuple<int, bool>> {

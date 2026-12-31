@@ -54,6 +54,14 @@ TEST(KeylockEngineAvailabilityTest, BothOptionalEnginesAvailableAndDistinct) {
 }
 #endif
 
+TEST_F(EngineBufferE2ETest, FreshKeylockEngineMatchesPreferencesDefault) {
+    const auto expected = EngineBuffer::defaultKeylockEngine();
+    EXPECT_DOUBLE_EQ(static_cast<double>(expected),
+            ControlObject::get(ConfigKey(kAppGroup, QStringLiteral("keylock_engine"))));
+    auto* buffer = m_pChannel1->getEngineBuffer();
+    EXPECT_EQ(static_cast<int>(expected), buffer->m_iKeylockEngine.loadAcquire());
+}
+
 TEST_F(EngineBufferTest, FractionalPlayposPreservesNegativePositionAndClampsTrackEnd) {
     EngineBuffer* pEngineBuffer = m_pChannel1->getEngineBuffer();
     pEngineBuffer->m_trackEndPositionOld =

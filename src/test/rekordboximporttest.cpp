@@ -35,12 +35,12 @@ QByteArray u16(quint16 value) {
 }
 
 QByteArray section(const char* tag, const QByteArray& header, const QByteArray& body) {
-    return QByteArray(tag) + u32(12 + header.size()) +
-            u32(12 + header.size() + body.size()) + header + body;
+    return QByteArray(tag) + u32(static_cast<quint32>(12 + header.size())) +
+            u32(static_cast<quint32>(12 + header.size() + body.size())) + header + body;
 }
 
 QByteArray anlzFile(const QByteArray& sections) {
-    return QByteArray("PMAI") + u32(28) + u32(28 + sections.size()) +
+    return QByteArray("PMAI") + u32(28) + u32(static_cast<quint32>(28 + sections.size())) +
             QByteArray(16, 0) + sections;
 }
 
@@ -50,7 +50,8 @@ QByteArray beatGrid(qint16 offset, const std::vector<quint32>& beats) {
         body += u16(1) + u16(12000) + u32(beat);
     }
     return section("PQTZ",
-            u32(0) + u16(8) + u16(static_cast<quint16>(offset)) + u32(beats.size()),
+            u32(0) + u16(8) + u16(static_cast<quint16>(offset)) +
+                    u32(static_cast<quint32>(beats.size())),
             body);
 }
 
@@ -63,7 +64,7 @@ QByteArray basicCue(quint32 slot, quint32 start, quint32 end = 0, quint32 status
 
 QByteArray basicCues(int type, const QList<QByteArray>& cues) {
     return section("PCOB",
-            u32(type) + u16(0) + u16(cues.size()) + u32(0),
+            u32(type) + u16(0) + u16(static_cast<quint16>(cues.size())) + u32(0),
             cues.join());
 }
 
@@ -73,14 +74,16 @@ QByteArray extendedCue(quint32 slot,
         quint8 colorId,
         const QByteArray& tail,
         quint32 end = 0) {
-    return QByteArray("PCP2") + u32(16) + u32(40 + tail.size()) + u32(slot) +
+    return QByteArray("PCP2") + u32(16) + u32(static_cast<quint32>(40 + tail.size())) + u32(slot) +
             QByteArray(1, end ? 2 : 1) + QByteArray(3, 0) + u32(start) + u32(end) +
             QByteArray(1, static_cast<char>(colorId)) + QByteArray(7, 0) +
             u16(0) + u16(0) + tail;
 }
 
 QByteArray extendedCues(int type, const QList<QByteArray>& cues) {
-    return section("PCO2", u32(type) + u16(cues.size()) + u16(0), cues.join());
+    return section("PCO2",
+            u32(type) + u16(static_cast<quint16>(cues.size())) + u16(0),
+            cues.join());
 }
 
 TrackPointer newTrack() {
