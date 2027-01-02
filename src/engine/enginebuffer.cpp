@@ -167,6 +167,9 @@ class EngineBufferBungeeWorker final : public EngineWorker {
 
         if (m_pCurrentState && m_pCurrentState->sampleRate == sampleRate &&
                 m_pCurrentState->channelCount == channelCount) {
+            // Reclaim succeeded above, so no more callback wakeups are needed
+            // for this generation. A concurrent new request has its own generation.
+            m_pEngineBuffer->m_iBungeeCompletedGeneration.storeRelease(generation);
             return;
         }
 
@@ -1744,9 +1747,11 @@ void EngineBuffer::finishBungeeCallback() {
     m_pBungeeCallbackState.store(
             m_pBungeeStateForCallback, std::memory_order_seq_cst);
     m_iBungeeCallbackReaders.fetch_sub(1, std::memory_order_seq_cst);
-    if (m_pBungeeWorker) {
-        // The callback performs only the worker-ready atomic handoff here. It
-        // never waits for, locks, allocates, or destroys worker-owned state.
+    if (m_pBungeeWorker &&
+            m_iBungeeCompletedGeneration.loadAcquire() !=
+                    m_iBungeeConfigurationGeneration.loadAcquire()) {
+        // Retry the handoff while publication or reclamation is pending, but
+        // don't wake the scheduler and every idle worker on every audio buffer.
         m_pBungeeWorker->workReady();
     }
 }

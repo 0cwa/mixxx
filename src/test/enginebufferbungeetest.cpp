@@ -8,6 +8,7 @@
 
 #include <gtest/gtest.h>
 
+#include <QTest>
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -22,6 +23,7 @@
 #include "test/signalpathtest.h"
 #include "track/track.h"
 #include "util/fpclassify.h"
+#include "waveform/visualplayposition.h"
 
 namespace {
 
@@ -238,7 +240,9 @@ TEST_F(EngineBufferBungeeTest, BungeeRapidReconfigurationAndEngineChanges) {
                         pEB->m_pBungeePublishedState.load(
                                 std::memory_order_seq_cst);
                 if (pSelectedState == pPublishedState &&
-                        pEB->m_pScale == pPublishedState->pScaler) {
+                        pEB->m_pScale == pPublishedState->pScaler &&
+                        pEB->m_iBungeeCompletedGeneration.loadAcquire() ==
+                                pEB->m_iBungeeConfigurationGeneration.loadAcquire()) {
                     return true;
                 }
             } else {
@@ -266,6 +270,76 @@ TEST_F(EngineBufferBungeeTest, BungeeRapidReconfigurationAndEngineChanges) {
     const auto published44100Address =
             reinterpret_cast<std::uintptr_t>(pPublished44100);
     EXPECT_NE(published48000Address, published44100Address);
+}
+
+class EngineBufferBungeePlaybackTest : public SignalPathTest {};
+
+// Exercise the real cache, engine mixer, two decks and the same visual
+// position publication that the scrolling waveform consumes. Unlike the
+// layout tests above, the decks load actual test audio instead of fake tracks.
+TEST_F(EngineBufferBungeePlaybackTest, TwoDeckVisualPositionsAdvanceAcrossPitchChanges) {
+    auto* pFirst = m_pChannel1->getEngineBuffer();
+    auto* pSecond = m_pChannel2->getEngineBuffer();
+    const auto firstVisual = VisualPlayPosition::getVisualPlayPosition(m_sGroup1);
+    const auto secondVisual = VisualPlayPosition::getVisualPlayPosition(m_sGroup2);
+    ControlObject::set(ConfigKey(QStringLiteral("[App]"), QStringLiteral("keylock_engine")),
+            static_cast<double>(EngineBuffer::KeylockEngine::Bungee));
+    for (const auto& group : {m_sGroup1, m_sGroup2}) {
+        ControlObject::set(ConfigKey(group, QStringLiteral("keylock")), 1.0);
+        ControlObject::set(ConfigKey(group, QStringLiteral("play")), 1.0);
+    }
+
+    auto selectedBungee = [](EngineBuffer* pBuffer) {
+        // The last callback's acknowledgement retains this state until the
+        // next callback, even if the worker has published a replacement.
+        const auto* pAcknowledged = pBuffer->m_pBungeeCallbackState.load(
+                std::memory_order_seq_cst);
+        return pAcknowledged && pBuffer->m_pScale == pAcknowledged->pScaler;
+    };
+    ASSERT_TRUE(QTest::qWaitFor([&] {
+        ProcessBuffer();
+        return selectedBungee(pFirst) && selectedBungee(pSecond) &&
+                pFirst->getPlayPos().value() > 0 && pSecond->getPlayPos().value() > 0;
+    },
+            5000));
+
+    const double firstStart = firstVisual->getEnginePlayPos();
+    const double secondStart = secondVisual->getEnginePlayPos();
+    const double remainingFrames = std::min(
+            pFirst->getTrackEndPosition().value() - pFirst->getPlayPos().value(),
+            pSecond->getTrackEndPosition().value() - pSecond->getPlayPos().value());
+    const int callbacks = std::min(128,
+            static_cast<int>(remainingFrames / kProcessBufferSize));
+    ASSERT_GE(callbacks, 32);
+    double previousFirst = firstStart;
+    double previousSecond = secondStart;
+    int firstStalled = 0;
+    int secondStalled = 0;
+    for (int callback = 0; callback < callbacks; ++callback) {
+        if (callback % 8 == 0) {
+            const double pitch = (callback / 8) % 2 == 0 ? 0.5 : -0.5;
+            ControlObject::set(ConfigKey(m_sGroup1, QStringLiteral("pitch_adjust")), pitch);
+            ControlObject::set(ConfigKey(m_sGroup2, QStringLiteral("pitch_adjust")), -pitch);
+        }
+        // Pace callbacks so the real asynchronous cache reader can refill them.
+        QTest::qWait(10);
+        ASSERT_TRUE(selectedBungee(pFirst) && selectedBungee(pSecond));
+        ProcessBuffer();
+        const double firstPos = firstVisual->getEnginePlayPos();
+        const double secondPos = secondVisual->getEnginePlayPos();
+        ASSERT_TRUE(util_isfinite(firstPos) && util_isfinite(secondPos));
+        ASSERT_GE(firstPos, previousFirst);
+        ASSERT_GE(secondPos, previousSecond);
+        firstStalled = firstPos > previousFirst ? 0 : firstStalled + 1;
+        secondStalled = secondPos > previousSecond ? 0 : secondStalled + 1;
+        ASSERT_LT(firstStalled, 16);
+        ASSERT_LT(secondStalled, 16);
+        previousFirst = firstPos;
+        previousSecond = secondPos;
+        ASSERT_FALSE(spanHasInvalidSamples(m_pEngineMixer->getMainBuffer()));
+    }
+    EXPECT_GT(previousFirst, firstStart);
+    EXPECT_GT(previousSecond, secondStart);
 }
 
 #endif // __BUNGEE__

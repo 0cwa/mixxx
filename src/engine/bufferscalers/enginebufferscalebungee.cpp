@@ -23,6 +23,7 @@ EngineBufferScaleBungee::EngineBufferScaleBungee(ReadAheadManager* pReadAheadMan
           m_prerolling(true),
           m_grainPending(false),
           m_readUnavailable(false),
+          m_readRetryPending(false),
           m_readAttempts(0),
           m_zeroReadAttempts(0),
           m_remainingOutputFrames(0),
@@ -34,7 +35,10 @@ EngineBufferScaleBungee::EngineBufferScaleBungee(ReadAheadManager* pReadAheadMan
     m_request.speed = 1.0;
     m_request.pitch = 1.0;
     m_request.reset = false;
-    m_request.resampleMode = resampleMode_autoOut;
+    // Keep the output hop independent of pitch. Output-side resampling makes
+    // chunk lengths and source-frame advance oscillate while the pitch changes.
+    // Input-side resampling preserves Bungee's exact output position mapping.
+    m_request.resampleMode = resampleMode_autoIn;
 
     m_outputChunk.data = nullptr;
     m_outputChunk.frameCount = 0;
@@ -205,12 +209,19 @@ SINT EngineBufferScaleBungee::consumeReadAheadGap(
                 kMaxGrainFrames);
         const SINT samplesRequested = getOutputSignal().frames2samples(framesRequested);
         ++m_readAttempts;
-        const SINT availableSamples = m_pReadAheadManager->getNextSamples(
+        const auto result = m_pReadAheadManager->getNextSamplesWithRetry(
                 signedEffectiveRate,
                 m_interleavedReadBuffer.data(),
                 samplesRequested,
                 getOutputSignal().getChannelCount());
-        const SINT availableFrames = getOutputSignal().samples2frames(availableSamples);
+        m_readRetryPending = result.retryPending;
+        if (result.retryPending) {
+            // The reader has hinted the missing range. Retry on the next
+            // callback, not repeatedly while the cache is still unavailable.
+            m_readUnavailable = true;
+            break;
+        }
+        const SINT availableFrames = getOutputSignal().samples2frames(result.samplesRead);
         if (availableFrames <= 0) {
             if (++m_zeroReadAttempts >= kZeroReadAttemptBudget) {
                 m_readUnavailable = true;
@@ -273,6 +284,7 @@ SINT EngineBufferScaleBungee::appendInputFrames(
         double signedEffectiveRate,
         SINT framesToRead) {
     if (framesToRead <= 0 || !m_pReadAheadManager) {
+        m_readUnavailable = true;
         return 0;
     }
 
@@ -281,6 +293,8 @@ SINT EngineBufferScaleBungee::appendInputFrames(
     const SINT framesRequested = std::min(framesToRead,
             std::min(availableCapacity, kMaxGrainFrames));
     if (framesRequested <= 0) {
+        // Never spin in ensureInputForCurrentChunk on a full input window.
+        m_readUnavailable = true;
         return 0;
     }
 
@@ -291,12 +305,17 @@ SINT EngineBufferScaleBungee::appendInputFrames(
 
     const SINT samplesRequested = getOutputSignal().frames2samples(framesRequested);
     ++m_readAttempts;
-    const SINT availableSamples = m_pReadAheadManager->getNextSamples(
+    const auto result = m_pReadAheadManager->getNextSamplesWithRetry(
             signedEffectiveRate,
             m_interleavedReadBuffer.data(),
             samplesRequested,
             getOutputSignal().getChannelCount());
-    const SINT availableFrames = getOutputSignal().samples2frames(availableSamples);
+    m_readRetryPending = result.retryPending;
+    if (result.retryPending) {
+        m_readUnavailable = true;
+        return 0;
+    }
+    const SINT availableFrames = getOutputSignal().samples2frames(result.samplesRead);
     if (availableFrames <= 0) {
         if (++m_zeroReadAttempts >= kZeroReadAttemptBudget) {
             m_readUnavailable = true;
@@ -318,12 +337,9 @@ SINT EngineBufferScaleBungee::ensureInputForCurrentChunk(double signedEffectiveR
         discardBufferedInputBefore(m_currentInputChunk.begin, signedEffectiveRate);
     }
 
-    while (m_bufferedInputEndFrame < m_currentInputChunk.end) {
+    while (!m_readUnavailable && m_bufferedInputEndFrame < m_currentInputChunk.end) {
         const SINT missingFrames = m_currentInputChunk.end - m_bufferedInputEndFrame;
         appendInputFrames(signedEffectiveRate, missingFrames);
-        if (m_readUnavailable) {
-            break;
-        }
     }
 
     const SINT availableBegin = std::max(m_bufferedInputBeginFrame,
@@ -609,7 +625,7 @@ double EngineBufferScaleBungee::scaleBuffer(CSAMPLE* pOutputBuffer,
                 flushRequest.speed = m_request.speed;
                 flushRequest.pitch = m_request.pitch;
                 flushRequest.reset = true;
-                flushRequest.resampleMode = resampleMode_autoOut;
+                flushRequest.resampleMode = resampleMode_autoIn;
 
                 const auto flushInputChunk =
                         m_pStretcher->specifyGrain(flushRequest);
@@ -663,6 +679,12 @@ bool EngineBufferScaleBungee::synthesiseMutedGrain(
 }
 
 void EngineBufferScaleBungee::clear() {
+    if (m_readRetryPending) {
+        // Only cancel retries owned by this scaler. Worker-side construction
+        // and signal preparation must not touch the live read-ahead manager.
+        m_pReadAheadManager->cancelPendingRetry();
+        m_readRetryPending = false;
+    }
     if (m_pStretcher) {
         if (m_grainPending) {
             Bungee::OutputChunk discardedOutput{};
@@ -673,7 +695,7 @@ void EngineBufferScaleBungee::clear() {
         flush.position = std::numeric_limits<double>::quiet_NaN();
         flush.speed = 1.0;
         flush.pitch = 1.0;
-        flush.resampleMode = resampleMode_autoOut;
+        flush.resampleMode = resampleMode_autoIn;
         for (int i = 0; i < 4; ++i) {
             const auto flushChunk = m_pStretcher->specifyGrain(flush);
             Bungee::OutputChunk discardedOutput{};
@@ -706,7 +728,7 @@ void EngineBufferScaleBungee::clear() {
             ? std::clamp(pitchScale, kMinPitchRatio, kMaxPitchRatio)
             : 1.0;
     m_request.reset = true;
-    m_request.resampleMode = resampleMode_autoOut;
+    m_request.resampleMode = resampleMode_autoIn;
 
     m_outputChunk.data = nullptr;
     m_outputChunk.frameCount = 0;

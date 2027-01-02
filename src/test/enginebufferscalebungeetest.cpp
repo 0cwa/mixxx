@@ -28,6 +28,7 @@ class ToneReadAhead final : public ReadAheadManager {
             SINT samples,
             mixxx::audio::ChannelCount channels) override {
         EXPECT_EQ(samples % channels, 0);
+        ++m_readCalls;
         if (m_zeroReadsRemaining > 0) {
             --m_zeroReadsRemaining;
             return 0;
@@ -47,6 +48,42 @@ class ToneReadAhead final : public ReadAheadManager {
         return samples;
     }
 
+    NextSamplesResult getNextSamplesWithRetry(double rate,
+            CSAMPLE* pOutput,
+            SINT samples,
+            mixxx::audio::ChannelCount channels) override {
+        if (m_cacheUnavailable) {
+            ++m_retryCalls;
+            m_retryRequestSizes.push_back(samples);
+            return {0, true};
+        }
+        return {getNextSamples(rate, pOutput, samples, channels), false};
+    }
+
+    void cancelPendingRetry() override {
+        ++m_retryCancellations;
+    }
+
+    void setCacheUnavailable(bool unavailable) {
+        m_cacheUnavailable = unavailable;
+    }
+
+    int readCalls() const {
+        return m_readCalls;
+    }
+
+    int retryCalls() const {
+        return m_retryCalls;
+    }
+
+    int retryCancellations() const {
+        return m_retryCancellations;
+    }
+
+    const std::vector<SINT>& retryRequestSizes() const {
+        return m_retryRequestSizes;
+    }
+
     SINT cursorFrame() const {
         return m_cursorFrame;
     }
@@ -62,6 +99,11 @@ class ToneReadAhead final : public ReadAheadManager {
   private:
     SINT m_cursorFrame;
     int m_zeroReadsRemaining{0};
+    int m_readCalls{0};
+    int m_retryCalls{0};
+    int m_retryCancellations{0};
+    bool m_cacheUnavailable{false};
+    std::vector<SINT> m_retryRequestSizes;
 };
 
 class SilenceAdvancingReadAhead final : public ReadAheadManager {
@@ -252,6 +294,7 @@ TEST(EngineBufferScaleBungeeTest, CacheMissAdvancesAndTransientZeroReadRecovers)
     transientReadAhead.injectZeroReads(64);
     const double missedSource = retryScaler.scaleBuffer(output.data(), output.size());
     EXPECT_EQ(missedSource, 0.0);
+    EXPECT_EQ(transientReadAhead.readCalls(), 64);
     EXPECT_TRUE(std::all_of(output.begin(), output.end(), [](CSAMPLE sample) {
         return sample == 0.0f;
     }));
@@ -261,6 +304,88 @@ TEST(EngineBufferScaleBungeeTest, CacheMissAdvancesAndTransientZeroReadRecovers)
     EXPECT_TRUE(std::all_of(output.begin(), output.end(), [](CSAMPLE sample) {
         return util_isfinite(static_cast<double>(sample));
     }));
+}
+
+// Position drives the waveform and beat clock. Pitch modulation must not
+// change either playback tempo or the callback-to-callback position step.
+TEST(EngineBufferScaleBungeeTest, ChangingPitchKeepsSourcePositionAdvancingAtTempo) {
+    constexpr SINT kCallbackFrames = 256;
+    constexpr int kCallbacks = 2000;
+    constexpr double kTempo = 0.85;
+    for (double baseRate : {1.0, 44100.0 / 48000.0}) {
+        ToneReadAhead readAhead;
+        EngineBufferScaleBungee scaler(&readAhead);
+        scaler.setSignal(mixxx::audio::SampleRate(baseRate == 1.0 ? 44100 : 48000),
+                mixxx::audio::ChannelCount::stereo());
+        std::array<CSAMPLE, kCallbackFrames * 2> output{};
+        double totalSourceFrames = 0;
+        for (int callback = 0; callback < kCallbacks; ++callback) {
+            // Alternate sudden octave changes and smooth pitch adjustments.
+            double pitch = (callback / 50) % 2 == 0 ? 0.5 : 2.0;
+            if (callback >= kCallbacks / 2) {
+                pitch = std::exp2(0.9 * std::sin(callback * 0.07));
+            }
+            double tempo = kTempo;
+            scaler.setScaleParameters(baseRate, &tempo, &pitch);
+            const double advance = scaler.scaleBuffer(output.data(), output.size());
+            ASSERT_TRUE(util_isfinite(advance));
+            ASSERT_NEAR(advance, kCallbackFrames * baseRate * kTempo, 0.001)
+                    << "callback " << callback;
+            totalSourceFrames += advance;
+            ASSERT_TRUE(std::all_of(output.begin(), output.end(), [](CSAMPLE sample) {
+                return util_isfinite(static_cast<double>(sample));
+            }));
+        }
+        EXPECT_NEAR(totalSourceFrames,
+                kCallbacks * kCallbackFrames * baseRate * kTempo,
+                0.01);
+    }
+}
+
+TEST(EngineBufferScaleBungeeTest, PendingCacheReadRetriesOncePerCallbackAndResumes) {
+    ToneReadAhead readAhead;
+    EngineBufferScaleBungee scaler(&readAhead);
+    scaler.setSignal(mixxx::audio::SampleRate(kSampleRate),
+            mixxx::audio::ChannelCount::stereo());
+    double tempo = 0.85;
+    double pitch = 1.0;
+    scaler.setScaleParameters(1.0, &tempo, &pitch);
+    std::array<CSAMPLE, 1024> output{};
+    readAhead.setCacheUnavailable(true);
+    for (int callback = 0; callback < 4; ++callback) {
+        std::fill(output.begin(), output.end(), 1.0f);
+        EXPECT_EQ(scaler.scaleBuffer(output.data(), output.size()), 0.0);
+        EXPECT_EQ(readAhead.retryCalls(), callback + 1);
+        EXPECT_EQ(readAhead.readCalls(), 0);
+        EXPECT_EQ(readAhead.cursorFrame(), 0);
+        EXPECT_TRUE(std::all_of(output.begin(), output.end(), [](CSAMPLE sample) {
+            return sample == 0.0f;
+        }));
+    }
+    ASSERT_EQ(readAhead.retryRequestSizes().size(), 4);
+    EXPECT_TRUE(std::all_of(readAhead.retryRequestSizes().begin(),
+            readAhead.retryRequestSizes().end(),
+            [&](SINT samples) { return samples == readAhead.retryRequestSizes().front(); }));
+
+    readAhead.setCacheUnavailable(false);
+    EXPECT_NEAR(scaler.scaleBuffer(output.data(), output.size()), 512 * 0.85, 0.001);
+    EXPECT_GT(readAhead.cursorFrame(), 0);
+
+    // Block a later grain, then seek. A stale input range must not survive the
+    // reset, and the next callback must make meaningful forward progress.
+    readAhead.setCacheUnavailable(true);
+    const int retriesBefore = readAhead.retryCalls();
+    for (int callback = 0; callback < 16 && readAhead.retryCalls() == retriesBefore;
+            ++callback) {
+        scaler.scaleBuffer(output.data(), output.size());
+    }
+    ASSERT_GT(readAhead.retryCalls(), retriesBefore);
+    scaler.clear();
+    EXPECT_EQ(readAhead.retryCancellations(), 1);
+    readAhead.seekFrame(kSampleRate * 2);
+    readAhead.setCacheUnavailable(false);
+    EXPECT_NEAR(scaler.scaleBuffer(output.data(), output.size()), 512 * 0.85, 0.001);
+    EXPECT_GT(readAhead.cursorFrame(), kSampleRate * 2);
 }
 
 #endif // __BUNGEE__

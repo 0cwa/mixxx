@@ -146,6 +146,7 @@ class EngineBufferScaleBungee final : public EngineBufferScale {
     // zero-length read defers analysis to a subsequent callback.
     bool m_grainPending;
     bool m_readUnavailable;
+    bool m_readRetryPending;
 
     // Per-callback read budgets to keep the audio callback bounded.
     int m_readAttempts;

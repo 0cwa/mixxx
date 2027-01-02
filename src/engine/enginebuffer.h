@@ -536,6 +536,7 @@ class EngineBuffer : public EngineObject {
 #ifdef __BUNGEE__
     FRIEND_TEST(EngineBufferBungeeTest, BungeeRapidReconfigurationAndEngineChanges);
     FRIEND_TEST(EngineBufferBungeeLayoutTest, StaleScalerLayoutIsClearedBothDirections);
+    FRIEND_TEST(EngineBufferBungeePlaybackTest, TwoDeckVisualPositionsAdvanceAcrossPitchChanges);
 #endif
     EngineBufferScale* m_pScaleVinyl;
     // Used for test scaler injection and diagnostic/test mirroring. Production
@@ -572,6 +573,9 @@ class EngineBuffer : public EngineObject {
     // replacement became stale while it was being prepared.
     std::atomic<uint64_t> m_iBungeeConfiguration{0};
     QAtomicInt m_iBungeeConfigurationGeneration;
+    // A generation is complete only after its layout is published and the
+    // retired scaler is reclaimed. Callback wakes are needed only until then.
+    QAtomicInt m_iBungeeCompletedGeneration{0};
 #endif
 #ifdef __SIGNALSMITH__
     EngineBufferScaleSignalSmith* m_pScaleSignalSmith;
