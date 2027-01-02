@@ -1,8 +1,8 @@
 #pragma once
 
 #include <QMutex>
+#include <QSemaphore>
 #include <QThread>
-#include <QWaitCondition>
 #include <atomic>
 #include <vector>
 
@@ -25,12 +25,17 @@ class EngineWorkerScheduler : public QThread {
 
   private:
     // Indicates whether workerReady has been called since the last time
-    // runWorkers was run. This should only be touched from the engine callback.
+    // the audio callback called runWorkers.
     std::atomic<bool> m_bWakeScheduler;
 
-    QWaitCondition m_waitCondition;
+    // Keep at most one outstanding scan request. Unlike a condition
+    // notification, the semaphore retains a wake sent before the scheduler
+    // begins waiting.
+    void requestScan();
+    std::atomic<bool> m_scanPending;
+    QSemaphore m_scanSemaphore;
 
-    // mutex protects m_workers and m_bQuit
+    // mutex protects m_workers
     QMutex m_mutex;
     // containing pointers are non-owning
     std::vector<EngineWorker*> m_workers;

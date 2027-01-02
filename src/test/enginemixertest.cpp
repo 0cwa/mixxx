@@ -48,6 +48,48 @@ class EngineChannelMock : public EngineChannel {
     MOCK_METHOD(void, postProcess, (const std::size_t bufferSize), (override));
 };
 
+class SchedulerWakeProbe final : public EngineWorker {
+  public:
+    bool waitForWake(int timeoutMs) {
+        return m_semaRun.tryAcquire(1, timeoutMs);
+    }
+};
+
+TEST(EngineWorkerSchedulerTest, ConsecutiveSingleRequestsDoNotGetLost) {
+    // The second request may arrive after the previous scan but before
+    // the scheduler waits again. Do not send rescue notifications.
+    SchedulerWakeProbe worker;
+    EngineWorkerScheduler scheduler;
+    worker.setScheduler(&scheduler);
+    scheduler.start();
+    for (int i = 0; i < 1024; ++i) {
+        worker.workReady();
+        scheduler.runWorkers();
+        ASSERT_TRUE(worker.waitForWake(2000)) << "Lost wake " << i;
+    }
+    EXPECT_FALSE(worker.waitForWake(0));
+    scheduler.stopAndWait();
+}
+
+TEST(EngineWorkerSchedulerTest, CoalescesRequestsBeforeStarting) {
+    SchedulerWakeProbe worker;
+    SchedulerWakeProbe otherWorker;
+    EngineWorkerScheduler scheduler;
+    worker.setScheduler(&scheduler);
+    otherWorker.setScheduler(&scheduler);
+    for (int i = 0; i < 1024; ++i) {
+        worker.workReady();
+        otherWorker.workReady();
+        scheduler.runWorkers();
+    }
+    scheduler.start();
+    ASSERT_TRUE(worker.waitForWake(2000));
+    ASSERT_TRUE(otherWorker.waitForWake(2000));
+    scheduler.stopAndWait();
+    EXPECT_FALSE(worker.waitForWake(0));
+    EXPECT_FALSE(otherWorker.waitForWake(0));
+}
+
 struct WorkerShutdownState {
     bool schedulerAlive = false;
     bool schedulerRunning = false;
