@@ -4,6 +4,7 @@
 #include <memory>
 
 #include "audio/types.h"
+#include "proto/beats.pb.h"
 #include "track/beats.h"
 #include "track/track.h"
 
@@ -22,6 +23,74 @@ TrackPointer newTrack(mixxx::audio::SampleRate sampleRate) {
             mixxx::audio::Bitrate(),
             mixxx::Duration::fromSeconds(180));
     return pTrack;
+}
+
+TEST(BeatGridTest, LegacyDownbeatOffsetSurvivesRoundTripAndEdits) {
+    for (const int offset : {0, 7, 15}) {
+        track::io::BeatGrid oldGrid;
+        oldGrid.mutable_first_beat()->set_frame_position(0);
+        oldGrid.mutable_bpm()->set_bpm(120.0);
+        oldGrid.set_downbeats_offset(offset);
+        const auto wire = oldGrid.SerializeAsString();
+        auto pBeats = Beats::fromByteArray(kSampleRate,
+                BEAT_GRID_2_VERSION,
+                QString(),
+                QByteArray(wire.data(), static_cast<int>(wire.size())));
+        ASSERT_TRUE(pBeats);
+        const auto translated = pBeats->tryTranslate(100);
+        const auto shifted = pBeats->tryTranslateBeats(0.5);
+        const auto scaled = pBeats->tryScale(Beats::BpmScale::Double);
+        const auto tempo = pBeats->trySetBpm(Bpm(125));
+        ASSERT_TRUE(translated);
+        ASSERT_TRUE(shifted);
+        ASSERT_TRUE(scaled);
+        ASSERT_TRUE(tempo);
+        for (const auto& candidate : {pBeats, *translated, *shifted, *scaled, *tempo}) {
+            track::io::BeatGrid restored;
+            const auto payload = candidate->toByteArray();
+            ASSERT_TRUE(restored.ParseFromArray(payload.constData(), payload.size()));
+            ASSERT_TRUE(restored.has_downbeats_offset());
+            EXPECT_EQ(offset, restored.downbeats_offset());
+        }
+    }
+}
+
+TEST(BeatGridTest, OrdinaryGridDoesNotAcquireLegacyField) {
+    const auto pBeats = Beats::fromConstTempo(
+            kSampleRate, audio::kStartFramePos, Bpm(120));
+    ASSERT_TRUE(pBeats);
+    track::io::BeatGrid restored;
+    const auto payload = pBeats->toByteArray();
+    ASSERT_TRUE(restored.ParseFromArray(payload.constData(), payload.size()));
+    EXPECT_FALSE(restored.has_downbeats_offset());
+    track::io::BeatGrid ordinary;
+    ordinary.mutable_first_beat()->set_frame_position(0);
+    ordinary.mutable_bpm()->set_bpm(120.0);
+    EXPECT_EQ(ordinary.SerializeAsString(), payload.toStdString());
+}
+
+TEST(BeatGridTest, LegacyBeatMapOffsetSurvivesRoundTripAndTranslation) {
+    track::io::BeatMap oldMap;
+    for (const int frame : {0, 22050, 44100, 66150, 90000}) {
+        oldMap.add_beat()->set_frame_position(frame);
+    }
+    oldMap.set_downbeats_offset(11);
+    const auto wire = oldMap.SerializeAsString();
+    const auto pBeats = Beats::fromByteArray(kSampleRate,
+            BEAT_MAP_VERSION,
+            QString(),
+            QByteArray(wire.data(), static_cast<int>(wire.size())));
+    ASSERT_TRUE(pBeats);
+    ASSERT_FALSE(pBeats->hasConstantTempo());
+    const auto translated = pBeats->tryTranslate(100);
+    ASSERT_TRUE(translated);
+    for (const auto& candidate : {pBeats, *translated}) {
+        track::io::BeatMap restored;
+        const auto payload = candidate->toByteArray();
+        ASSERT_TRUE(restored.ParseFromArray(payload.constData(), payload.size()));
+        ASSERT_TRUE(restored.has_downbeats_offset());
+        EXPECT_EQ(11, restored.downbeats_offset());
+    }
 }
 
 TEST(BeatGridTest, TranslateBeats) {

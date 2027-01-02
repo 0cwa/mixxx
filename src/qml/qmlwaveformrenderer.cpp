@@ -477,6 +477,12 @@ QmlWaveformRendererFactory::Renderer QmlWaveformRendererMark::create(
                     error.value(), endIcon, pixmap, endPixmap, icon));
         }
     }
+    if (m_memoryCueMark) {
+        pRenderer->setMemoryCueMark(waveformWidget->getGroup(),
+                m_memoryCueMark->visibilityControl(),
+                m_memoryCueMark->align());
+    }
+    pRenderer->connectMarkVisibility();
     return QmlWaveformRendererFactory::Renderer{pRenderer.get(), std::move(pRenderer)};
 }
 } // namespace qml

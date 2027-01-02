@@ -125,6 +125,8 @@ Description:
             </Connection>
           </WidgetGroup>
 
+          <Template src="skins:Tango/decks/memory_cues_deck.xml"/>
+
       <!-- Qt is fun to design with...not.
           This spacer is necessary to fill (expanding) container
           when 4 hotcues are enabled. -->

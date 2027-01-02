@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QHash>
 #include <QMutex>
 #include <QWaitCondition>
 #include <map>
@@ -98,7 +99,9 @@ public:
 
     void relocateCachedTracks(
             GlobalTrackCacheRelocator* /*nullable*/ pRelocator) const;
+    bool relocateCachedTrack(const TrackPointer& track, const QString& location) const;
 
+    void initTrackId(const TrackPointer& track, TrackId id);
     void purgeTrackId(const TrackId& trackId);
 
     // Enforces the eviction of all cached tracks including invocation
@@ -113,6 +116,7 @@ public:
     TrackPointer lookupTrackByRef(
             const TrackRef& trackRef) const;
     QSet<TrackId> getCachedTrackIds() const;
+    QHash<QString, TrackPointer> tracksByCanonicalLocation() const;
 
   private:
     void lockCache();
@@ -158,6 +162,8 @@ private:
             GlobalTrackCacheLookupResult lookupResult,
             TrackPointer&& strongPtr,
             TrackRef&& trackRef);
+
+    void finishLookup();
 
     GlobalTrackCacheLookupResult m_lookupResult;
 
@@ -229,6 +235,7 @@ class GlobalTrackCache : public QObject {
 
     void relocateTracks(
             GlobalTrackCacheRelocator* /*nullable*/ pRelocator);
+    bool relocateTrack(const TrackPointer& track, const QString& location);
 
     TrackPointer lookupById(
             const TrackId& trackId);
@@ -258,8 +265,6 @@ class GlobalTrackCache : public QObject {
             const TrackPointer& strongPtr,
             const TrackRef& trackRef,
             TrackId trackId);
-
-    void discardIncompleteTrack();
 
     void purgeTrackId(TrackId trackId);
 

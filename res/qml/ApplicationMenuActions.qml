@@ -118,8 +118,7 @@ Item {
     Action {
         id: libraryExportAction
 
-        enabled: Mixxx.Library.enginePrimeExportAvailable
-        text: qsTranslate("WMainMenuBar", "E&xport Library to Engine DJ")
+        text: qsTranslate("WMainMenuBar", "E&xport Library...")
 
         onTriggered: Mixxx.Library.exportLibrary()
     }

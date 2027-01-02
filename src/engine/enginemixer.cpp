@@ -131,9 +131,8 @@ EngineMixer::EngineMixer(UserSettingsPointer pConfig,
                   ConfigKey(kAppGroup, QStringLiteral("keylock_engine")),
                   false,
                   false,
-                  static_cast<double>(pConfig->getValue(
-                          ConfigKey(group, "keylock_engine"),
-                          EngineBuffer::defaultKeylockEngine())))),
+                  true,
+                  static_cast<double>(EngineBuffer::defaultKeylockEngine()))),
           m_mainGainOld(0.0),
           m_boothGainOld(0.0),
           m_headphoneMainGainOld(0.0),
@@ -217,7 +216,9 @@ EngineMixer::EngineMixer(UserSettingsPointer pConfig,
     // Note: the EQ Rack is set in EffectsManager::setupDefaults();
 }
 
-EngineMixer::~EngineMixer() = default;
+EngineMixer::~EngineMixer() {
+    m_pWorkerScheduler->stopAndWait();
+}
 
 std::span<const CSAMPLE> EngineMixer::getMainBuffer() const {
     return m_main.span();

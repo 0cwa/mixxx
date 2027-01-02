@@ -110,6 +110,15 @@ WCueMenuPopup::WCueMenuPopup(UserSettingsPointer pConfig, QWidget* parent)
     m_pDeleteCue->setObjectName("CueDeleteButton");
     connect(m_pDeleteCue.get(), &QPushButton::clicked, this, &WCueMenuPopup::slotDeleteCue);
 
+    m_pActiveLoop = std::make_unique<QCheckBox>(tr("Start loop automatically"), this);
+    m_pActiveLoop->setToolTip(tr("Start looping when playback reaches this loop"));
+    m_pActiveLoop->setObjectName("CueActiveLoopCheckBox");
+    connect(m_pActiveLoop.get(), &QCheckBox::clicked, this, &WCueMenuPopup::slotActiveLoop);
+
+    m_pCopyCue = std::make_unique<QPushButton>(this);
+    m_pCopyCue->setObjectName("CueCopyButton");
+    connect(m_pCopyCue.get(), &QPushButton::clicked, this, &WCueMenuPopup::slotCopyCue);
+
     m_pStandardCue = std::make_unique<CueMenuPushButton>(this);
     m_pStandardCue->setToolTip(
             tr("Turn this cue into a regular hotcue"));
@@ -159,6 +168,8 @@ WCueMenuPopup::WCueMenuPopup(UserSettingsPointer pConfig, QWidget* parent)
     pLeftLayout->addLayout(pLabelLayout);
     pLeftLayout->addWidget(m_pEditLabel.get());
     pLeftLayout->addWidget(m_pColorPicker.get());
+    pLeftLayout->addWidget(m_pActiveLoop.get());
+    pLeftLayout->addWidget(m_pCopyCue.get());
 
     QVBoxLayout* pRightLayout = new QVBoxLayout();
     pRightLayout->addWidget(m_pDeleteCue.get());
@@ -214,7 +225,24 @@ void WCueMenuPopup::slotUpdate() {
             // Programmers count from 0, but DJs count from 1
             hotcueNumberText = QString(tr("Hotcue #%1")).arg(QString::number(hotcueNumber + 1));
         }
+        const bool isMemoryCue = m_pCue->getType() == mixxx::CueType::Memory;
+        if (isMemoryCue) {
+            hotcueNumberText = m_pCue->getEndPosition().isValid()
+                    ? tr("Memory loop")
+                    : tr("Memory cue");
+        }
         m_pCueNumber->setText(hotcueNumberText);
+        // The other types require a hotcue number
+        m_pStandardCue->setHidden(isMemoryCue);
+        m_pSavedLoopCue->setHidden(isMemoryCue);
+        m_pSavedJumpCue->setHidden(isMemoryCue);
+        m_pActiveLoop->setHidden(!m_pCue->getEndPosition().isValid() ||
+                (!isMemoryCue && m_pCue->getType() != mixxx::CueType::Loop));
+        m_pActiveLoop->setChecked(m_pCue->isActiveLoop());
+        m_pCopyCue->setText(isMemoryCue ? tr("Copy to free hotcue") : tr("Copy to memory cue"));
+        m_pCopyCue->setHidden(m_pCue->getType() == mixxx::CueType::Jump);
+        // The size is used to calculate the position of the popup
+        adjustSize();
 
         QString positionText = "";
         Cue::StartAndEndPositions pos = m_pCue->getStartAndEndPosition();
@@ -232,7 +260,7 @@ void WCueMenuPopup::slotUpdate() {
             positionText =
                     QString("%1 %2 %3")
                             .arg(startPositionText,
-                                    m_pCue->getType() == mixxx::CueType::Loop
+                                    m_pCue->getType() == mixxx::CueType::Loop || isMemoryCue
                                             ? "-"
                                             : (startPositionSeconds < endPositionSeconds
                                                               ? "⟵"
@@ -332,6 +360,25 @@ void WCueMenuPopup::slotDeleteCue() {
         return;
     }
     m_pTrack->removeCue(m_pCue);
+    hide();
+}
+
+void WCueMenuPopup::slotActiveLoop(bool checked) {
+    VERIFY_OR_DEBUG_ASSERT(m_pCue) {
+        return;
+    }
+    m_pCue->setActiveLoop(checked);
+}
+
+void WCueMenuPopup::slotCopyCue() {
+    VERIFY_OR_DEBUG_ASSERT(m_pCue && m_pTrack) {
+        return;
+    }
+    if (m_pCue->getType() == mixxx::CueType::Memory) {
+        m_pTrack->copyMemoryCueToHotcue(m_pCue);
+    } else {
+        m_pTrack->copyHotcueToMemoryCue(m_pCue);
+    }
     hide();
 }
 

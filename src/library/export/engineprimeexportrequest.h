@@ -1,15 +1,14 @@
 #pragma once
 
 #include <QDir>
-#include <QSet>
 #include <djinterop/djinterop.hpp>
 
-#include "library/trackset/crate/crateid.h"
+#include "library/export/libraryexportrequest.h"
 
 namespace mixxx {
 
 /// A request to export the Mixxx library to an external Engine Prime database.
-struct EnginePrimeExportRequest {
+struct EnginePrimeExportRequest : public LibraryExportRequest {
     /// Directory path, ending in "Engine Library", where database files will
     /// be written.
     QDir engineLibraryDbDir;
@@ -19,18 +18,6 @@ struct EnginePrimeExportRequest {
 
     /// Version of Engine Prime database schema to use when exporting.
     djinterop::engine::engine_schema exportSchemaVersion;
-
-    /// Set of crates to export.
-    ///
-    /// An empty set of crates AND playlists to export implies that the whole
-    /// music library is to be exported.
-    QSet<CrateId> crateIdsToExport;
-
-    /// Set of playlists to export,
-    ///
-    /// An empty set of crates AND playlists to export implies that the whole
-    /// music library is to be exported.
-    QSet<int> playlistIdsToExport;
 };
 
 } // namespace mixxx

@@ -14,6 +14,8 @@ Item {
     property bool showHotcues: true
     property bool showIntroOutroCues: true
     property bool showLoopControls: true
+    property bool showMemoryCues: true
+    readonly property int widthWithMemoryCues: 68 + 52 + (showHotcues ? (show8Hotcues ? 104 : 52) : 0) + (showIntroOutroCues ? 52 : 0) + (showLoopControls ? 104 : 0) + (showBeatjumpControls ? 60 : 0) + 6 * 2
 
     clip: true
     height: LateNightTheme.deckTransportHeight
@@ -216,6 +218,59 @@ Item {
                 Layout.preferredHeight: 26
                 group: root.group
                 cueType: "outro_end"
+            }
+        }
+        Item {
+            Layout.minimumWidth: 2
+            Layout.preferredWidth: 2
+            Layout.maximumWidth: 8
+            Layout.fillWidth: true
+            visible: root.showMemoryCues
+        }
+
+        // Memory cue controls. Hidden while the deck is too narrow for all
+        // groups, otherwise the other buttons would be squeezed.
+        GridLayout {
+            Layout.preferredHeight: 52
+            Layout.preferredWidth: 52
+            columnSpacing: 0
+            columns: 2
+            rowSpacing: 0
+            rows: 2
+            visible: root.showMemoryCues && root.width >= root.widthWithMemoryCues
+
+            LateNightMemoryCueButton {
+                Layout.preferredWidth: 26
+                Layout.preferredHeight: 26
+                group: root.group
+                iconSource: LateNightTheme.assetDeckMemoryCuePrevButton
+                key: "memory_cue_goto_prev"
+                rightClickKey: "memory_cue_call_prev"
+            }
+
+            LateNightMemoryCueButton {
+                Layout.preferredWidth: 26
+                Layout.preferredHeight: 26
+                group: root.group
+                iconSource: LateNightTheme.assetDeckMemoryCueNextButton
+                key: "memory_cue_goto_next"
+                rightClickKey: "memory_cue_call_next"
+            }
+
+            LateNightMemoryCueButton {
+                Layout.preferredWidth: 26
+                Layout.preferredHeight: 26
+                group: root.group
+                iconSource: LateNightTheme.assetDeckMemoryCueSetButton
+                key: "memory_cue_set"
+            }
+
+            LateNightMemoryCueButton {
+                Layout.preferredWidth: 26
+                Layout.preferredHeight: 26
+                group: root.group
+                iconSource: LateNightTheme.assetDeckMemoryCueDeleteButton
+                key: "memory_cue_delete"
             }
         }
         Item {

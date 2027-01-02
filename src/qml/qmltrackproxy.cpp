@@ -5,6 +5,7 @@
 #include "mixer/basetrackplayer.h"
 #include "moc_qmltrackproxy.cpp"
 #include "qml/asyncimageprovider.h"
+#include "track/cue.h"
 #include "track/track.h"
 #include "util/parented_ptr.h"
 
@@ -33,7 +34,8 @@ QmlTrackProxy::QmlTrackProxy(TrackPointer track, QObject* parent)
         : QObject(parent),
           m_pTrack(track),
           m_pBeatsModel(make_parented<QmlBeatsModel>(this)),
-          m_pHotcuesModel(make_parented<QmlCuesModel>(this))
+          m_pHotcuesModel(make_parented<QmlCuesModel>(this)),
+          m_pMemoryCuesModel(make_parented<QmlCuesModel>(this))
 #ifdef __STEM__
           ,
           m_pStemsModel(make_parented<QmlStemsModel>(this))
@@ -154,10 +156,15 @@ void QmlTrackProxy::slotHotcuesChanged() {
     }
 
     QList<CuePointer> hotcues;
+    QList<CuePointer> memoryCues;
 
     if (m_pTrack) {
         const auto& cuePoints = m_pTrack->getCuePoints();
         for (const auto& cuePoint : cuePoints) {
+            if (cuePoint->getType() == mixxx::CueType::Memory) {
+                memoryCues.append(cuePoint);
+                continue;
+            }
             if (cuePoint->getHotCue() == Cue::kNoHotCue) {
                 continue;
             }
@@ -165,7 +172,20 @@ void QmlTrackProxy::slotHotcuesChanged() {
         }
     }
     m_pHotcuesModel->setCues(hotcues);
+    m_pMemoryCuesModel->setCues(memoryCues);
     emit cuesChanged();
+}
+
+QmlCueProxy* QmlTrackProxy::getHotcue(int hotcueNumber) const {
+    const CuePointer pCue = m_pTrack && hotcueNumber > 0
+            ? m_pTrack->findHotcueByIndex(hotcueNumber - 1)
+            : CuePointer();
+    return pCue ? new QmlCueProxy(m_pTrack, pCue) : nullptr;
+}
+
+QmlCueProxy* QmlTrackProxy::getMemoryCue(int row) const {
+    const CuePointer pCue = m_pMemoryCuesModel->getCue(row);
+    return pCue ? new QmlCueProxy(m_pTrack, pCue) : nullptr;
 }
 
 PROPERTY_IMPL(QString, artist, getArtist, setArtist)

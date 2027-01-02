@@ -119,6 +119,12 @@
           </Template>
 
           <Template src="skins:Deere/skinsettings_button.xml">
+            <SetVariable name="TooltipId">show_memory_cues</SetVariable>
+            <SetVariable name="text">Memory Cues</SetVariable>
+            <SetVariable name="skinsetting">[Skin],show_memory_cues</SetVariable>
+          </Template>
+
+          <Template src="skins:Deere/skinsettings_button.xml">
             <SetVariable name="TooltipId">show_vinylcontrol</SetVariable>
             <SetVariable name="text">Vinyl Control Options</SetVariable>
             <SetVariable name="skinsetting">[Skin],show_vinylcontrol</SetVariable>

@@ -1,15 +1,20 @@
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
+#include <QPointer>
 #include <QString>
 #include <QtDebug>
 #include <memory>
 #include <tuple>
 #include <vector>
 
+#include "control/controlindicatortimer.h"
 #include "engine/channels/enginechannel.h"
 #include "engine/enginemixer.h"
+#include "engine/engineworker.h"
+#include "engine/engineworkerscheduler.h"
 #include "gtest/gtest.h"
+#include "test/mixxxtest.h"
 #include "test/signalpathtest.h"
 #include "util/sample.h"
 #include "util/types.h"
@@ -42,6 +47,140 @@ class EngineChannelMock : public EngineChannel {
     MOCK_METHOD(void, collectFeatures, (GroupFeatureState * pGroupFeatures), (override, const));
     MOCK_METHOD(void, postProcess, (const std::size_t bufferSize), (override));
 };
+
+class SchedulerWakeProbe final : public EngineWorker {
+  public:
+    bool waitForWake(int timeoutMs) {
+        return m_semaRun.tryAcquire(1, timeoutMs);
+    }
+};
+
+TEST(EngineWorkerSchedulerTest, ConsecutiveSingleRequestsDoNotGetLost) {
+    // The second request may arrive after the previous scan but before
+    // the scheduler waits again. Do not send rescue notifications.
+    SchedulerWakeProbe worker;
+    EngineWorkerScheduler scheduler;
+    worker.setScheduler(&scheduler);
+    scheduler.start();
+    for (int i = 0; i < 1024; ++i) {
+        worker.workReady();
+        scheduler.runWorkers();
+        ASSERT_TRUE(worker.waitForWake(2000)) << "Lost wake " << i;
+    }
+    EXPECT_FALSE(worker.waitForWake(0));
+    scheduler.stopAndWait();
+}
+
+TEST(EngineWorkerSchedulerTest, CoalescesRequestsBeforeStarting) {
+    SchedulerWakeProbe worker;
+    SchedulerWakeProbe otherWorker;
+    EngineWorkerScheduler scheduler;
+    worker.setScheduler(&scheduler);
+    otherWorker.setScheduler(&scheduler);
+    for (int i = 0; i < 1024; ++i) {
+        worker.workReady();
+        otherWorker.workReady();
+        scheduler.runWorkers();
+    }
+    scheduler.start();
+    ASSERT_TRUE(worker.waitForWake(2000));
+    ASSERT_TRUE(otherWorker.waitForWake(2000));
+    scheduler.stopAndWait();
+    EXPECT_FALSE(worker.waitForWake(0));
+    EXPECT_FALSE(otherWorker.waitForWake(0));
+}
+
+struct WorkerShutdownState {
+    bool schedulerAlive = false;
+    bool schedulerRunning = false;
+    bool workerDestroyed = false;
+};
+
+class WorkerShutdownChannel final : public EngineChannelMock {
+  public:
+    WorkerShutdownChannel(EngineMixer* pMixer,
+            EngineWorkerScheduler* pScheduler,
+            WorkerShutdownState* pState)
+            : EngineChannelMock(QStringLiteral("[ShutdownChannel]"),
+                      EngineChannel::CENTER,
+                      pMixer),
+              m_pScheduler(pScheduler),
+              m_pState(pState),
+              m_pWorker(std::make_unique<EngineWorker>()) {
+        m_pWorker->setScheduler(pScheduler);
+    }
+
+    ~WorkerShutdownChannel() override {
+        m_pState->schedulerAlive = !m_pScheduler.isNull();
+        if (m_pScheduler) {
+            m_pState->schedulerRunning = m_pScheduler->isRunning();
+            m_pWorker->workReady();
+            m_pScheduler->stopAndWait();
+        }
+        m_pWorker.reset();
+        m_pState->workerDestroyed = true;
+    }
+
+  private:
+    QPointer<EngineWorkerScheduler> m_pScheduler;
+    WorkerShutdownState* m_pState;
+    std::unique_ptr<EngineWorker> m_pWorker;
+};
+
+class EngineMixerShutdownTest : public MixxxTest {
+};
+
+TEST_F(EngineMixerShutdownTest, StopsSchedulerBeforeDestroyingChannelWorkers) {
+    mixxx::ControlIndicatorTimer indicatorTimer;
+    const auto handles = std::make_shared<ChannelHandleFactory>();
+    EffectsManager effects(config(), handles);
+    auto mixer = std::make_unique<EngineMixer>(
+            config(), QStringLiteral("[Master]"), &effects, handles, false);
+    QPointer<EngineWorkerScheduler> scheduler =
+            mixer->findChild<EngineWorkerScheduler*>();
+    ASSERT_FALSE(scheduler.isNull());
+    ASSERT_TRUE(scheduler->isRunning());
+    WorkerShutdownState state;
+    mixer->addChannel(std::make_unique<WorkerShutdownChannel>(
+            mixer.get(), scheduler.data(), &state));
+
+    mixer.reset();
+
+    EXPECT_TRUE(state.schedulerAlive);
+    EXPECT_FALSE(state.schedulerRunning);
+    EXPECT_TRUE(state.workerDestroyed);
+    EXPECT_TRUE(scheduler.isNull());
+}
+
+class EngineMixerKeylockStartupTest
+        : public MixxxTest,
+          public testing::WithParamInterface<EngineBuffer::KeylockEngine> {
+};
+
+TEST_P(EngineMixerKeylockStartupTest, LoadsSavedAppEngineBeforePreferencesApply) {
+    const ConfigKey appKey(QStringLiteral("[App]"), QStringLiteral("keylock_engine"));
+    const ConfigKey legacyKey(QStringLiteral("[Master]"), QStringLiteral("keylock_engine"));
+    const auto engine = GetParam();
+    config()->setValue(appKey, engine);
+    // The old initializer accidentally converted this value to the persist flag.
+    config()->setValue(legacyKey, 0);
+    saveAndReloadConfig();
+
+    {
+        mixxx::ControlIndicatorTimer indicatorTimer;
+        const auto handles = std::make_shared<ChannelHandleFactory>();
+        EffectsManager effects(config(), handles);
+        EngineMixer mixer(config(), QStringLiteral("[Master]"), &effects, handles, false);
+        EXPECT_DOUBLE_EQ(static_cast<double>(engine), ControlObject::get(appKey));
+    }
+
+    saveAndReloadConfig();
+    EXPECT_EQ(engine, config()->getValue(appKey, EngineBuffer::defaultKeylockEngine()));
+}
+
+INSTANTIATE_TEST_SUITE_P(SavedKeylockEngines,
+        EngineMixerKeylockStartupTest,
+        testing::ValuesIn(EngineBuffer::kKeylockEngines));
 
 class EngineMixerTest
         : public BaseSignalPathTest,

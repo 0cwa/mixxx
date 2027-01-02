@@ -12,6 +12,8 @@
 class TrackCollectionManager;
 namespace mixxx {
 struct EnginePrimeExportRequest;
+struct RekordboxExportRequest;
+class LibraryExportJob;
 } // Namespace mixxx
 
 namespace mixxx {
@@ -45,9 +47,16 @@ class LibraryExporter : public QWidget {
     }
 
   private slots:
+#ifdef __ENGINEPRIME__
     void beginEnginePrimeExport(QSharedPointer<mixxx::EnginePrimeExportRequest> pRequest);
+#endif
+    void beginRekordboxExport(const mixxx::RekordboxExportRequest& request);
 
   private:
+    /// Starts the job, which must be a child of this object, and shows its
+    /// progress.
+    void runJob(LibraryExportJob* pJob, const QString& progressText);
+
     void requestExportWithOptionalInitialSelection(
             std::optional<CrateId> initialSelectedCrateId,
             std::optional<int> initialSelectedPlaylistId);

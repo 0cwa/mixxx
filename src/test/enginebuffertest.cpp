@@ -6,6 +6,8 @@
 #include <QString>
 #include <QTest>
 #include <QtDebug>
+#include <algorithm>
+#include <initializer_list>
 
 #ifdef __RUBBERBAND__
 #include <QSemaphore>
@@ -16,6 +18,8 @@
 #include "control/controlobject.h"
 #include "engine/controls/ratecontrol.h"
 #include "engine/defs_keylock.h"
+#include "engine/enginebuffer.h"
+#include "engine/readaheadmanager.h"
 #include "mixer/basetrackplayer.h"
 #include "preferences/usersettings.h"
 #include "test/mixxxtest.h"
@@ -33,6 +37,46 @@ const QString kAppGroup = QStringLiteral("[App]");
 class EngineBufferTest : public MockedEngineBackendTest {};
 
 class EngineBufferE2ETest : public SignalPathTest {};
+
+#if defined(__BUNGEE__) && defined(__SIGNALSMITH__)
+TEST(KeylockEngineAvailabilityTest, BothOptionalEnginesAvailableAndDistinct) {
+    using Engine = EngineBuffer::KeylockEngine;
+    EXPECT_TRUE(EngineBuffer::isKeylockEngineAvailable(Engine::Bungee));
+    EXPECT_TRUE(EngineBuffer::isKeylockEngineAvailable(Engine::SignalSmithDefault));
+    EXPECT_TRUE(EngineBuffer::isKeylockEngineAvailable(Engine::SignalSmithCheaper));
+    EXPECT_NE(Engine::Bungee, Engine::SignalSmithDefault);
+    EXPECT_NE(Engine::Bungee, Engine::SignalSmithCheaper);
+    EXPECT_NE(Engine::SignalSmithDefault, Engine::SignalSmithCheaper);
+    const auto& engines = EngineBuffer::kKeylockEngines;
+    EXPECT_EQ(1, std::count(engines.begin(), engines.end(), Engine::Bungee));
+    EXPECT_EQ(1, std::count(engines.begin(), engines.end(), Engine::SignalSmithDefault));
+    EXPECT_EQ(1, std::count(engines.begin(), engines.end(), Engine::SignalSmithCheaper));
+}
+#endif
+
+TEST_F(EngineBufferE2ETest, FreshKeylockEngineMatchesPreferencesDefault) {
+    const auto expected = EngineBuffer::defaultKeylockEngine();
+    EXPECT_DOUBLE_EQ(static_cast<double>(expected),
+            ControlObject::get(ConfigKey(kAppGroup, QStringLiteral("keylock_engine"))));
+    auto* buffer = m_pChannel1->getEngineBuffer();
+    EXPECT_EQ(static_cast<int>(expected), buffer->m_iKeylockEngine.loadAcquire());
+}
+
+TEST_F(EngineBufferTest, FractionalPlayposPreservesNegativePositionAndClampsTrackEnd) {
+    EngineBuffer* pEngineBuffer = m_pChannel1->getEngineBuffer();
+    pEngineBuffer->m_trackEndPositionOld =
+            mixxx::audio::FramePos::fromEngineSamplePos(100.0);
+
+    EXPECT_DOUBLE_EQ(-0.01,
+            pEngineBuffer->fractionalPlayposFromAbsolute(
+                    mixxx::audio::FramePos::fromEngineSamplePos(-1.0)));
+    EXPECT_DOUBLE_EQ(0.5,
+            pEngineBuffer->fractionalPlayposFromAbsolute(
+                    mixxx::audio::FramePos::fromEngineSamplePos(50.0)));
+    EXPECT_DOUBLE_EQ(1.0,
+            pEngineBuffer->fractionalPlayposFromAbsolute(
+                    mixxx::audio::FramePos::fromEngineSamplePos(101.0)));
+}
 
 TEST_F(EngineBufferTest, DisableKeylockResetsPitch) {
     // To prevent one-slider users from getting stuck on a key,
@@ -289,6 +333,34 @@ TEST_F(EngineBufferTest, ResetPitchAdjustUsesLinear) {
     ProcessBuffer();
     EXPECT_EQ(m_pMockScaleVinyl1, m_pChannel1->getEngineBuffer()->m_pScale);
 }
+
+#ifdef __SIGNALSMITH__
+TEST_F(EngineBufferE2ETest, SignalSmithPresetSwitchUsesEngineBoundary) {
+    auto* buffer = m_pChannel1->getEngineBuffer();
+    ControlObject::set(ConfigKey(kAppGroup, QStringLiteral("keylock_engine")),
+            static_cast<double>(EngineBuffer::KeylockEngine::SignalSmithDefault));
+    ControlObject::set(ConfigKey(m_sGroup1, "keylock"), 1.0);
+    ControlObject::set(ConfigKey(m_sGroup1, "play"), 1.0);
+    ProcessBuffer();
+    ASSERT_EQ(buffer->m_pScale, buffer->m_pScaleSignalSmith);
+    for (auto engine : {EngineBuffer::KeylockEngine::SignalSmithCheaper,
+                 EngineBuffer::KeylockEngine::SignalSmithDefault}) {
+        ControlObject::set(ConfigKey(kAppGroup, QStringLiteral("keylock_engine")),
+                static_cast<double>(engine));
+        EXPECT_TRUE(buffer->m_pScaleSignalSmith->isPresetChangePending());
+        ProcessBuffer();
+        EXPECT_FALSE(buffer->m_pScaleSignalSmith->isPresetChangePending());
+        EXPECT_EQ(buffer->m_pScale, buffer->m_pScaleSignalSmith);
+    }
+    ControlObject::set(ConfigKey(m_sGroup1, "play"), 0.0);
+    ProcessBuffer();
+    const double position = buffer->m_playPos.toSamplePos(buffer->m_channelCount);
+    ControlObject::set(ConfigKey(kAppGroup, QStringLiteral("keylock_engine")),
+            static_cast<double>(EngineBuffer::KeylockEngine::SignalSmithCheaper));
+    ProcessBuffer();
+    EXPECT_DOUBLE_EQ(buffer->m_pReadAheadManager->getPlaypos(), position);
+}
+#endif
 
 TEST_F(EngineBufferE2ETest, SoundTouchCrashTest) {
     // Soundtouch has a bug where a pitch value of zero causes an infinite loop

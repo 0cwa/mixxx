@@ -72,6 +72,7 @@ jobs:
             cpack_generator: DEB
             buildenv_basepath: /home/runner/buildenv
             buildenv_script: tools/debian_buildenv.sh
+            stem_conversion: false
             artifacts_name: Ubuntu 26.04 Qt6 DEB
             artifacts_path: build/*.deb
             artifacts_slug: ubuntu-jammy
@@ -262,6 +263,10 @@ jobs:
         with:
           # This is necessary for making `git describe` work.
           fetch-depth: 0
+          # Regular jobs do not stage the optional Stemgen model. Keep this
+          # checkout independent of Git LFS; the Flatpak job has its own
+          # model-enabled checkout below.
+          lfs: false
 
       - name: "[Arch Linux] Workaround for the 'unsafe repository' issue caused by CVE-2022-24765"
         if: matrix.container != null
@@ -386,6 +391,26 @@ jobs:
         run: ${{ matrix.buildenv_script }} setup
         env:
           BUILDENV_BASEPATH: ${{ matrix.buildenv_basepath }}
+          MIXXX_INSTALL_STEM_CONVERSION: ${{ matrix.stem_conversion || false }}
+          MIXXX_STEM_MODEL_DIR: ${{ matrix.stem_conversion == true && format('{0}/mixxx-stemgen-model', runner.temp) || '' }}
+
+      - name: "[Ubuntu] Verify downloaded Stemgen model"
+        if: matrix.stem_conversion == true
+        shell: bash
+        env:
+          MIXXX_STEM_MODEL_DIR: ${{ runner.temp }}/mixxx-stemgen-model
+        run: |
+          .github/scripts/verify-stemgen-model.sh
+          printf 'CMAKE_ARGS_EXTRA=%s -DMIXXX_STEM_MODEL_FILE=%s/htdemucs.onnx\n' \
+            "${CMAKE_ARGS_EXTRA:-}" "$MIXXX_STEM_MODEL_DIR" >> "$GITHUB_ENV"
+          printf 'MIXXX_STEM_MODEL_DIR=%s\n' "$MIXXX_STEM_MODEL_DIR" >> "$GITHUB_ENV"
+
+      - name: "[Ubuntu] Confirm clean checkout before configure"
+        if: matrix.stem_conversion == true
+        shell: bash
+        run: |
+          test -z "$(git status --porcelain)"
+          git describe --dirty=-modified
 
       - name: "[Rocky8] Config ALSA null device"
         # The container has no sound card; point ALSA at a null device so the
@@ -455,6 +480,84 @@ jobs:
           sudo rm -rf /usr/share/dotnet            # Free up 3.4G
           sudo rm -rf /usr/share/swift             # Free up 3.2G
           sudo rm -rf /usr/local/share/vcpkg       # Size unknown, but obvious duplicate
+
+      - name: "Build Bungee v2.4.15 static library (fork CI)"
+        if: >-
+          !startsWith(matrix.artifacts_slug, 'android') &&
+          matrix.cpack_generator != 'AppImage'
+        shell: bash
+        env:
+          CC: ${{ matrix.cc }}
+          CXX: ${{ matrix.cxx }}
+          ARTIFACTS_SLUG: ${{ matrix.artifacts_slug }}
+          RUNNER_OS_NAME: ${{ runner.os }}
+        run: |
+          set -euo pipefail
+          BUNGEE_SRC="${RUNNER_TEMP}/bungee-src"
+          BUNGEE_BLD="${RUNNER_TEMP}/bungee-build"
+          BUNGEE_PREFIX="${RUNNER_TEMP}/bungee-prefix"
+          rm -rf "${BUNGEE_SRC}" "${BUNGEE_BLD}" "${BUNGEE_PREFIX}"
+          git clone --depth=1 --branch v2.4.15 --recurse-submodules --shallow-submodules \
+            https://github.com/kupix/bungee.git "${BUNGEE_SRC}"
+          test "$(git -C "${BUNGEE_SRC}" rev-parse HEAD)" = "7354c0c62652dd85af90fddfeec307881f3b4252"
+
+          PY=$(command -v python3 || command -v python)
+          "${PY}" - "${BUNGEE_SRC}" <<'PYEOF'
+          import pathlib, sys
+          root = pathlib.Path(sys.argv[1])
+          assert_cpp = root / "src" / "Assert.cpp"
+          text = assert_cpp.read_text(encoding="utf-8")
+          assert "#include <unistd.h>" in text
+          assert_cpp.write_text(text.replace(
+              "#include <unistd.h>",
+              "#if defined(_WIN32)\n#include <io.h>\n#include <process.h>\n"
+              "#ifndef STDERR_FILENO\n#define STDERR_FILENO 2\n#endif\n"
+              "#define getpid _getpid\n#define write _write\n#else\n"
+              "#include <unistd.h>\n#endif",
+              1,
+          ), encoding="utf-8")
+          resample_h = root / "src" / "Resample.h"
+          text = resample_h.read_text(encoding="utf-8")
+          target = "\tstatic __attribute__((noinline)) void run"
+          assert target in text
+          resample_h.write_text(text.replace(
+              target,
+              "#if defined(_MSC_VER)\n#define BUNGEE_NOINLINE __declspec(noinline)\n"
+              "#else\n#define BUNGEE_NOINLINE __attribute__((noinline))\n#endif\n"
+              "\tstatic BUNGEE_NOINLINE void run",
+              1,
+          ), encoding="utf-8")
+          PYEOF
+
+          cp "${GITHUB_WORKSPACE}/packaging/flatpak/modules/bungee-static.CMakeLists.txt" "${BUNGEE_SRC}/CMakeLists.txt"
+
+          EXTRA_CMAKE=()
+          if [ "${ARTIFACTS_SLUG}" = "macos-macosarm" ]; then
+            EXTRA_CMAKE+=(-DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0)
+          elif [ "${ARTIFACTS_SLUG}" = "macos-macosintel" ]; then
+            EXTRA_CMAKE+=(-DCMAKE_OSX_ARCHITECTURES=x86_64 -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0)
+          fi
+
+          if [ "${RUNNER_OS_NAME}" = "Windows" ]; then
+            BUNGEE_SRC_C=$(cygpath -m "${BUNGEE_SRC}")
+            BUNGEE_BLD_C=$(cygpath -m "${BUNGEE_BLD}")
+            BUNGEE_PREFIX_C=$(cygpath -m "${BUNGEE_PREFIX}")
+            BUNGEE_LIB_C="${BUNGEE_PREFIX_C}/lib/bungee.lib"
+          else
+            BUNGEE_SRC_C="${BUNGEE_SRC}"
+            BUNGEE_BLD_C="${BUNGEE_BLD}"
+            BUNGEE_PREFIX_C="${BUNGEE_PREFIX}"
+            BUNGEE_LIB_C="${BUNGEE_PREFIX_C}/lib/libbungee.a"
+          fi
+
+          cmake -S "${BUNGEE_SRC_C}" -B "${BUNGEE_BLD_C}" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="${BUNGEE_PREFIX_C}" \
+            "${EXTRA_CMAKE[@]}"
+          cmake --build "${BUNGEE_BLD_C}" --config Release --parallel
+          cmake --install "${BUNGEE_BLD_C}" --config Release
+          test -f "${BUNGEE_LIB_C}"
+          echo "CMAKE_ARGS_EXTRA=${CMAKE_ARGS_EXTRA:-} -DBUNGEE=ON -DSIGNALSMITH=ON -DSIGNALSMITH_SOURCE=BUNDLED -DMIXXX_REQUIRE_BOTH_KEYLOCK_ENGINES=ON -DBungee_INCLUDE_DIR=${BUNGEE_PREFIX_C}/include -DBungee_LIBRARY=${BUNGEE_LIB_C}" >> "${GITHUB_ENV}"
 
       - name: "Create build directory"
         run: mkdir build
@@ -557,6 +660,16 @@ jobs:
           # Windows tests fail randomly if run in parallel
           CTEST_PARALLEL_LEVEL: ${{ runner.os == 'Windows' && 1 || 3 }}
           CTEST_OUTPUT_ON_FAILURE: 1
+
+      - name: "Repeat rapid track replacement regression"
+        if: matrix.name == 'Ubuntu 26.04'
+        working-directory: build
+        env:
+          GTEST_COLOR: 1
+          CTEST_OUTPUT_ON_FAILURE: 1
+        run: >-
+          ctest --timeout 45 --no-tests=error --repeat until-fail:20
+          -R '^PlayerManagerTest.RapidReplacementAndEjectCannotPublishAnOldTimeline$'
 
       - name: "[Windows] Sign executables"
         env:
@@ -922,6 +1035,21 @@ jobs:
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          # The model is fetched from its pinned upstream release below. This
+          # avoids depending on a Git LFS object being available in forks.
+          lfs: false
+
+      - name: "Download and verify Stemgen model"
+        shell: bash
+        env:
+          # Keep the downloaded model outside the checkout. The Flatpak model
+          # module fetches the same pinned asset for the actual package build.
+          MIXXX_STEM_MODEL_DIR: ${{ runner.temp }}/mixxx-stemgen-model
+        run: .github/scripts/download-stemgen-model.sh
+
+      - name: "Confirm clean checkout after model staging"
+        shell: bash
+        run: test -z "$(git status --porcelain)"
 
       - name: "Store Git version"
         run: |
@@ -968,6 +1096,131 @@ jobs:
         with:
           archive: "false"
           path: Mixxx-${{ env.GIT_DESC }}-${{ matrix.variant.arch }}.Debug.flatpak
+
+  build-stemgen-ubuntu:
+    name: "Ubuntu 24.04 Stemgen model"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: "Check out repository"
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          # The model is fetched from its pinned upstream release below. This
+          # keeps this job and the regular matrix independent of Git LFS.
+          lfs: false
+
+      - name: "Ensure that all tags are fetched"
+        # actions/checkout does not fetch tags in this workflow. The version
+        # check below needs the release tags reachable from the PR merge ref.
+        run: git fetch origin --force --tags
+
+      - name: "Check Stemgen packaging contracts"
+        run: tools/test-stemgen-packaging.sh
+
+      - name: "Stage pinned ONNX Runtime"
+        env:
+          MIXXX_ONNX_RUNTIME_PREFIX: ${{ runner.temp }}/mixxx-onnxruntime
+        run: tools/onnxruntime_buildenv.sh stage
+
+      - name: "Download and verify Stemgen model"
+        env:
+          MIXXX_STEM_MODEL_DIR: ${{ runner.temp }}/mixxx-stemgen-model
+        run: .github/scripts/download-stemgen-model.sh
+
+      - name: "Set up Ubuntu build environment"
+        run: tools/debian_buildenv.sh setup
+        env:
+          BUILDENV_BASEPATH: ${{ runner.temp }}/mixxx-buildenv
+          MIXXX_INSTALL_STEM_CONVERSION: true
+          MIXXX_ONNX_RUNTIME_PREFIX: ${{ runner.temp }}/mixxx-onnxruntime
+          MIXXX_STEM_MODEL_DIR: ${{ runner.temp }}/mixxx-stemgen-model
+
+      - name: "Verify staged ONNX Runtime"
+        env:
+          MIXXX_ONNX_RUNTIME_PREFIX: ${{ runner.temp }}/mixxx-onnxruntime
+        run: tools/onnxruntime_buildenv.sh verify
+
+      - name: "Verify downloaded Stemgen model"
+        env:
+          MIXXX_STEM_MODEL_DIR: ${{ runner.temp }}/mixxx-stemgen-model
+        run: .github/scripts/verify-stemgen-model.sh
+
+      - name: "Confirm clean checkout before configure"
+        run: |
+          test -z "$(git status --porcelain)"
+          git describe --always --first-parent --dirty=-modified
+
+      - name: "Configure model-enabled Stemgen build"
+        env:
+          MIXXX_ONNX_RUNTIME_PREFIX: ${{ runner.temp }}/mixxx-onnxruntime
+          MIXXX_STEM_MODEL_FILE: ${{ runner.temp }}/mixxx-stemgen-model/htdemucs.onnx
+        run: |
+          set -o pipefail
+          cmake \
+            -S . \
+            -B build-stemgen \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCMAKE_PREFIX_PATH="$MIXXX_ONNX_RUNTIME_PREFIX" \
+            -DBUILD_TESTING=ON \
+            -DFFMPEG=ON \
+            -DPIPEWIRE=ON \
+            -DSTEM=ON \
+            -DSTEM_CONVERSION=ON \
+            -DMIXXX_STEM_MODEL_FILE="$MIXXX_STEM_MODEL_FILE" \
+            -DWARNINGS_FATAL=ON \
+            -DDEBUG_ASSERTIONS_FATAL=OFF \
+            -DDOWNLOAD_MANUAL=OFF \
+            2>&1 | tee "$RUNNER_TEMP/stemgen-cmake-configure.log"
+          grep -F "Enabling STEM conversion support" \
+            "$RUNNER_TEMP/stemgen-cmake-configure.log"
+          cmake -LA -N build-stemgen | grep -E '^(PIPEWIRE|STEM|STEM_CONVERSION):'
+
+      - name: "Build mixxx-test with up to 12 cores"
+        run: cmake --build build-stemgen --target mixxx-test mixxx --parallel 12
+        env:
+          LD_LIBRARY_PATH: ${{ runner.temp }}/mixxx-onnxruntime/lib
+
+      - name: "Install model-enabled Stemgen build"
+        env:
+          MIXXX_STEM_MODEL_FILE: ${{ runner.temp }}/mixxx-stemgen-model/htdemucs.onnx
+        run: |
+          test -f build-stemgen/stemgen-model/htdemucs.onnx
+          test ! -L build-stemgen/stemgen-model/htdemucs.onnx
+          cmake --install build-stemgen \
+            --prefix "$RUNNER_TEMP/mixxx-stemgen-install"
+          installed_model="$RUNNER_TEMP/mixxx-stemgen-install/share/mixxx/models/htdemucs.onnx"
+          test -f "$installed_model"
+          test ! -L "$installed_model"
+          cmp -- "$MIXXX_STEM_MODEL_FILE" "$installed_model"
+          test -f "$RUNNER_TEMP/mixxx-stemgen-install/share/mixxx/models/htdemucs.onnx.manifest.json"
+          test -f "$RUNNER_TEMP/mixxx-stemgen-install/share/mixxx/models/NOTICE.md"
+          test -f "$RUNNER_TEMP/mixxx-stemgen-install/share/mixxx/models/README.md"
+
+      - name: "Run StemConverter and Stemgen tests"
+        working-directory: build-stemgen
+        env:
+          GTEST_COLOR: "1"
+          LD_LIBRARY_PATH: ${{ runner.temp }}/mixxx-onnxruntime/lib
+          MIXXX_STEM_MODEL_DIR: ${{ runner.temp }}/mixxx-stemgen-model
+        run: |
+          test_filter='StemConverterTest.*'
+          listed_tests="$(./mixxx-test --gtest_list_tests --gtest_filter="$test_filter")"
+          test_count="$(printf '%s\n' "$listed_tests" | awk '/^[[:space:]]+[^[:space:]#]/ { count++ } END { print count + 0 }')"
+          if [ "$test_count" -eq 0 ]; then
+            echo "No tests matched GTest filter: $test_filter" >&2
+            exit 1
+          fi
+          echo "Running $test_count tests matching GTest filter: $test_filter"
+          ./mixxx-test --gtest_filter="$test_filter"
+
+      - name: "Run required real inference/conversion smoke test"
+        working-directory: build-stemgen
+        env:
+          GTEST_COLOR: "1"
+          LD_LIBRARY_PATH: ${{ runner.temp }}/mixxx-onnxruntime/lib
+          MIXXX_STEM_MODEL_DIR: ${{ runner.temp }}/mixxx-stemgen-model
+        run: ./mixxx-test --gtest_filter=StemgenMasterConversionTest.ConvertsRealAudioWithStemgenModel
 
   update_manifest:
     name: "Update manifest file on download server"

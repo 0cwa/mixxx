@@ -9,6 +9,7 @@
 
 #include "mixer/basetrackplayer.h"
 #include "qml/qmlbeatsmodel.h"
+#include "qml/qmlcueproxy.h"
 #include "qml/qmlcuesmodel.h"
 #include "qml/qmlstemsmodel.h"
 #include "track/track_decl.h"
@@ -43,6 +44,7 @@ class QmlTrackProxy : public QObject {
 
     Q_PROPERTY(mixxx::qml::QmlBeatsModel* beatsModel READ getBeatsModel CONSTANT);
     Q_PROPERTY(mixxx::qml::QmlCuesModel* hotcuesModel READ getCuesModel CONSTANT);
+    Q_PROPERTY(mixxx::qml::QmlCuesModel* memoryCuesModel READ getMemoryCuesModel CONSTANT);
 #ifdef __STEM__
     Q_PROPERTY(mixxx::qml::QmlStemsModel* stemsModel READ getStemsModel CONSTANT);
 #endif
@@ -79,6 +81,14 @@ class QmlTrackProxy : public QObject {
     QmlCuesModel* getCuesModel() const {
         return m_pHotcuesModel.get();
     }
+
+    QmlCuesModel* getMemoryCuesModel() const {
+        return m_pMemoryCuesModel.get();
+    }
+
+    /// Both return null if there is no such cue. The caller owns the result.
+    Q_INVOKABLE mixxx::qml::QmlCueProxy* getHotcue(int hotcueNumber) const;
+    Q_INVOKABLE mixxx::qml::QmlCueProxy* getMemoryCue(int row) const;
 
 #ifdef __STEM__
     QmlStemsModel* getStemsModel() const {
@@ -139,6 +149,7 @@ class QmlTrackProxy : public QObject {
     TrackPointer m_pTrack;
     parented_ptr<QmlBeatsModel> m_pBeatsModel;
     parented_ptr<QmlCuesModel> m_pHotcuesModel;
+    parented_ptr<QmlCuesModel> m_pMemoryCuesModel;
 #ifdef __STEM__
     parented_ptr<QmlStemsModel> m_pStemsModel;
 #endif

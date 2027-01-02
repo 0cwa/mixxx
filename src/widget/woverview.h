@@ -12,6 +12,7 @@
 #include "waveform/renderers/waveformmarkrange.h"
 #include "waveform/renderers/waveformmarkset.h"
 #include "waveform/renderers/waveformsignalcolors.h"
+#include "waveform/timelineoverview.h"
 #include "waveform/waveform.h"
 #include "widget/trackdroptarget.h"
 #include "widget/wcuemenupopup.h"
@@ -192,6 +193,7 @@ class WOverview : public WWidget, public TrackDropTarget {
 
     // Current active track
     TrackPointer m_pCurrentTrack;
+    mixxx::TimelineOverview m_timeline;
     ConstWaveformPointer m_pWaveform;
 
     QImage m_waveformSourceImage;

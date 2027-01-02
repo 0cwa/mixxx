@@ -19,6 +19,9 @@ enum class CueType {
     Outro = 7,
     N60dBSound = 8, // range that covers beginning and end of audible
                     // sound; not shown to user
+    Memory = 19,    // position (or loop, if it has an end) to remember; any
+                    // number per track, ordered by position. Never has a hot
+                    // cue index.
 };
 
 enum class CueFlag {

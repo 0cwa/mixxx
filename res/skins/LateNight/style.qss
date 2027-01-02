@@ -16,6 +16,7 @@ WBeatSpinBox,
 WBpmEditor QDoubleSpinBox,
 WCueMenuPopup,
 WCueMenuPopup QLabel,
+WCueMenuPopup QCheckBox,
 WCueMenuPopup QLineEdit,
 WOverview, /* Hotcue labels in the overview */
 WEffectName,
@@ -172,6 +173,7 @@ WSearchLineEdit::item:selected,
 }
 
   WLibrarySidebar QMenu::indicator,
+  WCueMenuPopup QCheckBox::indicator,
   WTrackMenu QMenu QCheckBox::indicator,
   WEffectChainPresetButton QMenu QCheckBox::indicator {
     /* Note that the border is added to the base size of 0.7em x 0.7em

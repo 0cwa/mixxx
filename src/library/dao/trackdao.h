@@ -2,13 +2,17 @@
 
 #include <gtest/gtest_prod.h>
 
+#include <QDateTime>
+#include <QHash>
 #include <QList>
 #include <QObject>
 #include <QSet>
 #include <QString>
 #include <QtSql/QSqlQuery>
 #include <memory>
+#include <optional>
 
+#include "library/dao/cuedao.h"
 #include "library/dao/dao.h"
 #include "library/relocatedtrack.h"
 #include "preferences/usersettings.h"
@@ -18,12 +22,13 @@
 class SqlTransaction;
 class PlaylistDAO;
 class AnalysisDao;
-class CueDAO;
 class LibraryHashDAO;
 
 namespace mixxx {
 class FileInfo;
 class TrackRecord;
+class TimelineEditor;
+class TimelineSource;
 
 } // namespace mixxx
 
@@ -75,11 +80,14 @@ class TrackDAO : public QObject, public virtual DAO, public virtual GlobalTrackC
     // Only used by friend class LibraryScanner, but public for testing!
     bool detectMovedTracks(
             QList<RelocatedTrack>* pRelocatedTracks,
-            const QStringList& addedTracks,
-            volatile const bool* pCancel) const;
+            QStringList addedTracks,
+            volatile const bool* pCancel);
 
     // Only used by friend class TrackCollection, but public for testing!
-    bool saveTrack(Track* pTrack) const;
+    bool saveTrack(Track* pTrack, mixxx::TimelineEditor* pEditor = nullptr) const;
+    std::optional<bool> timelineVisible(TrackId trackId) const;
+    bool setTimelineVisible(const TrackIdList& tracks, bool visible);
+    mixxx::TimelineEditor openTimeline(Track* pTrack, const mixxx::TimelineSource& source) const;
 
     /// Update the play counter properties according to the corresponding
     /// aggregated properties obtained from the played history.
@@ -115,6 +123,7 @@ class TrackDAO : public QObject, public virtual DAO, public virtual GlobalTrackC
     // Forwarded from Track object
     void trackDirty(TrackId trackId);
     void trackClean(TrackId trackId);
+    void timelineVisibilityChanged(const QSet<TrackId>& trackIds, bool visible);
 
     // Multiple tracks
     void tracksAdded(const QSet<TrackId>& trackIds);
@@ -141,6 +150,10 @@ class TrackDAO : public QObject, public virtual DAO, public virtual GlobalTrackC
     friend class TrackCollection;
     friend class TrackAnalysisScheduler;
     FRIEND_TEST(TrackDAOTest, markTrackLocationsAsVerifiedRecoversPresentFilesOnly);
+    FRIEND_TEST(TrackDAOTest, BatchImportAcknowledgesOnlyCommittedTrackRevisions);
+    FRIEND_TEST(TrackDAOTest, UnloadEditedTrackDuringBatchImport);
+    FRIEND_TEST(TrackDAOTest, detectMovedTracks);
+    FRIEND_TEST(TrackDAOTest, LoadMovedTrackBeforeRelocationNotification);
 
     QString findLastTimeAddedToHistory(TrackId trackId) const;
 
@@ -162,16 +175,20 @@ class TrackDAO : public QObject, public virtual DAO, public virtual GlobalTrackC
             const TrackRef& trackRef,
             bool* pAlreadyInLibrary = nullptr);
 
-    void addTracksPrepare();
+    void addTracksPrepare(bool importingFiles = true);
+    enum class ImportSource { Provided,
+        Cached,
+        Temporary };
     TrackId addTracksAddTrack(
             const TrackPointer& pTrack,
-            bool unremove);
+            bool unremove,
+            ImportSource source = ImportSource::Provided);
     TrackPointer addTracksAddFile(
             const QString& filePath,
             bool unremove);
-    void addTracksFinish(bool rollback = false);
+    bool addTracksFinish(bool rollback = false);
 
-    bool updateTrack(const Track& track) const;
+    bool updateTrack(const Track& track, CueDAO::PendingSaves* pPending) const;
 
     bool hideTracks(
             const QList<TrackId>& trackIds) const;
@@ -189,10 +206,9 @@ class TrackDAO : public QObject, public virtual DAO, public virtual GlobalTrackC
             const QList<TrackId>& trackIds);
 
     // Scanning related calls.
-    void markTrackLocationsAsVerified(const QStringList& locations) const;
-    void cleanupTrackLocationsDirectory() const;
-    void invalidateTrackLocationsInLibrary() const;
-    void markUnverifiedTracksAsDeleted();
+    bool markTrackLocationsAsVerified(const QStringList& locations) const;
+    bool cleanupTrackLocationsDirectory() const;
+    bool invalidateTrackLocationsInLibrary() const;
 
     bool verifyRemainingTracks(
             const QList<mixxx::FileInfo>& libraryRootDirs,
@@ -212,16 +228,25 @@ class TrackDAO : public QObject, public virtual DAO, public virtual GlobalTrackC
     const UserSettingsPointer m_pConfig;
 
     std::unique_ptr<QSqlQuery> m_pQueryTrackLocationInsert;
-    std::unique_ptr<QSqlQuery> m_pQueryTrackLocationSelect;
     std::unique_ptr<QSqlQuery> m_pQueryLibraryInsert;
     std::unique_ptr<QSqlQuery> m_pQueryLibraryUpdate;
     std::unique_ptr<QSqlQuery> m_pQueryLibrarySelect;
     std::unique_ptr<SqlTransaction> m_pTransaction;
-    int m_trackLocationIdColumn;
-    int m_queryLibraryIdColumn;
-    int m_queryLibraryMixxxDeletedColumn;
 
-    QSet<TrackId> m_tracksAddedSet;
+    QSet<TrackId> m_addedTracks;
+    QHash<QString, TrackPointer> m_loadedTracks;
+    // Keep only tracks that have a life outside the import batch.
+    // The scanner can release each temporary track as soon as it is parsed.
+    struct PendingTrack {
+        TrackPointer track;
+        TrackId id;
+        QDateTime dateAdded;
+        quint64 revision;
+        ImportSource source;
+    };
+    QList<PendingTrack> m_pendingTracks;
+    CueDAO::PendingSaves m_addedCues;
+    bool m_addFailed{false};
 
     DISALLOW_COPY_AND_ASSIGN(TrackDAO);
     mutable QSqlQuery m_lastAddedToHistoryQuery;

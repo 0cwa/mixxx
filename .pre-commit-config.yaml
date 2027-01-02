@@ -135,6 +135,8 @@ repos:
             "CMakeLists.txt",
             "cmake/modules",
             "cmake/gersemi_stubs.txt",
+            "cmake/StageStemgenModel.cmake",
+            "cmake/InstallStemgenModel.cmake.in",
             "--warnings-as-errors",
             "-i",
           ]

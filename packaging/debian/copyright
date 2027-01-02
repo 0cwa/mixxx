@@ -12,6 +12,16 @@ Comment:
  The App-Store exception (13. in upstream LICENSE) is not relevant
  for this distribution.
 
+Files: lib/signalsmith-stretch/*
+Copyright: 2022 Geraint Luff / Signalsmith Audio Ltd.
+License: Expat
+Comment: AI-assisted dependency metadata; human review required.
+
+Files: lib/signalsmith-linear/*
+Copyright: 2025 Signalsmith Audio
+License: Expat
+Comment: End of AI-assisted dependency metadata.
+
 Files: res/skins/*
 Copyright: 2001-2026 Mixxx development team
 License: CC-BY-SA-3.0

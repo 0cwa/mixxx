@@ -72,6 +72,18 @@ Controls.Panel {
         group: "[Waveform]"
         key: "WaveformOverviewType"
     }
+    Mixxx.ControlProxy {
+        id: showMemoryCuesProxy
+
+        group: "[Skin]"
+        key: "show_memory_cues"
+    }
+    LateNightMemoryCuePopup {
+        id: memoryCuePopup
+
+        group: root.group
+        y: root.height
+    }
     RowLayout {
         anchors.fill: parent
         anchors.margins: 1
@@ -130,6 +142,12 @@ Controls.Panel {
                         : Mixxx.WaveformOverview.Renderer.RGB
                 analyzerStatusColor: root.waveformColor
                 showAnalyzerStatus: true
+                showMemoryCues: showMemoryCuesProxy.value > 0
+
+                onMemoryCueMenuRequested: (cue, cueX) => {
+                    memoryCuePopup.x = cueX;
+                    memoryCuePopup.openForCue(cue);
+                }
             }
         }
         SpinnyCoverSlot {

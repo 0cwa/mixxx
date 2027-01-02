@@ -50,11 +50,9 @@ class CrateFeature : public BaseTrackSetFeature {
     void deleteItem(const QModelIndex& index) override;
     void renameItem(const QModelIndex& index) override;
 
-#ifdef __ENGINEPRIME__
   signals:
     void exportAllCrates();
     void exportCrate(CrateId crateId);
-#endif
 
   private slots:
     void slotDeleteCrate();
@@ -125,10 +123,8 @@ class CrateFeature : public BaseTrackSetFeature {
     parented_ptr<QAction> m_pCreateImportPlaylistAction;
     parented_ptr<QAction> m_pExportPlaylistAction;
     parented_ptr<QAction> m_pExportTrackFilesAction;
-#ifdef __ENGINEPRIME__
     parented_ptr<QAction> m_pExportAllCratesAction;
     parented_ptr<QAction> m_pExportCrateAction;
-#endif
     parented_ptr<QAction> m_pAnalyzeCrateAction;
 
     QPointer<WLibrarySidebar> m_pSidebarWidget;

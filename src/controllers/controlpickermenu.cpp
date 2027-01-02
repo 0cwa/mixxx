@@ -582,6 +582,32 @@ ControlPickerMenu::ControlPickerMenu(QWidget* pParent)
             tr("Sort hotcues by position (remove offsets)"),
             pHotcueMainMenu);
 
+    QMenu* pMemoryCueMenu = addSubmenu(tr("Memory Cues"));
+    addDeckAndSamplerControl("memory_cue_set",
+            tr("Set Memory Cue"),
+            tr("Save the play position or the active loop as memory cue"),
+            pMemoryCueMenu);
+    addDeckAndSamplerControl("memory_cue_goto_prev",
+            tr("Jump To Previous Memory Cue"),
+            tr("Jump to the previous memory cue and keep playing"),
+            pMemoryCueMenu);
+    addDeckAndSamplerControl("memory_cue_goto_next",
+            tr("Jump To Next Memory Cue"),
+            tr("Jump to the next memory cue and keep playing"),
+            pMemoryCueMenu);
+    addDeckAndSamplerControl("memory_cue_call_prev",
+            tr("Call Previous Memory Cue"),
+            tr("Jump to the previous memory cue, pause and set the main cue there"),
+            pMemoryCueMenu);
+    addDeckAndSamplerControl("memory_cue_call_next",
+            tr("Call Next Memory Cue"),
+            tr("Jump to the next memory cue, pause and set the main cue there"),
+            pMemoryCueMenu);
+    addDeckAndSamplerControl("memory_cue_delete",
+            tr("Delete Nearest Memory Cue"),
+            tr("Delete the nearest memory cue within a beat of the play position"),
+            pMemoryCueMenu);
+
     const QString hotcueActivateTitle = tr("Hotcue %1");
     const QString hotcueClearTitle = tr("Clear Hotcue %1");
     const QString hotcueSetTitle = tr("Set Hotcue %1");
@@ -789,6 +815,32 @@ ControlPickerMenu::ControlPickerMenu(QWidget* pParent)
     addDeckControl("loop_double", tr("Loop Double"), tr("Double the loop length"), pLoopMenu);
 
     // Beat Jump / Loop Move
+    QMenu* pTimelineMenu = addSubmenu(tr("Musical Timeline"));
+    addDeckControl("phrase_select_prev",
+            tr("Select Previous Section"),
+            tr("Select the previous prepared section without moving playback."),
+            pTimelineMenu);
+    addDeckControl("phrase_select_next",
+            tr("Select Next Section"),
+            tr("Select the next prepared section without moving playback."),
+            pTimelineMenu);
+    addDeckControl("phrase_selected",
+            tr("Selected Section"),
+            tr("Number of the selected section, or zero when no section is selected."),
+            pTimelineMenu);
+    addDeckControl("phrase_valid",
+            tr("Sections Available"),
+            tr("A visible timeline contains prepared sections."),
+            pTimelineMenu);
+    addDeckControl("bar_phase_valid",
+            tr("Bar Position Known"),
+            tr("The playback position is within a numbered bar."),
+            pTimelineMenu);
+    addDeckControl("bar_number",
+            tr("Current Bar"),
+            tr("Number of the current bar, or zero for an unknown position or pickup."),
+            pTimelineMenu);
+
     QMenu* pBeatJumpMenu = addSubmenu(tr("Beat Jump / Loop Move"));
     QString beatJumpForwardTitle = tr("Jump / Move Loop Forward %1 Beats");
     QString beatJumpBackwardTitle = tr("Jump / Move Loop Backward %1 Beats");

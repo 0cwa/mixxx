@@ -35,6 +35,7 @@ protobuf_generate(
     beats.proto
     headers.proto
     keys.proto
+    musicaltimeline.proto
     skin.proto
     waveform.proto
 )

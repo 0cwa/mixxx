@@ -1,0 +1,25 @@
+name: bungee
+buildsystem: simple
+build-commands:
+  - cp mixxx-bungee-static.cmake CMakeLists.txt
+  - cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/app
+  - cmake --build build --parallel "${FLATPAK_BUILDER_N_JOBS}"
+  - cmake --install build
+sources:
+  - type: git
+    url: https://github.com/kupix/bungee.git
+    commit: 7354c0c62652dd85af90fddfeec307881f3b4252
+    disable-submodules: true
+  - type: git
+    url: https://gitlab.com/libeigen/eigen.git
+    commit: c29c800126982c561e8d0b9255dc65474cd98de3
+    dest: submodules/eigen
+    disable-submodules: true
+  - type: git
+    url: https://bitbucket.org/jpommier/pffft.git
+    commit: 02fe7715a5bf8bfd914681c53429600f94e0f536
+    dest: submodules/pffft
+    disable-submodules: true
+  - type: file
+    path: bungee-static.CMakeLists.txt
+    dest-filename: mixxx-bungee-static.cmake

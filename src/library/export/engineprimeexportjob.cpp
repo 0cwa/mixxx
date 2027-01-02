@@ -424,164 +424,8 @@ EnginePrimeExportJob::EnginePrimeExportJob(
         QObject* parent,
         TrackCollectionManager* pTrackCollectionManager,
         QSharedPointer<EnginePrimeExportRequest> pRequest)
-        : QThread{parent},
-          m_pTrackCollectionManager(pTrackCollectionManager),
+        : LibraryExportJob(parent, pTrackCollectionManager),
           m_pRequest{pRequest} {
-    // Must be collocated with the TrackCollectionManager.
-    if (parent != nullptr) {
-        DEBUG_ASSERT_QOBJECT_THREAD_AFFINITY(m_pTrackCollectionManager);
-    } else {
-        DEBUG_ASSERT(m_pTrackCollectionManager);
-        moveToThread(m_pTrackCollectionManager->thread());
-    }
-}
-
-// out-of-line declaration because we can't generate dtor in
-// header with unique_ptr's of incomplete types.
-EnginePrimeExportJob::~EnginePrimeExportJob() = default;
-
-void EnginePrimeExportJob::loadIds(const QSet<CrateId>& crateIds, const QSet<int>& playlistIds) {
-    DEBUG_ASSERT_QOBJECT_THREAD_AFFINITY(m_pTrackCollectionManager);
-
-    if (crateIds.isEmpty() && playlistIds.isEmpty()) {
-        // No explicit crate or playlist ids specified, meaning we want to
-        // export the whole library, plus all non-empty crates.  Start by
-        // building a list of unique track refs from all directories in the
-        // library.
-        qDebug() << "Loading all track refs and crate ids...";
-        QSet<TrackRef> trackRefs;
-        const auto dirInfos = m_pTrackCollectionManager->internalCollection()
-                                      ->getDirectoryDAO()
-                                      .loadAllDirectories();
-        for (const mixxx::FileInfo& dirInfo : dirInfos) {
-            const auto trackRefsFromDir = m_pTrackCollectionManager
-                                                  ->internalCollection()
-                                                  ->getTrackDAO()
-                                                  .getAllTrackRefs(dirInfo.toQDir());
-            for (const auto& trackRef : trackRefsFromDir) {
-                trackRefs.insert(trackRef);
-            }
-        }
-        m_trackRefs = QList<TrackRef>{trackRefs.begin(), trackRefs.end()};
-
-        qDebug() << "Identified" << m_trackRefs.size() << " tracks to export";
-
-        // Convert a list of track refs to a list of track ids, and use that
-        // to identify all crates that contain those tracks.
-        QList<TrackId> trackIds;
-        for (const auto& trackRef : trackRefs) {
-            trackIds.append(trackRef.getId());
-        }
-        auto crateIdsOfTracks = m_pTrackCollectionManager->internalCollection()
-                                        ->crates()
-                                        .collectCrateIdsOfTracks(trackIds);
-        m_crateIds = QList<CrateId>{crateIdsOfTracks.begin(), crateIdsOfTracks.end()};
-        qDebug() << "Identified" << m_crateIds.size() << " crates to export";
-
-        // Just export all playlists.
-        m_playlistIdsAndNames = m_pTrackCollectionManager->internalCollection()
-                                        ->getPlaylistDAO()
-                                        .getPlaylists(PlaylistDAO::PLHT_NOT_HIDDEN);
-        qDebug() << "Identified" << m_playlistIdsAndNames.size() << " playlists to export";
-    } else {
-        // Explicit crates/playlists have been specified to export.
-        qDebug() << "Loading track refs from" << crateIds.size()
-                 << "crate(s) and" << playlistIds.size() << "playlist(s)";
-        m_crateIds = QList<CrateId>{crateIds.begin(), crateIds.end()};
-        qDebug() << "Identified" << m_crateIds.size() << " crates to export";
-
-        for (auto&& playlistIdAndName : m_pTrackCollectionManager
-                        ->internalCollection()
-                        ->getPlaylistDAO()
-                        .getPlaylists(PlaylistDAO::PLHT_NOT_HIDDEN)) {
-            if (playlistIds.contains(playlistIdAndName.first)) {
-                m_playlistIdsAndNames.append(playlistIdAndName);
-            }
-        }
-        qDebug() << "Identified" << m_playlistIdsAndNames.size() << " playlists to export";
-
-        // Identify track refs from the specified crates and playlists.
-        QSet<TrackRef> trackRefs;
-        for (const auto& crateId : crateIds) {
-            auto result = m_pTrackCollectionManager->internalCollection()
-                                  ->crates()
-                                  .selectCrateTracksSorted(crateId);
-            while (result.next()) {
-                const auto trackId = result.trackId();
-                const auto location = m_pTrackCollectionManager->internalCollection()
-                                              ->getTrackDAO()
-                                              .getTrackLocation(trackId);
-                trackRefs.insert(TrackRef::fromFilePath(location, trackId));
-            }
-        }
-
-        for (const auto& playlistId : playlistIds) {
-            const auto trackIds =
-                    m_pTrackCollectionManager->internalCollection()
-                            ->getPlaylistDAO()
-                            .getTrackIds(playlistId);
-            for (auto&& trackId : trackIds) {
-                const auto location = m_pTrackCollectionManager->internalCollection()
-                                              ->getTrackDAO()
-                                              .getTrackLocation(trackId);
-                trackRefs.insert(TrackRef::fromFilePath(location, trackId));
-            }
-        }
-
-        m_trackRefs = QList<TrackRef>{trackRefs.begin(), trackRefs.end()};
-        qDebug() << "Identified" << m_trackRefs.size() << " tracks to export";
-    }
-}
-
-void EnginePrimeExportJob::loadTrack(const TrackRef& trackRef) {
-    DEBUG_ASSERT_QOBJECT_THREAD_AFFINITY(m_pTrackCollectionManager);
-
-    // Load the track.
-    qDebug() << "Loading track" << trackRef << "...";
-    m_pLastLoadedTrack = m_pTrackCollectionManager->getTrackByRef(trackRef);
-
-    // Load high-resolution waveform from analysis info.
-    auto& analysisDao = m_pTrackCollectionManager->internalCollection()->getAnalysisDAO();
-    const auto waveformAnalyses = analysisDao.getAnalysesForTrackByType(
-            m_pLastLoadedTrack->getId(), AnalysisDao::TYPE_WAVEFORM);
-    if (!waveformAnalyses.isEmpty()) {
-        const auto& waveformAnalysis = waveformAnalyses.first();
-        m_pLastLoadedWaveform.reset(
-                WaveformFactory::loadWaveformFromAnalysis(waveformAnalysis));
-    } else {
-        m_pLastLoadedWaveform.reset();
-    }
-}
-
-void EnginePrimeExportJob::loadCrate(const CrateId& crateId) {
-    DEBUG_ASSERT_QOBJECT_THREAD_AFFINITY(m_pTrackCollectionManager);
-
-    // Load crate details.
-    qDebug() << "Loading crate" << crateId << "...";
-    m_pTrackCollectionManager->internalCollection()->crates().readCrateById(
-            crateId, &m_lastLoadedCrate);
-
-    // Loop through all track ids in this crate and add to a list.
-    auto result = m_pTrackCollectionManager->internalCollection()
-                          ->crates()
-                          .selectCrateTracksSorted(crateId);
-    m_lastLoadedCrateTrackIds.clear();
-    while (result.next()) {
-        m_lastLoadedCrateTrackIds.append(result.trackId());
-    }
-}
-
-void EnginePrimeExportJob::loadPlaylist(int playlistId, const QString& playlistName) {
-    DEBUG_ASSERT_QOBJECT_THREAD_AFFINITY(m_pTrackCollectionManager);
-
-    // Load playlist details.
-    qDebug() << "Loading playlist" << playlistId << "(" << playlistName << ")" << "...";
-    m_lastLoadedPlaylistId = playlistId;
-    m_lastLoadedPlaylistName = playlistName;
-    m_lastLoadedPlaylistTrackIds =
-            m_pTrackCollectionManager->internalCollection()
-                    ->getPlaylistDAO()
-                    .getTrackIdsInPlaylistOrder(playlistId);
 }
 
 void EnginePrimeExportJob::run() {
@@ -589,14 +433,7 @@ void EnginePrimeExportJob::run() {
     QDir().mkpath(m_pRequest->musicFilesDir.path());
 
     // Load ids of tracks, crates, and playlists to export.
-    // Note that loading must happen on the same thread as the track collection
-    // manager, which is not the same as this method's worker thread.
-    QMetaObject::invokeMethod(
-            this,
-            "loadIds",
-            Qt::BlockingQueuedConnection,
-            Q_ARG(QSet<CrateId>, m_pRequest->crateIdsToExport),
-            Q_ARG(QSet<int>, m_pRequest->playlistIdsToExport));
+    fetchIds(*m_pRequest);
 
     // Measure progress as one 'count' for each track, each crate, plus some
     // additional counts for various other operations.
@@ -638,20 +475,19 @@ void EnginePrimeExportJob::run() {
 
     for (const auto& trackRef : std::as_const(m_trackRefs)) {
         // Load each track.
-        // Note that loading must happen on the same thread as the track collection
-        // manager, which is not the same as this method's worker thread.
-        QMetaObject::invokeMethod(
-                this,
-                "loadTrack",
-                Qt::BlockingQueuedConnection,
-                Q_ARG(TrackRef, trackRef));
+        const bool isAvailable = fetchTrack(trackRef);
 
-        if (m_cancellationRequested.loadAcquire() != 0) {
-            qInfo() << "Cancelling export";
+        if (isCancelled()) {
             return;
         }
 
-        DEBUG_ASSERT(m_pLastLoadedTrack != nullptr);
+        if (!isAvailable) {
+            // It isn't added to any crates or playlists either
+            qWarning() << "Skipping unavailable track" << trackRef;
+            ++currProgress;
+            emit jobProgress(currProgress);
+            continue;
+        }
 
         qInfo() << "Exporting track" << m_pLastLoadedTrack->getId().toString()
                 << "at" << m_pLastLoadedTrack->getFileInfo().location() << "...";
@@ -745,16 +581,9 @@ void EnginePrimeExportJob::run() {
     // Export all Mixxx crates
     for (const CrateId& crateId : std::as_const(m_crateIds)) {
         // Load the current crate.
-        // Note that loading must happen on the same thread as the track collection
-        // manager, which is not the same as this method's worker thread.
-        QMetaObject::invokeMethod(
-                this,
-                "loadCrate",
-                Qt::BlockingQueuedConnection,
-                Q_ARG(CrateId, crateId));
+        fetchCrate(crateId);
 
-        if (m_cancellationRequested.loadAcquire() != 0) {
-            qInfo() << "Cancelling export";
+        if (isCancelled()) {
             return;
         }
 
@@ -781,17 +610,9 @@ void EnginePrimeExportJob::run() {
     // Export all Mixxx playlists
     for (const auto& idAndName : std::as_const(m_playlistIdsAndNames)) {
         // Load the current crate.
-        // Note that loading must happen on the same thread as the track collection
-        // manager, which is not the same as this method's worker thread.
-        QMetaObject::invokeMethod(
-                this,
-                "loadPlaylist",
-                Qt::BlockingQueuedConnection,
-                Q_ARG(int, idAndName.first),
-                Q_ARG(QString, idAndName.second));
+        fetchPlaylist(idAndName.first, idAndName.second);
 
-        if (m_cancellationRequested.loadAcquire() != 0) {
-            qInfo() << "Cancelling export";
+        if (isCancelled()) {
             return;
         }
 
@@ -817,13 +638,12 @@ void EnginePrimeExportJob::run() {
     }
 
     qInfo() << "Engine DJ Export Job completed successfully - Num tracks ="
-            << m_trackRefs.size() << ", num crates =" << m_crateIds.size()
+            << mixxxToExtTrackMap.size() << ", num crates =" << m_crateIds.size()
             << ", num playlists =" << m_playlistIdsAndNames.size();
-    emit completed(m_trackRefs.size(), m_crateIds.size(), m_playlistIdsAndNames.size());
-}
-
-void EnginePrimeExportJob::slotCancel() {
-    m_cancellationRequested = 1;
+    emit completed(mixxxToExtTrackMap.size(),
+            m_crateIds.size(),
+            m_playlistIdsAndNames.size(),
+            m_trackRefs.size() - mixxxToExtTrackMap.size());
 }
 
 } // namespace mixxx

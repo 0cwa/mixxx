@@ -211,6 +211,23 @@ TEST_F(GlobalTrackCacheTest, concurrentDelete) {
     workerThread.wait();
 }
 
+TEST_F(GlobalTrackCacheTest, ReusingACachedTrackDoesNotReleaseAnotherPendingLoad) {
+    const auto file = mixxx::FileAccess(mixxx::FileInfo(getTestFile(QStringLiteral(".flac"))));
+    auto cached = GlobalTrackCacheResolver(file).getTrack();
+    ASSERT_TRUE(cached);
+    auto pending = GlobalTrackCacheResolver(
+            mixxx::FileAccess(mixxx::FileInfo(getTestFile(QStringLiteral(".ogg")))));
+    ASSERT_EQ(pending.getLookupResult(), GlobalTrackCacheLookupResult::Miss);
+    // The pending resolver and cache both own this incomplete track.
+    ASSERT_EQ(2, pending.getTrack().use_count());
+    EXPECT_EQ(GlobalTrackCacheResolver(file).getTrack(), cached);
+    EXPECT_EQ(2, pending.getTrack().use_count());
+    auto reimport = GlobalTrackCacheResolver(file);
+    ASSERT_EQ(reimport.getLookupResult(), GlobalTrackCacheLookupResult::Hit);
+    reimport.initTrackIdAndUnlockCache(TrackId(QVariant(1)));
+    EXPECT_EQ(2, pending.getTrack().use_count());
+}
+
 TEST_F(GlobalTrackCacheTest, evictWhileMoving) {
     ASSERT_TRUE(GlobalTrackCacheLocker().isEmpty());
 

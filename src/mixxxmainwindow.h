@@ -13,6 +13,9 @@ class ControlObject;
 class DlgDeveloperTools;
 class DlgPreferences;
 class DlgKeywheel;
+#ifdef __STEM_CONVERSION__
+class DlgStemConversion;
+#endif
 class GuiTick;
 class LaunchImage;
 class VisualsManager;
@@ -27,9 +30,7 @@ namespace skin {
 class SkinLoader;
 }
 
-#ifdef __ENGINEPRIME__
 class LibraryExporter;
-#endif
 
 } // namespace mixxx
 
@@ -62,6 +63,9 @@ class MixxxMainWindow : public QMainWindow {
     void slotFileLoadSongPlayer(int deck);
     /// show the preferences dialog
     void slotOptionsPreferences();
+#ifdef __STEM_CONVERSION__
+    void slotShowStemConversionDialog();
+#endif
     /// show the about dialog
     void slotHelpAbout();
     /// show popup with library scan results
@@ -152,10 +156,12 @@ class MixxxMainWindow : public QMainWindow {
     DlgPreferences* m_pPrefDlg;
     parented_ptr<DlgKeywheel> m_pKeywheel;
 
-#ifdef __ENGINEPRIME__
+#ifdef __STEM_CONVERSION__
+    parented_ptr<DlgStemConversion> m_pStemConversionDlg;
+#endif
+
     // Library exporter
     std::unique_ptr<mixxx::LibraryExporter> m_pLibraryExporter;
-#endif
 
     mixxx::preferences::Tooltips m_toolTipsCfg;
 

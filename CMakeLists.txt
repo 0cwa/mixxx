@@ -1261,6 +1261,11 @@ add_library(
   STATIC
   EXCLUDE_FROM_ALL
   src/analyzer/analyzerbeats.cpp
+  src/analyzer/phraseboundary.cpp
+  src/analyzer/phrasefeatures.cpp
+  src/analyzer/phrasemeter.cpp
+  src/analyzer/phrasemodel.cpp
+  src/analyzer/phrasesource.cpp
   src/analyzer/analyzerebur128.cpp
   src/analyzer/analyzergain.cpp
   src/analyzer/analyzerkey.cpp
@@ -1494,6 +1499,9 @@ add_library(
   src/library/coverartutils.cpp
   src/library/dateformatbroadcaster.cpp
   src/library/dao/analysisdao.cpp
+  src/library/dao/trackstructuredao.cpp
+  src/library/timelineeditor.cpp
+  src/library/timelinereader.cpp
   src/library/dao/autodjcratesdao.cpp
   src/library/dao/cuedao.cpp
   src/library/dao/directorydao.cpp
@@ -1507,13 +1515,18 @@ add_library(
   src/library/dlgcoverartfullsize.ui
   src/library/dlgtagfetcher.cpp
   src/library/dlgtagfetcher.ui
+  src/library/dlgmusicaltimeline.cpp
   src/library/dlgtrackinfo.cpp
   src/library/dlgtrackinfo.ui
   src/library/dlgtrackinfomulti.cpp
   src/library/dlgtrackinfomulti.ui
   src/library/dlgtrackmetadataexport.cpp
   src/library/export/coverartcopyworker.cpp
+  src/library/export/dlglibraryexport.cpp
   src/library/export/dlgtrackexport.ui
+  src/library/export/libraryexporter.cpp
+  src/library/export/libraryexportjob.cpp
+  src/library/export/rekordboxexportjob.cpp
   src/library/export/trackexportdlg.cpp
   src/library/export/trackexportwizard.cpp
   src/library/export/trackexportworker.cpp
@@ -1546,7 +1559,22 @@ add_library(
   src/library/recording/dlgrecording.cpp
   src/library/recording/dlgrecording.ui
   src/library/recording/recordingfeature.cpp
+  src/library/rekordbox/rekordboxanlzreader.cpp
+  src/library/rekordbox/rekordboxanlzwriter.cpp
+  src/library/rekordbox/rekordboxconverter.cpp
+  src/library/rekordbox/rekordboxdevicewriter.cpp
+  src/library/rekordbox/rekordboxexport.cpp
   src/library/rekordbox/rekordboxfeature.cpp
+  src/library/rekordbox/rekordboximporter.cpp
+  src/library/rekordbox/rekordboximporthistory.cpp
+  src/library/rekordbox/rekordboxlibrary.cpp
+  src/library/rekordbox/rekordboxonelibrarywriter.cpp
+  src/library/rekordbox/rekordboxpdbreader.cpp
+  src/library/rekordbox/rekordboxpdbwriter.cpp
+  src/library/rekordbox/rekordboxsqlreader.cpp
+  src/library/rekordbox/rekordboxxmlreader.cpp
+  src/library/rekordbox/rekordboxxmlwriter.cpp
+  src/library/rekordbox/sqlcipher.cpp
   src/library/rhythmbox/rhythmboxfeature.cpp
   src/library/scanner/importfilestask.cpp
   src/library/scanner/libraryscanner.cpp
@@ -1596,6 +1624,7 @@ add_library(
   src/mixer/microphone.cpp
   src/mixer/playerinfo.cpp
   src/mixer/playermanager.cpp
+  src/mixer/timelinedeck.cpp
   src/mixer/previewdeck.cpp
   src/mixer/sampler.cpp
   src/mixer/samplerbank.cpp
@@ -1721,6 +1750,8 @@ add_library(
   src/track/taglib/trackmetadata_mp4.cpp
   src/track/taglib/trackmetadata_riff.cpp
   src/track/taglib/trackmetadata_xiph.cpp
+  src/track/musicaltimeline.cpp
+  src/track/musicaltimelinecodec.cpp
   src/track/track.cpp
   src/track/trackinfo.cpp
   src/track/trackmetadata.cpp
@@ -1816,6 +1847,8 @@ add_library(
   src/waveform/visualplayposition.cpp
   src/waveform/visualsmanager.cpp
   src/waveform/vsyncthread.cpp
+  src/waveform/timelinelayout.cpp
+  src/waveform/timelineoverview.cpp
   src/waveform/waveform.cpp
   src/waveform/waveformfactory.cpp
   src/waveform/waveformmarklabel.cpp
@@ -1902,6 +1935,7 @@ add_library(
   src/widget/wstarrating.cpp
   src/widget/wstatuslight.cpp
   src/widget/wtime.cpp
+  src/widget/wtimelinestrip.cpp
   src/widget/wtrackmenu.cpp
   src/widget/wtrackproperty.cpp
   src/widget/wtracktableview.cpp
@@ -2397,6 +2431,40 @@ target_compile_definitions(
   PUBLIC MIXXX_INSTALL_LICENSEDIR="${MIXXX_INSTALL_LICENSEDIR}"
 )
 
+# Optional user-local Linux installs use CMake's runtime dependency scanner to
+# stage the small set of optional libraries that are commonly available in a
+# build toolbox but absent from the host. System libraries remain excluded.
+cmake_dependent_option(
+  MIXXX_INSTALL_RUNTIME_DEPENDENCIES
+  "Install selected non-system runtime dependencies for a user-local install"
+  OFF
+  "UNIX AND NOT APPLE"
+  OFF
+)
+
+if(MIXXX_INSTALL_RUNTIME_DEPENDENCIES)
+  # CMake's runtime dependency scanner does not use CMAKE_PREFIX_PATH when
+  # resolving ELF dependencies. Pass the library directories from custom
+  # prefixes so user-local installs can stage optional libraries such as
+  # ONNX Runtime.
+  set(MIXXX_RUNTIME_DEPENDENCY_DIRECTORIES "")
+  foreach(MIXXX_RUNTIME_PREFIX IN LISTS CMAKE_PREFIX_PATH)
+    foreach(
+      MIXXX_RUNTIME_LIBDIR
+      "${MIXXX_RUNTIME_PREFIX}/lib"
+      "${MIXXX_RUNTIME_PREFIX}/lib64"
+    )
+      if(IS_DIRECTORY "${MIXXX_RUNTIME_LIBDIR}")
+        list(
+          APPEND MIXXX_RUNTIME_DEPENDENCY_DIRECTORIES
+          "${MIXXX_RUNTIME_LIBDIR}"
+        )
+      endif()
+    endforeach()
+  endforeach()
+  list(REMOVE_DUPLICATES MIXXX_RUNTIME_DEPENDENCY_DIRECTORIES)
+endif()
+
 if(WIN32)
   target_compile_definitions(mixxx-lib PUBLIC __WINDOWS__)
 
@@ -2636,11 +2704,35 @@ if(WIN32)
 endif()
 
 if(NOT ANDROID)
-  install(
-    TARGETS mixxx
-    RUNTIME DESTINATION "${MIXXX_INSTALL_BINDIR}"
-    BUNDLE DESTINATION .
-  )
+  if(MIXXX_INSTALL_RUNTIME_DEPENDENCIES)
+    # The wrapper invokes the generated runtime dependency script explicitly
+    # after a plain CMake install has completed in its disposable prefix.
+    # Keeping this script out of the install rules prevents direct
+    # `cmake --install` calls from entering the wrapper-only staging path.
+    install(
+      TARGETS mixxx
+      RUNTIME DESTINATION "${MIXXX_INSTALL_BINDIR}"
+      BUNDLE DESTINATION .
+    )
+    # Keep the target install rule, but run the allowlisted scanner from a
+    # generated script so it can preserve complete SONAME symlink chains with
+    # file(INSTALL ... FOLLOW_SYMLINK_CHAIN).
+    set(
+      MIXXX_RUNTIME_DEPENDENCY_INSTALL_SCRIPT
+      "${CMAKE_CURRENT_BINARY_DIR}/InstallMixxxRuntimeDependencies.cmake"
+    )
+    configure_file(
+      "${CMAKE_CURRENT_SOURCE_DIR}/cmake/InstallMixxxRuntimeDependencies.cmake.in"
+      "${MIXXX_RUNTIME_DEPENDENCY_INSTALL_SCRIPT}"
+      @ONLY
+    )
+  else()
+    install(
+      TARGETS mixxx
+      RUNTIME DESTINATION "${MIXXX_INSTALL_BINDIR}"
+      BUNDLE DESTINATION .
+    )
+  endif()
 
   # Skins
   install(
@@ -2729,6 +2821,7 @@ add_custom_command(
 )
 
 add_custom_target(mixxx_pack_license ALL DEPENDS "${MIXXX_PACK_LICENSE_FILE}")
+add_dependencies(mixxx mixxx_pack_license)
 
 set_property(
   DIRECTORY
@@ -3038,6 +3131,7 @@ if(FFMPEG)
 endif()
 
 # STEM file support
+option(MIXXX_FLATPAK "Build for the Flatpak sandbox" OFF)
 default_option(STEM "STEM file support" "FFmpeg_FOUND;FFMPEG")
 if(STEM)
   if(NOT FFMPEG)
@@ -3060,6 +3154,361 @@ if(STEM)
       PRIVATE src/waveform/renderers/allshader/waveformrendererstem.cpp
     )
   endif()
+
+  # ONNX Runtime - STEMS CONVERSION. Distributions export several different
+  # target names, so discover an existing target first and only fall back to
+  # a manually imported library when no package target is available.
+  find_package(ONNXRuntime CONFIG QUIET)
+  set(MIXXX_ONNX_RUNTIME_TARGET "")
+  foreach(
+    MIXXX_ONNX_RUNTIME_CANDIDATE
+    IN
+    ITEMS
+      ONNX::Runtime
+      ONNXRuntime::ONNXRuntime
+      onnxruntime::onnxruntime
+      onnxruntime
+  )
+    if(TARGET ${MIXXX_ONNX_RUNTIME_CANDIDATE})
+      set(MIXXX_ONNX_RUNTIME_TARGET ${MIXXX_ONNX_RUNTIME_CANDIDATE})
+      break()
+    endif()
+  endforeach()
+
+  if(NOT MIXXX_ONNX_RUNTIME_TARGET)
+    find_library(ONNXRUNTIME_LIBRARY NAMES onnxruntime libonnxruntime)
+    find_path(
+      ONNXRUNTIME_INCLUDE_DIR
+      NAMES onnxruntime_cxx_api.h
+      PATH_SUFFIXES onnxruntime
+    )
+
+    if(ONNXRUNTIME_LIBRARY AND ONNXRUNTIME_INCLUDE_DIR)
+      add_library(mixxx_onnxruntime UNKNOWN IMPORTED GLOBAL)
+      set_target_properties(
+        mixxx_onnxruntime
+        PROPERTIES
+          IMPORTED_LOCATION "${ONNXRUNTIME_LIBRARY}"
+          INTERFACE_INCLUDE_DIRECTORIES "${ONNXRUNTIME_INCLUDE_DIR}"
+      )
+      set(MIXXX_ONNX_RUNTIME_TARGET mixxx_onnxruntime)
+    endif()
+  endif()
+
+  if(MIXXX_ONNX_RUNTIME_TARGET)
+    set(STEM_CONVERSION TRUE)
+    message(
+      STATUS
+      "ONNX Runtime target '${MIXXX_ONNX_RUNTIME_TARGET}' found. Enabling STEM conversion support."
+    )
+  else()
+    set(STEM_CONVERSION FALSE)
+    message(
+      STATUS
+      "ONNX Runtime not found. STEM conversion support will be disabled."
+    )
+  endif()
+
+  if(STEM_CONVERSION)
+    if(MIXXX_FLATPAK)
+      target_compile_definitions(mixxx-lib PRIVATE MIXXX_FLATPAK)
+    endif()
+    target_compile_definitions(
+      mixxx-lib
+      PUBLIC
+        __STEM_CONVERSION__
+        MIXXX_STEM_MODEL_SOURCE_RESOURCE_PATH="${CMAKE_CURRENT_SOURCE_DIR}/res"
+    )
+
+    target_link_libraries(mixxx-lib PUBLIC ${MIXXX_ONNX_RUNTIME_TARGET})
+
+    target_sources(
+      mixxx-lib
+      PRIVATE
+        src/stems/stemconverter.cpp
+        src/stems/stemconversionmanager.cpp
+        src/stems/dlgstemconversion.cpp
+        src/widget/dlgstemconversionoptions.cpp
+    )
+  endif()
+endif()
+
+set(
+  MIXXX_STEM_MODEL_MANIFEST
+  "${CMAKE_CURRENT_SOURCE_DIR}/models/htdemucs.onnx.manifest.json"
+)
+if(NOT EXISTS "${MIXXX_STEM_MODEL_MANIFEST}")
+  message(
+    FATAL_ERROR
+    "Stem model manifest is missing: ${MIXXX_STEM_MODEL_MANIFEST}"
+  )
+endif()
+file(READ "${MIXXX_STEM_MODEL_MANIFEST}" MIXXX_STEM_MODEL_MANIFEST_JSON)
+string(
+  JSON MIXXX_STEM_MODEL_NAME
+  ERROR_VARIABLE MIXXX_STEM_MODEL_MANIFEST_ERROR
+  GET "${MIXXX_STEM_MODEL_MANIFEST_JSON}"
+  filename
+)
+if(NOT MIXXX_STEM_MODEL_MANIFEST_ERROR STREQUAL "NOTFOUND")
+  message(
+    FATAL_ERROR
+    "Could not read the filename from the Stem model manifest: ${MIXXX_STEM_MODEL_MANIFEST_ERROR}"
+  )
+endif()
+string(
+  JSON MIXXX_STEM_MODEL_SIZE
+  ERROR_VARIABLE MIXXX_STEM_MODEL_MANIFEST_ERROR
+  GET "${MIXXX_STEM_MODEL_MANIFEST_JSON}"
+  size_bytes
+)
+if(NOT MIXXX_STEM_MODEL_MANIFEST_ERROR STREQUAL "NOTFOUND")
+  message(
+    FATAL_ERROR
+    "Could not read the size from the Stem model manifest: ${MIXXX_STEM_MODEL_MANIFEST_ERROR}"
+  )
+endif()
+string(
+  JSON MIXXX_STEM_MODEL_SHA256
+  ERROR_VARIABLE MIXXX_STEM_MODEL_MANIFEST_ERROR
+  GET "${MIXXX_STEM_MODEL_MANIFEST_JSON}"
+  sha256
+)
+if(NOT MIXXX_STEM_MODEL_MANIFEST_ERROR STREQUAL "NOTFOUND")
+  message(
+    FATAL_ERROR
+    "Could not read the SHA-256 from the Stem model manifest: ${MIXXX_STEM_MODEL_MANIFEST_ERROR}"
+  )
+endif()
+
+if(STEM_CONVERSION)
+  target_compile_definitions(
+    mixxx-lib
+    PUBLIC
+      MIXXX_STEM_MODEL_NAME="${MIXXX_STEM_MODEL_NAME}"
+      MIXXX_STEM_MODEL_EXPECTED_SIZE=${MIXXX_STEM_MODEL_SIZE}
+      MIXXX_STEM_MODEL_EXPECTED_SHA256="${MIXXX_STEM_MODEL_SHA256}"
+  )
+endif()
+
+set(
+  MIXXX_STEM_MODEL_DEFAULT
+  "${CMAKE_CURRENT_SOURCE_DIR}/models/${MIXXX_STEM_MODEL_NAME}"
+)
+set(MIXXX_STEM_LFS_POINTER_HEADER "version https://git-lfs.github.com/spec/v1")
+function(mixxx_stem_model_path_has_symlink_component model_path result_variable)
+  set(path_to_check "${model_path}")
+  while(NOT path_to_check STREQUAL "")
+    if(IS_SYMLINK "${path_to_check}")
+      set(${result_variable} TRUE PARENT_SCOPE)
+      return()
+    endif()
+    get_filename_component(parent_path "${path_to_check}" DIRECTORY)
+    if(parent_path STREQUAL path_to_check)
+      break()
+    endif()
+    set(path_to_check "${parent_path}")
+  endwhile()
+  set(${result_variable} FALSE PARENT_SCOPE)
+endfunction()
+function(mixxx_stem_model_is_lfs_pointer model_file result_variable)
+  set(${result_variable} FALSE PARENT_SCOPE)
+  if(
+    NOT EXISTS "${model_file}"
+    OR IS_DIRECTORY "${model_file}"
+    OR IS_SYMLINK "${model_file}"
+  )
+    return()
+  endif()
+
+  file(READ "${model_file}" model_prefix LIMIT 64)
+  string(
+    FIND "${model_prefix}"
+    "${MIXXX_STEM_LFS_POINTER_HEADER}"
+    header_offset
+  )
+  if(header_offset EQUAL 0)
+    set(${result_variable} TRUE PARENT_SCOPE)
+  endif()
+endfunction()
+
+function(mixxx_stem_model_matches_manifest model_file result_variable)
+  set(${result_variable} FALSE PARENT_SCOPE)
+  if(
+    NOT EXISTS "${model_file}"
+    OR IS_DIRECTORY "${model_file}"
+    OR IS_SYMLINK "${model_file}"
+  )
+    return()
+  endif()
+
+  file(SIZE "${model_file}" model_size)
+  if(NOT model_size EQUAL MIXXX_STEM_MODEL_SIZE)
+    return()
+  endif()
+
+  file(SHA256 "${model_file}" model_sha256)
+  if(NOT model_sha256 STREQUAL MIXXX_STEM_MODEL_SHA256)
+    return()
+  endif()
+
+  set(${result_variable} TRUE PARENT_SCOPE)
+endfunction()
+
+set(MIXXX_STEM_MODEL_DEFAULT_IS_LFS_POINTER FALSE)
+mixxx_stem_model_is_lfs_pointer(
+  "${MIXXX_STEM_MODEL_DEFAULT}"
+  MIXXX_STEM_MODEL_DEFAULT_IS_LFS_POINTER
+)
+set(MIXXX_STEM_MODEL_DEFAULT_MATCHES_MANIFEST FALSE)
+if(NOT MIXXX_STEM_MODEL_DEFAULT_IS_LFS_POINTER)
+  mixxx_stem_model_matches_manifest(
+    "${MIXXX_STEM_MODEL_DEFAULT}"
+    MIXXX_STEM_MODEL_DEFAULT_MATCHES_MANIFEST
+  )
+endif()
+if(NOT DEFINED MIXXX_STEM_MODEL_FILE)
+  set(
+    MIXXX_STEM_MODEL_FILE
+    ""
+    CACHE FILEPATH
+    "Path to a package-owned htdemucs.onnx model to install"
+  )
+  if(STEM_CONVERSION AND MIXXX_STEM_MODEL_DEFAULT_MATCHES_MANIFEST)
+    set(
+      MIXXX_STEM_MODEL_FILE
+      "${MIXXX_STEM_MODEL_DEFAULT}"
+      CACHE FILEPATH
+      "Path to a package-owned htdemucs.onnx model to install"
+      FORCE
+    )
+  endif()
+endif()
+if(MIXXX_STEM_MODEL_FILE)
+  if(ANDROID OR IOS)
+    message(
+      FATAL_ERROR
+      "Package-owned STEM models are only supported on desktop platforms"
+    )
+  endif()
+  if(NOT STEM_CONVERSION)
+    message(
+      FATAL_ERROR
+      "MIXXX_STEM_MODEL_FILE requires STEM conversion support"
+    )
+  endif()
+  if(
+    NOT EXISTS "${MIXXX_STEM_MODEL_FILE}"
+    OR IS_DIRECTORY "${MIXXX_STEM_MODEL_FILE}"
+    OR IS_SYMLINK "${MIXXX_STEM_MODEL_FILE}"
+  )
+    message(
+      FATAL_ERROR
+      "MIXXX_STEM_MODEL_FILE is not a regular file: ${MIXXX_STEM_MODEL_FILE}"
+    )
+  endif()
+  set(MIXXX_STEM_MODEL_FILE_IS_LFS_POINTER FALSE)
+  mixxx_stem_model_is_lfs_pointer(
+    "${MIXXX_STEM_MODEL_FILE}"
+    MIXXX_STEM_MODEL_FILE_IS_LFS_POINTER
+  )
+  if(MIXXX_STEM_MODEL_FILE_IS_LFS_POINTER)
+    message(
+      FATAL_ERROR
+      "MIXXX_STEM_MODEL_FILE is an unmaterialized Git LFS pointer, not a model file: ${MIXXX_STEM_MODEL_FILE}. Materialize the model or set MIXXX_STEM_MODEL_FILE to materialized htdemucs.onnx content."
+    )
+  endif()
+  set(MIXXX_STEM_MODEL_FILE_HAS_SYMLINK_COMPONENT FALSE)
+  mixxx_stem_model_path_has_symlink_component(
+    "${MIXXX_STEM_MODEL_FILE}"
+    MIXXX_STEM_MODEL_FILE_HAS_SYMLINK_COMPONENT
+  )
+  if(MIXXX_STEM_MODEL_FILE_HAS_SYMLINK_COMPONENT)
+    message(
+      FATAL_ERROR
+      "MIXXX_STEM_MODEL_FILE must not contain a symlink path component: ${MIXXX_STEM_MODEL_FILE}"
+    )
+  endif()
+
+  set(
+    MIXXX_STEM_MODEL_STAGED_FILE
+    "${CMAKE_CURRENT_BINARY_DIR}/stemgen-model/${MIXXX_STEM_MODEL_NAME}"
+  )
+  set(
+    MIXXX_STEM_MODEL_STAGED_DIRECTORY
+    "${CMAKE_CURRENT_BINARY_DIR}/stemgen-model"
+  )
+  include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/StageStemgenModel.cmake")
+  mixxx_stage_stem_model(
+    "${MIXXX_STEM_MODEL_FILE}"
+    "${MIXXX_STEM_MODEL_STAGED_FILE}"
+    "${MIXXX_STEM_MODEL_STAGED_DIRECTORY}"
+    "${MIXXX_STEM_MODEL_SIZE}"
+    "${MIXXX_STEM_MODEL_SHA256}"
+  )
+  # Validate the published bytes again here. The staged file is the only model
+  # path consumed by the generated install rule.
+  set(MIXXX_STEM_MODEL_STAGED_FILE_MATCHES_MANIFEST FALSE)
+  mixxx_stem_model_matches_manifest(
+    "${MIXXX_STEM_MODEL_STAGED_FILE}"
+    MIXXX_STEM_MODEL_STAGED_FILE_MATCHES_MANIFEST
+  )
+  if(NOT MIXXX_STEM_MODEL_STAGED_FILE_MATCHES_MANIFEST)
+    message(
+      FATAL_ERROR
+      "The staged Stemgen model does not match the verified model manifest: ${MIXXX_STEM_MODEL_STAGED_FILE}"
+    )
+  endif()
+
+  set(
+    MIXXX_STEM_MODEL_INSTALL_SCRIPT
+    "${CMAKE_CURRENT_BINARY_DIR}/InstallStemgenModel.cmake"
+  )
+  configure_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/InstallStemgenModel.cmake.in"
+    "${MIXXX_STEM_MODEL_INSTALL_SCRIPT}"
+    @ONLY
+  )
+  # Revalidate the configure-time snapshot immediately before the generated
+  # install rule consumes it. The staged path is never the caller-owned model
+  # pathname, and symlinks are rejected at both configure and install time.
+  install(SCRIPT "${MIXXX_STEM_MODEL_INSTALL_SCRIPT}")
+
+  # Keep the model's provenance and rights documentation alongside it.
+  install(
+    FILES
+      "${MIXXX_STEM_MODEL_MANIFEST}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/models/NOTICE.md"
+      "${CMAKE_CURRENT_SOURCE_DIR}/models/README.md"
+    DESTINATION "${MIXXX_INSTALL_DATADIR}/models"
+  )
+elseif(STEM_CONVERSION)
+  if(MIXXX_STEM_MODEL_DEFAULT_IS_LFS_POINTER)
+    set(
+      MIXXX_STEM_MODEL_DIAGNOSTIC
+      "STEM conversion support is enabled, but no package model will be installed: ${MIXXX_STEM_MODEL_DEFAULT} is an unmaterialized Git LFS pointer. Materialize the model or set MIXXX_STEM_MODEL_FILE to materialized htdemucs.onnx content."
+    )
+  elseif(MIXXX_STEM_MODEL_DEFAULT_MATCHES_MANIFEST)
+    set(
+      MIXXX_STEM_MODEL_DIAGNOSTIC
+      "STEM conversion support is enabled, but no package model will be installed because MIXXX_STEM_MODEL_FILE is empty."
+    )
+  elseif(
+    EXISTS "${MIXXX_STEM_MODEL_DEFAULT}"
+    AND NOT IS_DIRECTORY "${MIXXX_STEM_MODEL_DEFAULT}"
+  )
+    set(
+      MIXXX_STEM_MODEL_DIAGNOSTIC
+      "STEM conversion support is enabled, but no package model will be installed: ${MIXXX_STEM_MODEL_DEFAULT} does not match the verified Stem model in ${MIXXX_STEM_MODEL_MANIFEST}. Set MIXXX_STEM_MODEL_FILE to a matching materialized model file."
+    )
+  else()
+    set(
+      MIXXX_STEM_MODEL_DIAGNOSTIC
+      "STEM conversion support is enabled, but no package model will be installed. Materialize ${MIXXX_STEM_MODEL_DEFAULT} or set MIXXX_STEM_MODEL_FILE to a matching materialized model file."
+    )
+  endif()
+  message(WARNING "${MIXXX_STEM_MODEL_DIAGNOSTIC}")
+  install(CODE "message(WARNING [==[${MIXXX_STEM_MODEL_DIAGNOSTIC}]==])")
 endif()
 
 if(BUILD_TESTING)
@@ -3068,10 +3517,14 @@ if(BUILD_TESTING)
     src/test/analyserwaveformtest.cpp
     src/test/analyzerkey_test.cpp
     src/test/analyzersilence_test.cpp
+    src/test/phraseboundarytest.cpp
+    src/test/phrasemetertest.cpp
+    src/test/phrasemodeltest.cpp
     src/test/audiotaperpot_test.cpp
     src/test/autodjprocessor_test.cpp
     src/test/basetrackcache_test.cpp
     src/test/beatgridtest.cpp
+    src/test/musicaltimelinetest.cpp
     src/test/beatmaptest.cpp
     src/test/beatstest.cpp
     src/test/beatstranslatetest.cpp
@@ -3089,6 +3542,7 @@ if(BUILD_TESTING)
     src/test/colorpaletteeditormodel_test.cpp
     src/test/columncache_test.cpp
     src/test/configobject_test.cpp
+    $<$<BOOL:${STEM_CONVERSION}>:src/test/stemconverter_test.cpp>
     src/test/controller_mapping_validation_test.cpp
     src/test/controller_mapping_settings_test.cpp
     src/test/controllers/controller_columnid_regression_test.cpp
@@ -3103,6 +3557,7 @@ if(BUILD_TESTING)
     src/test/coverartutils_test.cpp
     src/test/cratestorage_test.cpp
     src/test/cue_test.cpp
+    src/test/cuedao_test.cpp
     src/test/cuecontrol_test.cpp
     src/test/delayringtest.cpp
     src/test/dbconnectionpool_test.cpp
@@ -3113,6 +3568,8 @@ if(BUILD_TESTING)
     #TODO: write useful tests for refactored effects system
     #src/test/effectchainslottest.cpp
     src/test/enginebufferscalelineartest.cpp
+    $<$<BOOL:${BUNGEE}>:src/test/enginebufferscalebungeetest.cpp>
+    $<$<BOOL:${BUNGEE}>:src/test/enginebufferbungeetest.cpp>
     src/test/enginebuffertest.cpp
     src/test/enginefilterbiquadtest.cpp
     src/test/enginemixertest.cpp
@@ -3132,6 +3589,12 @@ if(BUILD_TESTING)
     src/test/learningutilstest.cpp
     src/test/libraryscannertest.cpp
     src/test/librarytest.cpp
+    src/test/trackstructuredaotest.cpp
+    src/test/trackstructuremigrationtest.cpp
+    src/test/tracktransactiontest.cpp
+    src/test/timelinedialogtest.cpp
+    src/test/timelineeditortest.cpp
+    src/test/timelinelayouttest.cpp
     src/test/looping_control_test.cpp
     src/test/main.cpp
     src/test/mathutiltest.cpp
@@ -3152,6 +3615,12 @@ if(BUILD_TESTING)
     src/test/queryutiltest.cpp
     src/test/rangelist_test.cpp
     src/test/readaheadmanager_test.cpp
+    src/test/rekordboxexporttest.cpp
+    src/test/rekordboximporthistorytest.cpp
+    src/test/rekordboximporttest.cpp
+    src/test/rekordboxsqltest.cpp
+    src/test/rekordboxwritertest.cpp
+    src/test/rekordboxxmltest.cpp
     src/test/replaygaintest.cpp
     src/test/rescalertest.cpp
     src/test/rgbcolor_test.cpp
@@ -3181,8 +3650,10 @@ if(BUILD_TESTING)
     src/test/trackreftest.cpp
     src/test/trackupdate_test.cpp
     src/test/uuid_test.cpp
+    src/test/waveformwidgetrenderertest.cpp
     src/test/wbatterytest.cpp
     src/test/wpushbutton_test.cpp
+    src/test/waveformmarkset_test.cpp
     src/test/wwidgetstack_test.cpp
     src/util/moc_included_test.cpp
     src/test/helpers/log_test.cpp
@@ -3219,6 +3690,13 @@ if(BUILD_TESTING)
     PUBLIC RESOURCE_FOLDER="${CMAKE_CURRENT_SOURCE_DIR}/res"
   )
 
+  if(SIGNALSMITH)
+    target_sources(
+      mixxx-test
+      PRIVATE src/test/enginebufferscalesignalsmithtest.cpp
+    )
+  endif()
+
   if(HID)
     target_sources(
       mixxx-test
@@ -3240,6 +3718,7 @@ if(BUILD_TESTING)
         src/test/qmllibraryproxytest.cpp
         src/test/qmlspinnypositiontest.cpp
         src/test/qmlskincontrolcreatortest.cpp
+        src/test/qmltrackproxytest.cpp
         src/test/qmlwaveformoverviewtest.cpp
         src/test/latenightlayoutstate_test.cpp
         src/test/themeqml_test.cpp
@@ -3318,6 +3797,60 @@ endif() # BUILD_TESTING
 # library. Doing this would require initialization using Q_INIT_RESOURCE()
 # calls that are not present at the moment. Further information can be found
 # at: https://doc.qt.io/qt5/resources.html#using-resources-in-a-library
+option(EMBED_PHRASE_MODEL "Bundle the offline phrase analysis model" ON)
+set(
+  PHRASE_MODEL_FILE
+  ""
+  CACHE FILEPATH
+  "Optional local MXPHR002 model in place of the bundled detector"
+)
+if(EMBED_PHRASE_MODEL)
+  set(phrase_targets mixxx)
+  if(BUILD_TESTING)
+    list(APPEND phrase_targets mixxx-test)
+    set_source_files_properties(
+      src/test/phrasemodeltest.cpp
+      PROPERTIES COMPILE_DEFINITIONS EMBED_PHRASE_MODEL
+    )
+  endif()
+  if(PHRASE_MODEL_FILE)
+    file(SIZE "${PHRASE_MODEL_FILE}" phrase_bytes)
+    file(READ "${PHRASE_MODEL_FILE}" phrase_magic LIMIT 8 HEX)
+    if(
+      NOT phrase_bytes EQUAL 1230008
+      OR NOT phrase_magic STREQUAL "4d58504852303032"
+    )
+      message(FATAL_ERROR "PHRASE_MODEL_FILE must be a complete MXPHR002 file")
+    endif()
+    set_property(
+      DIRECTORY
+      APPEND
+      PROPERTY CMAKE_CONFIGURE_DEPENDS "${PHRASE_MODEL_FILE}"
+    )
+    file(SHA256 "${PHRASE_MODEL_FILE}" phrase_digest)
+    set_source_files_properties(
+      src/analyzer/phrasesource.cpp
+      PROPERTIES
+        COMPILE_DEFINITIONS "MIXXX_PHRASE_MODEL_SHA256=\"${phrase_digest}\""
+    )
+    set_source_files_properties(
+      "${PHRASE_MODEL_FILE}"
+      PROPERTIES QT_RESOURCE_ALIAS phrase-v2.bin
+    )
+    foreach(target IN LISTS phrase_targets)
+      qt_add_resources(
+        ${target}
+        "${target}_phrase_model"
+        PREFIX "/models"
+        FILES "${PHRASE_MODEL_FILE}"
+      )
+    endforeach()
+  else()
+    foreach(target IN LISTS phrase_targets)
+      target_sources(${target} PRIVATE res/phrase.qrc)
+    endforeach()
+  endif()
+endif()
 target_sources(mixxx PRIVATE res/mixxx.qrc)
 set_target_properties(mixxx PROPERTIES AUTORCC ON)
 if(BUILD_TESTING)
@@ -3617,13 +4150,7 @@ if(ENGINEPRIME)
   endif()
 
   # Include conditional sources only required with Engine Prime export support.
-  target_sources(
-    mixxx-lib
-    PRIVATE
-      src/library/export/dlglibraryexport.cpp
-      src/library/export/engineprimeexportjob.cpp
-      src/library/export/libraryexporter.cpp
-  )
+  target_sources(mixxx-lib PRIVATE src/library/export/engineprimeexportjob.cpp)
   target_compile_definitions(mixxx-lib PUBLIC __ENGINEPRIME__)
 endif()
 
@@ -3767,6 +4294,22 @@ if(KEYFINDER)
 
   target_sources(mixxx-lib PRIVATE src/analyzer/plugins/analyzerkeyfinder.cpp)
   target_compile_definitions(mixxx-lib PUBLIC __KEYFINDER__)
+endif()
+
+# SignalSmith
+option(
+  SIGNALSMITH
+  "Enable the SignalSmith Stretch engine for pitch-bending (experimental)"
+  OFF
+)
+if(SIGNALSMITH)
+  add_subdirectory(lib/signalsmith)
+  target_link_libraries(mixxx-lib PUBLIC mixxx-signalsmith)
+  target_sources(
+    mixxx-lib
+    PRIVATE src/engine/bufferscalers/enginebufferscalesignalsmith.cpp
+  )
+  target_compile_definitions(mixxx-lib PUBLIC __SIGNALSMITH__)
 endif()
 
 # FLAC
@@ -4171,6 +4714,7 @@ if(QML)
       res/qml/Mixxx/Controls/WaveformOverviewHotcueMarker.qml
       res/qml/Mixxx/Controls/WaveformOverviewMarker.qml
       res/qml/Mixxx/Controls/WaveformOverviewMarkerLayer.qml
+      res/qml/Mixxx/Controls/WaveformOverviewMemoryCues.qml
       res/qml/Mixxx/Controls/WaveformOverview.qml
       res/qml/Mixxx/Controls/WaveformDisplay.qml
   )
@@ -4190,6 +4734,7 @@ if(QML)
       src/qml/qmlconfigproxy.cpp
       src/qml/qmlconfigproxybase.cpp
       src/qml/qmlcontrolproxy.cpp
+      src/qml/qmlcueproxy.cpp
       src/qml/qmlcuesmodel.cpp
       src/qml/qmldlgpreferencesproxy.cpp
       src/qml/qmleffectslotparametersmodel.cpp
@@ -4262,6 +4807,10 @@ if(QML)
     DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/res/qml"
     DESTINATION "${MIXXX_INSTALL_DATADIR}"
   )
+
+  if(SIGNALSMITH)
+    target_compile_definitions(mixxx-qml-lib PUBLIC __SIGNALSMITH__)
+  endif()
 endif()
 
 option(DEBUG_ASSERTIONS_FATAL "Fail if debug become true assertions" OFF)
@@ -5022,6 +5571,62 @@ if(RUBBERBAND)
   )
 endif()
 
+# Bungee
+option(BUNGEE "Enable the Bungee engine for pitch-bending" OFF)
+option(
+  MIXXX_REQUIRE_BOTH_KEYLOCK_ENGINES
+  "Require both optional keylock engines"
+  OFF
+)
+include(RequireBothKeylockEngines)
+if(MIXXX_REQUIRE_BOTH_KEYLOCK_ENGINES)
+  # mixxx-test reuses the mixxx-lib precompiled header and must see the same definitions.
+  target_compile_definitions(
+    mixxx-lib
+    PUBLIC MIXXX_REQUIRE_BOTH_KEYLOCK_ENGINES
+  )
+endif()
+if(BUNGEE)
+  set(MIXXX_BUNGEE_TARGET "")
+  find_package(Bungee CONFIG QUIET)
+  if(TARGET Bungee::Bungee)
+    set(MIXXX_BUNGEE_TARGET Bungee::Bungee)
+  else()
+    find_package(unofficial-bungee CONFIG QUIET)
+    if(TARGET unofficial::bungee::bungee)
+      set(MIXXX_BUNGEE_TARGET unofficial::bungee::bungee)
+    endif()
+  endif()
+  if(NOT MIXXX_BUNGEE_TARGET)
+    find_package(Bungee REQUIRED MODULE)
+    set(MIXXX_BUNGEE_TARGET Bungee::Bungee)
+  endif()
+
+  target_link_libraries(mixxx-lib PUBLIC ${MIXXX_BUNGEE_TARGET})
+  target_compile_definitions(mixxx-lib PUBLIC __BUNGEE__)
+
+  if(QML)
+    target_link_libraries(mixxx-qml-lib PRIVATE ${MIXXX_BUNGEE_TARGET})
+    target_compile_definitions(mixxx-qml-lib PUBLIC __BUNGEE__)
+  endif()
+
+  target_sources(
+    mixxx-lib
+    PRIVATE src/engine/bufferscalers/enginebufferscalebungee.cpp
+  )
+  if(GNU_GCC OR LLVM_CLANG)
+    # Bungee uses NaN in Bungee::Request::position as its documented flush
+    # sentinel. Mixxx builds with -ffast-math (-ffinite-math-only), under
+    # which Clang can eliminate stores of quiet_NaN().
+    set_source_files_properties(
+      src/engine/bufferscalers/enginebufferscalebungee.cpp
+      PROPERTIES
+        SKIP_PRECOMPILE_HEADERS ON
+        COMPILE_OPTIONS -fno-finite-math-only
+    )
+  endif()
+endif()
+
 # SndFile
 find_package(SndFile REQUIRED)
 target_link_libraries(mixxx-lib PRIVATE SndFile::sndfile)
@@ -5675,6 +6280,9 @@ if(QML)
   target_compile_definitions(mixxx-qml-lib PRIVATE rendergraph=rendergraph_sg)
   target_compile_definitions(mixxx-qml-lib PRIVATE __SCENEGRAPH__)
   target_compile_definitions(mixxx-qml-lib PRIVATE allshader=allshader_sg)
+  if(SIGNALSMITH)
+    target_link_libraries(mixxx-qml-lib PRIVATE mixxx-signalsmith)
+  endif()
 endif()
 
 # WavPack audio file support

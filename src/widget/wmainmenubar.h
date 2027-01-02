@@ -66,9 +66,7 @@ class WMainMenuBar : public QMenuBar {
     void loadTrackToDeck(int deck);
     void reloadSkin();
     void rescanLibrary();
-#ifdef __ENGINEPRIME__
     void exportLibrary();
-#endif
     void searchInCurrentView();
     void searchInAllTracks();
     void showAutoDJ();
@@ -76,6 +74,9 @@ class WMainMenuBar : public QMenuBar {
     void showAbout();
     void showKeywheel(bool visible);
     void showPreferences();
+#ifdef __STEM_CONVERSION__
+    void showStemConversionDialog();
+#endif
     void toggleDeveloperTools(bool toggle);
     void toggleFullScreen(bool toggle);
     void toggleKeyboardShortcuts(bool toggle);

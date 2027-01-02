@@ -4,6 +4,7 @@
 
 #include "moc_qmlcuesmodel.cpp"
 #include "track/cue.h"
+#include "util/color/rgbcolor.h"
 
 namespace mixxx {
 namespace qml {
@@ -14,6 +15,8 @@ const QHash<int, QByteArray> kRoleNames = {
         {QmlCuesModel::LabelRole, "label"},
         {QmlCuesModel::IsLoopRole, "isLoop"},
         {QmlCuesModel::HotcueNumberRole, "hotcueNumber"},
+        {QmlCuesModel::ColorRole, "cueColor"},
+        {QmlCuesModel::IsActiveLoopRole, "isActiveLoop"},
 };
 }
 
@@ -26,6 +29,10 @@ void QmlCuesModel::setCues(QList<CuePointer> cues) {
     beginResetModel();
     m_cues = QList<CuePointer>(std::move(cues));
     endResetModel();
+}
+
+CuePointer QmlCuesModel::getCue(int row) const {
+    return m_cues.value(row);
 }
 
 QVariant QmlCuesModel::data(const QModelIndex& index, int role) const {
@@ -50,9 +57,15 @@ QVariant QmlCuesModel::data(const QModelIndex& index, int role) const {
     case QmlCuesModel::LabelRole:
         return pCue->getLabel();
     case QmlCuesModel::IsLoopRole:
-        return pCue->getType() == CueType::Loop;
+        return pCue->getType() == CueType::Loop ||
+                (pCue->getType() == CueType::Memory &&
+                        pCue->getEndPosition().isValid());
     case QmlCuesModel::HotcueNumberRole:
         return pCue->getHotCue();
+    case QmlCuesModel::ColorRole:
+        return RgbColor::toQColor(pCue->getColor());
+    case QmlCuesModel::IsActiveLoopRole:
+        return pCue->isActiveLoop();
     default:
         return QVariant();
     }

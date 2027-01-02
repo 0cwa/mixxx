@@ -4,6 +4,7 @@
 #include <QObject>
 #include <QQmlEngine>
 #include <QString>
+#include <QWindow>
 #include <Qt>
 #include <memory>
 
@@ -95,7 +96,6 @@ class QmlLibraryProxy : public QObject {
     Q_PROPERTY(QQmlListProperty<mixxx::qml::QmlLibrarySource> sources READ sources CONSTANT)
     Q_PROPERTY(mixxx::qml::QmlLibraryScannerProxy* scanner MEMBER m_pScanner CONSTANT)
     Q_PROPERTY(bool libraryScanActive READ libraryScanActive NOTIFY libraryScanActiveChanged)
-    Q_PROPERTY(bool enginePrimeExportAvailable READ enginePrimeExportAvailable CONSTANT)
     Q_PROPERTY(QString waveformCacheDiskUsage READ waveformCacheDiskUsage NOTIFY
                     waveformCacheDiskUsageChanged)
     QML_NAMED_ELEMENT(Library)
@@ -183,8 +183,10 @@ class QmlLibraryProxy : public QObject {
         return m_pTrackCollectionManager &&
                 m_pTrackCollectionManager->isLibraryScanActive();
     }
-    bool enginePrimeExportAvailable() const;
 
+    Q_INVOKABLE void prepareTimeline(
+            const mixxx::qml::QmlTrackProxy* track, QWindow* window) const;
+    Q_INVOKABLE void setTimelineVisible(const mixxx::qml::QmlTrackProxy* track, bool visible) const;
     Q_INVOKABLE void analyze(const mixxx::qml::QmlTrackProxy* track) const;
     Q_INVOKABLE void createCrate();
     Q_INVOKABLE void createPlaylist();
@@ -237,9 +239,7 @@ class QmlLibraryProxy : public QObject {
             QQmlListProperty<QmlLibrarySource>* property, qsizetype index);
     static void sources_clear(QQmlListProperty<QmlLibrarySource>* property);
     static inline std::shared_ptr<KeyboardEventFilter> s_pKeyboard;
-#ifdef __ENGINEPRIME__
     std::unique_ptr<mixxx::LibraryExporter> m_pLibraryExporter;
-#endif
 };
 
 } // namespace qml

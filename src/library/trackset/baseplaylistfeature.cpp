@@ -144,16 +144,15 @@ void BasePlaylistFeature::initActions() {
             &QAction::triggered,
             this,
             &BasePlaylistFeature::slotExportTrackFiles);
-#ifdef __ENGINEPRIME__
-    //: "Engine DJ" is a product name and must not be translated.
-    m_pExportAllPlaylistsToEngineAction = make_parented<QAction>(tr("Export to Engine DJ"), this);
-    connect(m_pExportAllPlaylistsToEngineAction,
+    m_pExportAllPlaylistsAction =
+            make_parented<QAction>(tr("Export to Other DJ Software..."), this);
+    connect(m_pExportAllPlaylistsAction,
             &QAction::triggered,
             this,
             &BasePlaylistFeature::exportAllPlaylists);
-    //: "Engine DJ" is a product name and must not be translated.
-    m_pExportPlaylistToEngineAction = make_parented<QAction>(tr("Export to Engine DJ"), this);
-    connect(m_pExportPlaylistToEngineAction,
+    m_pExportPlaylistToSoftwareAction =
+            make_parented<QAction>(tr("Export to Other DJ Software..."), this);
+    connect(m_pExportPlaylistToSoftwareAction,
             &QAction::triggered,
             this,
             [this]() {
@@ -162,7 +161,6 @@ void BasePlaylistFeature::initActions() {
                     emit exportPlaylist(playlistId);
                 }
             });
-#endif
 }
 
 void BasePlaylistFeature::connectPlaylistDAO() {

@@ -1331,6 +1331,7 @@ QLineEdit QMenu,
 QPlainTextEdit QMenu,
 WCueMenuPopup,
 WCueMenuPopup QLabel,
+WCueMenuPopup QCheckBox,
 #CueLabelEdit,
 WCoverArtMenu {
   color: #c2b3a5;
@@ -1697,6 +1698,7 @@ WBpmEditor QDoubleSpinBox {
   background-color: #121213;
   }
   /* dim buttons in top-level containers */
+  #MemoryCueControls WPushButton[displayValue="0"],
   #LoopControls WPushButton[displayValue="0"],
   WPushButton#LoopAnchor[displayValue="1"],
   #BeatjumpControls WPushButton[displayValue="0"],
@@ -1794,6 +1796,7 @@ QPushButton#pushButtonAnalyze:checked {
 /* dim orange for momentary controls */
 #KeyControls WPushButton[pressed="true"],
 #SyncLeader[value="1"],
+#MemoryCueControls WPushButton[pressed="true"],
 WPushButton#LoopIn[pressed="true"],
 WPushButton#LoopOut[pressed="true"],
 WPushButton#LoopAnchor[pressed="true"],
@@ -2402,6 +2405,31 @@ WPushButton#PlayDeck[value="0"] {
     image: url(skins:LateNight/palemoon/buttons/btn__outro_end_active.svg) no-repeat center center;
   }
 
+#MemoryCuePrev {
+  image: url(skins:LateNight/palemoon/buttons/btn__memory_cue_prev.svg) no-repeat center center;
+  }
+  #MemoryCuePrev[pressed="true"] {
+    image: url(skins:LateNight/palemoon/buttons/btn__memory_cue_prev_active.svg) no-repeat center center;
+  }
+#MemoryCueNext {
+  image: url(skins:LateNight/palemoon/buttons/btn__memory_cue_next.svg) no-repeat center center;
+  }
+  #MemoryCueNext[pressed="true"] {
+    image: url(skins:LateNight/palemoon/buttons/btn__memory_cue_next_active.svg) no-repeat center center;
+  }
+#MemoryCueSet {
+  image: url(skins:LateNight/palemoon/buttons/btn__memory_cue_set.svg) no-repeat center center;
+  }
+  #MemoryCueSet[pressed="true"] {
+    image: url(skins:LateNight/palemoon/buttons/btn__memory_cue_set_active.svg) no-repeat center center;
+  }
+#MemoryCueDelete {
+  image: url(skins:LateNight/palemoon/buttons/btn__memory_cue_delete.svg) no-repeat center center;
+  }
+  #MemoryCueDelete[pressed="true"] {
+    image: url(skins:LateNight/palemoon/buttons/btn__memory_cue_delete_active.svg) no-repeat center center;
+  }
+
 #LoopActivate[displayValue="0"] {
   image: url(skins:LateNight/palemoon/buttons/btn__loop.svg) no-repeat center center;
   }
@@ -2864,6 +2892,12 @@ WCueMenuPopup #CueDeleteButton {
   width: 24px;
   height: 24px;
   icon-size: 18px;
+}
+WCueMenuPopup #CueCopyButton {
+  color: #918273;
+  background-color: #1e1e20;
+  border: 1px solid #000;
+  padding: 3px;
 }
 WCueMenuPopup #CueStandardButton {
   icon: url(skins:LateNight/palemoon/buttons/btn__beats_hotcues_later.svg);
@@ -3444,6 +3478,7 @@ WCoverArtMenu,
 WCoverArtMenu::item,
 WCueMenuPopup,
 WCueMenuPopup QLabel,
+WCueMenuPopup QCheckBox,
 #TrackColorPopup,
 WEffectSelector QAbstractScrollArea,
 WEffectSelector::item,
@@ -3583,6 +3618,7 @@ QPlainTextEdit QMenu::item:disabled {
   WLibrarySidebar QMenu::indicator:checked,
   WTrackTableViewHeader QMenu QCheckBox::indicator:checked,
   #LibraryPlayedCheckbox::indicator:checked,
+  WCueMenuPopup QCheckBox::indicator:checked,
   WTrackMenu QMenu QCheckBox::indicator:checked,
   WEffectChainPresetButton QMenu QCheckBox::indicator:checked {
     image: url(skins:LateNight/palemoon/buttons/btn__lib_checkmark_blue.svg);

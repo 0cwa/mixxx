@@ -4,22 +4,25 @@
 
 #include "engine/engineworker.h"
 #include "moc_engineworkerscheduler.cpp"
+#include "util/assert.h"
 #include "util/event.h"
 
 EngineWorkerScheduler::EngineWorkerScheduler(QObject* pParent)
         : QThread(pParent),
           m_bWakeScheduler(false),
+          m_scanPending(true),
+          m_scanSemaphore(1),
           m_bQuit(false) {
 }
 
 EngineWorkerScheduler::~EngineWorkerScheduler() {
-    {
-        // tell run method to terminate
-        const auto lock = QMutexLocker(&m_mutex);
-        m_bQuit = true;
-        m_waitCondition.wakeAll();
-    }
-    // wait for thread to terminate
+    stopAndWait();
+}
+
+void EngineWorkerScheduler::stopAndWait() {
+    // A shutdown request must also survive the transition into acquire().
+    m_bQuit.store(true);
+    requestScan();
     wait();
 }
 
@@ -38,14 +41,26 @@ void EngineWorkerScheduler::runWorkers() {
     // scheduler. This is called from the callback thread, so we use an
     // atomic and not a mutex.
     if (m_bWakeScheduler.exchange(false)) {
-        m_waitCondition.wakeAll();
+        requestScan();
+    }
+}
+
+void EngineWorkerScheduler::requestScan() {
+    if (!m_scanPending.exchange(true)) {
+        m_scanSemaphore.release();
     }
 }
 
 void EngineWorkerScheduler::run() {
     static const QString tag("EngineWorkerScheduler");
-    bool quit = false;
-    while (!quit) {
+    while (true) {
+        m_scanSemaphore.acquire();
+        // Clear before scanning so requests during a scan schedule another
+        // pass. Requests coalesced before this point are covered by this pass.
+        m_scanPending.store(false);
+        if (m_bQuit.load()) {
+            break;
+        }
         Event::start(tag);
         {
             const auto lock = QMutexLocker(&m_mutex);
@@ -54,14 +69,5 @@ void EngineWorkerScheduler::run() {
             }
         }
         Event::end(tag);
-        {
-            const auto lock = QMutexLocker(&m_mutex);
-            if (!m_bQuit) {
-                // Wait for next runWorkers() call
-                m_waitCondition.wait(&m_mutex); // unlock mutex and wait
-            }
-            // copy mutex protected var to local
-            quit = m_bQuit;
-        }
     }
 }

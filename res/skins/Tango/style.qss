@@ -47,6 +47,7 @@ WEffectName,
 QToolTip,
 WCueMenuPopup,
 WCueMenuPopup QLabel,
+WCueMenuPopup QCheckBox,
 WCueMenuPopup QLineEdit,
 WTrackTableViewHeader QMenu,
 WTrackTableViewHeader QMenu QCheckBox,
@@ -1004,11 +1005,13 @@ WLabel#TrackComment {
   font-size: 14px/16px;
   font-weight: bold;
   }
-#SpecialCueButton {
+#SpecialCueButton,
+#MemoryCueButton {
   font-size: 12px/14px;
   font-weight: bold;
   }
   #SpecialCueButton[displayValue="0"],
+  #MemoryCueButton[displayValue="0"],
   #HotcueButton[displayValue="0"],
   #CueUnderlay,
   #PlayIndicator[value="0"] {
@@ -1016,11 +1019,13 @@ WLabel#TrackComment {
     background-color: #333;
     }
   #SpecialCueButton[displayValue="0"]:hover,
+  #MemoryCueButton[displayValue="0"]:hover,
   #HotcueButton[displayValue="0"]:hover,
   #CueButton[displayValue="0"]:hover {
     border: 1px solid #aaaaaa;
     }
   #SpecialCueButton[displayValue="1"],
+  #MemoryCueButton[displayValue="1"],
   #HotcueButton[displayValue="1"],
   #CueButton[displayValue="1"],
   #CueUnderlay[displayValue="1"] {
@@ -1028,6 +1033,7 @@ WLabel#TrackComment {
     background-color: #666;
     }
   #SpecialCueButton[displayValue="1"]:hover,
+  #MemoryCueButton[displayValue="1"]:hover,
   #HotcueButton[displayValue="1"]:hover,
   #CueButton[displayValue="1"]:hover {
     border: 1px solid #eeeeee;
@@ -2345,6 +2351,7 @@ WCoverArtMenu,
 WCoverArtMenu::item,
 WCueMenuPopup,
 WCueMenuPopup QLabel,
+WCueMenuPopup QCheckBox,
 #TrackColorPopup,
 #SkinSettings,
 #SkinSettingsLabel,
@@ -2465,6 +2472,7 @@ QPlainTextEdit QMenu::item:disabled {
 WLibrarySidebar QMenu::indicator,
 WTrackTableViewHeader QMenu QCheckBox::indicator,
 WEffectChainPresetButton QMenu QCheckBox::indicator,
+WCueMenuPopup QCheckBox::indicator,
 WTrackMenu QMenu QCheckBox::indicator {
   background-color: #0f0f0f;
   border: 1px solid #333;
@@ -2473,6 +2481,7 @@ WTrackMenu QMenu QCheckBox::indicator {
   WLibrarySidebar QMenu::indicator:checked,
   WTrackTableViewHeader QMenu QCheckBox::indicator:checked,
   WEffectChainPresetButton QMenu QCheckBox::indicator:checked,
+  WCueMenuPopup QCheckBox::indicator:checked,
   WTrackMenu QMenu QCheckBox::indicator:checked {
     image: url(skin:/../Tango/buttons/btn_lib_checkmark.svg);
     border: 1px solid #111;

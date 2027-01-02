@@ -56,6 +56,10 @@ Variables:
           <TextColor>#FFFFFF</TextColor>
           <Text> %1 </Text>
         </DefaultMark>
+        <MemoryCueMark>
+          <VisibilityControl>[Skin],show_memory_cues</VisibilityControl>
+          <Align>top|right</Align>
+        </MemoryCueMark>
         <Mark>
           <Control>cue_point</Control>
           <Text>Q</Text>
